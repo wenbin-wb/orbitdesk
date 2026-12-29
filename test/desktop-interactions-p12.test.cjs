@@ -194,9 +194,10 @@ test("desktop enhancement interactions and accessibility are wired", () => {
   assert.match(desktop, /function updateDockDropMarker/);
   assert.match(desktop, /function moveDockAppByKeyboard/);
   assert.match(desktop, /function resetDockOrder/);
-  assert.match(desktop, /data-od-dock-reset-order/);
+  assert.match(desktop, /label: t\("恢复默认 Dock 顺序", "Reset Dock order to default"\)/);
+  assert.doesNotMatch(desktop, /data-od-dock-reset-order/);
   assert.match(desktop, /aria-keyshortcuts="Alt\+ArrowLeft Alt\+ArrowRight"/);
-  assert.match(desktop, /data-od-dock-reorder-hint/);
+  assert.match(desktop, /class="od-sr-only"[^>]*data-od-dock-reorder-hint/);
   assert.match(desktop, /data-od-dock-status/);
   assert.match(css, /\.od-dock-item\.is-drop-before::before/);
   assert.match(css, /\.od-dock-item\.is-drop-after::after/);

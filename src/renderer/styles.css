@@ -672,6 +672,44 @@ textarea:focus-visible {
   flex: 0 0 auto;
 }
 
+.window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.window-controls button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.window-controls button:hover {
+  color: #f3faff;
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.window-controls button.is-close:hover {
+  color: #fff;
+  border-color: rgba(251, 113, 133, 0.42);
+  background: rgba(244, 63, 94, 0.78);
+}
+
+.window-controls button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;

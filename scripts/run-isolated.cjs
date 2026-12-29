@@ -3,22 +3,27 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const projectRoot = path.resolve(__dirname, "..");
-const builtApp = path.join(
-  projectRoot,
-  "build/OrbitDesk.app"
-);
-const builtExecutable = [
-  path.join(builtApp, "Contents/MacOS/OrbitDesk"),
-  path.join(builtApp, "Contents/MacOS/Electron")
-].find((candidate) => fs.existsSync(candidate));
-const localElectron = path.join(
-  projectRoot,
-  "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
-);
+const builtExecutable = process.platform === "darwin"
+  ? [
+      path.join(projectRoot, "build/OrbitDesk.app/Contents/MacOS/OrbitDesk"),
+      path.join(projectRoot, "build/OrbitDesk.app/Contents/MacOS/Electron")
+    ].find((candidate) => fs.existsSync(candidate))
+  : path.join(
+      projectRoot,
+      `build/OrbitDesk-${process.platform}-${process.arch}`,
+      process.platform === "win32" ? "OrbitDesk.exe" : "OrbitDesk"
+    );
+const localElectron = process.platform === "darwin"
+  ? path.join(projectRoot, "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron")
+  : path.join(
+      projectRoot,
+      "node_modules/electron/dist",
+      process.platform === "win32" ? "electron.exe" : "electron"
+    );
 
 let command;
 let args;
-if (fs.existsSync(builtExecutable)) {
+if (builtExecutable && fs.existsSync(builtExecutable)) {
   command = builtExecutable;
   args = [];
 } else {

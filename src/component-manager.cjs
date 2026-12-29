@@ -2,6 +2,8 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { resolveRuntimeTools } = require("./platform.cjs");
+const runtimeTools = resolveRuntimeTools();
 
 const RESOURCE_KEYS = [
   "gs",
@@ -662,7 +664,7 @@ function normalizeManifest(input) {
 }
 
 function zipEntries(archivePath) {
-  const output = execFileSync("/usr/bin/unzip", ["-Z", "-1", archivePath], {
+  const output = execFileSync(runtimeTools.unzip, ["-Z", "-1", archivePath], {
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,
     timeout: 30_000,
@@ -698,7 +700,7 @@ function verifyArchive(archivePath, expectedSha256, expectedTarget) {
   const entries = zipEntries(resolved);
   const prefix = expectedTargetNormalized ? `${expectedTargetNormalized}/` : "";
   let expandedBytes = 0;
-  const detail = execFileSync("/usr/bin/unzip", ["-Z", "-l", resolved], {
+  const detail = execFileSync(runtimeTools.unzip, ["-Z", "-l", resolved], {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
     timeout: 30_000,
@@ -1169,9 +1171,9 @@ function createComponentManager(options = {}) {
         });
       }
     };
-    check("system-ssh", "/usr/bin/ssh", ["-V"]);
-    check("system-sftp", "/usr/bin/sftp", ["-V"]);
-    check("python3", "/usr/bin/python3", ["--version"]);
+    check("system-ssh", runtimeTools.ssh, ["-V"]);
+    check("system-sftp", runtimeTools.sftp, ["-V"]);
+    check("python3", runtimeTools.python, [...runtimeTools.pythonArgs, "--version"]);
     return {
       platform: process.platform,
       arch: process.arch,
@@ -1440,7 +1442,7 @@ function createComponentManager(options = {}) {
           args.push(`${targetPrefix}*`);
         }
         args.push("-d", extractDirectory);
-        execFileSync("/usr/bin/unzip", args, {
+        execFileSync(runtimeTools.unzip, args, {
           encoding: "utf8",
           timeout: 120_000,
           maxBuffer: 8 * 1024 * 1024,

@@ -1,6 +1,7 @@
 const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const { resolveRuntimeTools } = require("./platform.cjs");
 
 const DEFAULT_PROBE_TIMEOUT_MS = 6000;
 const DEFAULT_TRUST_CACHE_MS = 5 * 60 * 1000;
@@ -290,7 +291,7 @@ async function probeHostKeys(machine, options = {}) {
     const result = await options.probeImpl({ host, port, timeoutMs, signal: options.signal });
     return normalizeProbeResult(result, host, port);
   }
-  const command = options.sshKeyscanCommand || "/usr/bin/ssh-keyscan";
+  const command = options.sshKeyscanCommand || resolveRuntimeTools().sshKeyscan;
   const timeoutSeconds = Math.max(1, Math.min(10, Math.ceil(timeoutMs / 1000)));
   const args = ["-T", String(timeoutSeconds), "-p", String(port), host];
   const spawnImpl = options.runtime?.spawn || spawn;

@@ -1,6 +1,6 @@
 # 功能说明
 
-OrbitDesk 是面向 macOS 的离线优先服务器工作台，围绕节点管理、真实 SSH 运维、文件传输、桌面环境、系统中心与 AI 助手构建。
+OrbitDesk 是面向 macOS、Windows 与 Linux 的离线优先服务器工作台，围绕节点管理、真实 SSH 运维、文件传输、桌面环境、系统中心与 AI 助手构建。
 
 ## 1. 机群与节点
 
@@ -107,3 +107,11 @@ OrbitDesk 是面向 macOS 的离线优先服务器工作台，围绕节点管理
 - 远程路径、归档条目、外部编辑回写、组件清单与 AI 工具参数均执行边界校验。
 - 所有高危写操作默认要求显式确认。
 - 不内置遥测，不连接未配置的第三方云服务。
+
+## 12. 跨平台
+
+- 支持 macOS、Windows 10/11 与 Linux x64。
+- 自动解析各平台 OpenSSH（`ssh`、`sftp`、`ssh-keyscan`）与 Python 路径。
+- Windows 无 Python 时终端自动回退到直接 SSH 模式；macOS/Linux 使用 PTY 辅助进程。
+- 非 macOS 平台提供原生风格的窗口最小化/最大化/关闭控件，并支持标题栏双击最大化。
+- 提供 `build:mac`、`build:win`、`build:linux`、`build:all` 打包命令与跨平台压缩包。

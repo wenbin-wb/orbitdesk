@@ -5,6 +5,7 @@ const {
   dialog,
   ipcMain,
   nativeImage,
+  nativeTheme,
   Notification,
   protocol,
   session,
@@ -853,7 +854,21 @@ function buildMenu() {
   };
 
   if (process.platform !== "darwin") {
-    Menu.setApplicationMenu(Menu.buildFromTemplate([viewMenu]));
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      {
+        label: "Edit",
+        submenu: [
+          { role: "undo" },
+          { role: "redo" },
+          { type: "separator" },
+          { role: "cut" },
+          { role: "copy" },
+          { role: "paste" },
+          { role: "selectAll" }
+        ]
+      },
+      viewMenu
+    ]));
     return;
   }
 
@@ -880,16 +895,30 @@ function buildMenu() {
 }
 
 function createMainWindow() {
+  const isMac = process.platform === "darwin";
   mainWindow = new BrowserWindow({
     ...WINDOW_DEFAULTS,
     title: APP_TITLE,
     backgroundColor: "#08111f",
     frame: false,
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: {
-      x: 18,
-      y: 18
-    },
+    titleBarStyle: isMac ? "hiddenInset" : "hidden",
+    ...(!isMac
+      ? {
+          icon: path.join(
+            projectRoot(),
+            "assets",
+            process.platform === "win32" ? "icon.ico" : "icon.png"
+          )
+        }
+      : {}),
+    ...(isMac
+      ? {
+          trafficLightPosition: {
+            x: 18,
+            y: 18
+          }
+        }
+      : {}),
     webPreferences: {
       nodeIntegration: false,
       nodeIntegrationInSubFrames: false,
@@ -2746,6 +2775,7 @@ if (!singleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    nativeTheme.themeSource = "dark";
     loadConfig();
     configureSession();
     registerRendererProtocol();

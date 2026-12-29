@@ -7,12 +7,20 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const projectRoot = path.resolve(__dirname, "..");
-let appPath = process.env.ORBITDESK_APP || path.join(projectRoot, "build/OrbitDesk.app");
+let appPath = process.env.ORBITDESK_APP || (
+  process.platform === "darwin"
+    ? path.join(projectRoot, "build/OrbitDesk.app")
+    : path.join(projectRoot, `build/OrbitDesk-${process.platform}-${process.arch}`)
+);
 
 function findExecutable(applicationPath) {
-  const candidates = ["OrbitDesk", "Electron"].map((name) =>
-    path.join(applicationPath, "Contents/MacOS", name)
-  );
+  const candidates = process.platform === "darwin"
+    ? ["OrbitDesk", "Electron"].map((name) =>
+        path.join(applicationPath, "Contents/MacOS", name)
+      )
+    : process.platform === "win32"
+      ? [path.join(applicationPath, "OrbitDesk.exe")]
+      : [path.join(applicationPath, "OrbitDesk")];
   return process.env.ORBITDESK_EXECUTABLE ||
     candidates.find((candidate) => fs.existsSync(candidate));
 }
@@ -211,15 +219,30 @@ async function main() {
     await send("Page.enable");
 
     const evaluate = async (expression) => {
-      const response = await send("Runtime.evaluate", {
-        expression,
-        returnByValue: true,
-        awaitPromise: true
-      });
-      if (response.result?.exceptionDetails) {
-        throw new Error(response.result.exceptionDetails.text);
+      let timeoutId = null;
+      try {
+        const response = await Promise.race([
+          send("Runtime.evaluate", {
+            expression,
+            returnByValue: true,
+            awaitPromise: true
+          }),
+          new Promise((_, reject) => {
+            timeoutId = setTimeout(() => {
+              reject(new Error(
+                `CDP evaluate timed out: ${String(expression).slice(0, 240)}`
+              ));
+            }, 20000);
+            timeoutId.unref?.();
+          })
+        ]);
+        if (response.result?.exceptionDetails) {
+          throw new Error(response.result.exceptionDetails.text);
+        }
+        return response.result?.result?.value;
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
-      return response.result?.result?.value;
     };
 
     const waitFor = async (expression, timeoutMs = 10000) => {
@@ -1316,9 +1339,8 @@ async function main() {
       await waitFor("document.querySelector('[data-od-terminal-drawer-toggle=\"commands\"]')?.getAttribute('aria-expanded') === 'false'");
     } finally {
       await evaluate(`(() => {
-        window.confirm = window.__smokeTerminalOriginalConfirm;
+        window.confirm = () => true;
         window.OrbitApi.multiPost = window.__smokeTerminalOriginalMultiPost;
-        delete window.__smokeTerminalOriginalConfirm;
         delete window.__smokeTerminalOriginalMultiPost;
         delete window.__smokeTerminalCalls;
         document.querySelector('.od-window[data-app-id="terminal"] [data-od-window-action="close"]')?.click();
@@ -1326,6 +1348,13 @@ async function main() {
       })()`);
     }
     await waitFor("!document.querySelector('.od-window[data-app-id=\"terminal\"]')");
+    await evaluate(`(() => {
+      if (window.__smokeTerminalOriginalConfirm) {
+        window.confirm = window.__smokeTerminalOriginalConfirm;
+      }
+      delete window.__smokeTerminalOriginalConfirm;
+      return true;
+    })()`);
     await evaluate(`(() => {
       window.__smokeAiOriginalMultiPost = window.OrbitApi.multiPost;
       window.__smokeAiOriginalGmGet = window.OrbitApi.gmGet;

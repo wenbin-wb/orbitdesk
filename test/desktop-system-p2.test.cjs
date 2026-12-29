@@ -90,6 +90,87 @@ test("desktop system P2 helpers format percentages, DNS lists and summaries", ()
   assert.match(network, /eth0/);
 });
 
+test("storageCapacityTotals deduplicates APFS volumes and excludes virtual mounts", () => {
+  const system = loadSystemModule();
+  const apfs = system.storageCapacityTotals([
+    {
+      device: "/dev/disk1s1s1",
+      fstype: "apfs",
+      mountpoint: "/",
+      totalBytes: 1000,
+      usedBytes: 100,
+      availableBytes: 400
+    },
+    {
+      device: "/dev/disk1s4",
+      fstype: "apfs",
+      mountpoint: "/System/Volumes/Data",
+      totalBytes: 1000,
+      usedBytes: 500,
+      availableBytes: 400
+    },
+    {
+      device: "devfs",
+      fstype: "devfs",
+      mountpoint: "/dev",
+      totalBytes: 190,
+      usedBytes: 190,
+      availableBytes: 0
+    }
+  ]);
+  assert.equal(apfs.totalBytes, 1000);
+  assert.equal(apfs.usedBytes, 600);
+  assert.equal(apfs.availableBytes, 400);
+  assert.equal(apfs.deviceCount, 1);
+
+  const linux = system.storageCapacityTotals([
+    {
+      device: "/dev/sda1",
+      fstype: "ext4",
+      mountpoint: "/",
+      totalBytes: 1000,
+      usedBytes: 200,
+      availableBytes: 700
+    },
+    {
+      device: "/dev/sda1",
+      fstype: "ext4",
+      mountpoint: "/srv/bind",
+      totalBytes: 1000,
+      usedBytes: 200,
+      availableBytes: 700
+    },
+    {
+      device: "tmpfs",
+      fstype: "tmpfs",
+      mountpoint: "/run",
+      totalBytes: 500,
+      usedBytes: 50,
+      availableBytes: 450
+    },
+    {
+      device: "overlay",
+      fstype: "overlay",
+      mountpoint: "/var/lib/docker/overlay2/demo",
+      totalBytes: 900,
+      usedBytes: 100,
+      availableBytes: 800
+    },
+    {
+      device: "/dev/sdb1",
+      fstype: "ext4",
+      mountpoint: "/data",
+      totalBytes: 2000,
+      usedBytes: 500,
+      availableBytes: 1500
+    }
+  ]);
+  assert.equal(linux.totalBytes, 3000);
+  assert.equal(linux.usedBytes, 700);
+  assert.equal(linux.availableBytes, 2200);
+  assert.equal(linux.deviceCount, 2);
+});
+
 test("desktop system P2 mounts overview, storage, network config and services panels", async () => {
   const system = loadSystemModule();
   const calls = [];

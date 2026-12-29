@@ -5,6 +5,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { buildSshArguments, normalizeMachine } = require("./ssh-backend.cjs");
 const { verifyTrustedHost } = require("./host-trust.cjs");
+const { resolveRuntimeTools } = require("./platform.cjs");
 
 const DEFAULT_READY_DELAY_MS = 350;
 const DEFAULT_MAX_UNACKED_BYTES = 256 * 1024;
@@ -28,6 +29,27 @@ function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
 }
 
+function nodeRequireOption(file) {
+  const value = String(file || "").replace(/"/g, '\\"');
+  return `--require=${/\s/.test(value) ? `"${value}"` : value}`;
+}
+
+function windowsAskpassScript(markerFile, secretFile) {
+  return [
+    'const fs = require("node:fs");',
+    `const marker = ${JSON.stringify(String(markerFile))};`,
+    `const secret = ${JSON.stringify(String(secretFile))};`,
+    "try {",
+    "  if (fs.existsSync(marker)) process.exit(1);",
+    "  fs.writeFileSync(marker, '1');",
+    "  process.stdout.write(fs.readFileSync(secret));",
+    "  process.exit(0);",
+    "} catch {",
+    "  process.exit(1);",
+    "}"
+  ].join("\n") + "\n";
+}
+
 function createAskpassHelper(directory, password) {
   const secretFile = privateFile(
     path.join(directory, "terminal-askpass.secret"),
@@ -35,6 +57,23 @@ function createAskpassHelper(directory, password) {
     0o600
   );
   const markerFile = path.join(directory, "terminal-askpass.marker");
+  if (process.platform === "win32") {
+    const helperScript = path.join(directory, "terminal-askpass-helper.cjs");
+    privateFile(
+      helperScript,
+      windowsAskpassScript(markerFile, secretFile),
+      0o600
+    );
+    return {
+      helperFile: process.execPath,
+      secretFile,
+      markerFile,
+      env: {
+        ELECTRON_RUN_AS_NODE: "1",
+        NODE_OPTIONS: nodeRequireOption(helperScript)
+      }
+    };
+  }
   const helperFile = privateFile(
     path.join(directory, "terminal-askpass-helper"),
     [
@@ -58,8 +97,17 @@ function writeIdentityFile(directory, identity) {
 function createTerminalHost(options = {}) {
   const knownHostsFile = options.knownHostsFile ||
     path.join(os.tmpdir(), `orbitdesk-${process.getuid?.() || "user"}-known-hosts`);
-  const pythonCommand = options.pythonCommand || "/usr/bin/python3";
-  const sshCommand = options.sshCommand || "/usr/bin/ssh";
+  const runtimeTools = resolveRuntimeTools();
+  const pythonCommand = options.pythonCommand || runtimeTools.python;
+  const pythonArgs = Array.isArray(options.pythonArgs)
+    ? options.pythonArgs
+    : runtimeTools.pythonArgs;
+  const sshCommand = options.sshCommand || runtimeTools.ssh;
+  const directSsh = options.directSsh === true ||
+    process.platform === "win32" ||
+    !pythonCommand ||
+    !path.isAbsolute(pythonCommand) ||
+    !fs.existsSync(pythonCommand);
   const helperSource = fs.readFileSync(
     path.join(__dirname, "pty-host.py"),
     "utf8"
@@ -330,6 +378,7 @@ function createTerminalHost(options = {}) {
       env.SSH_ASKPASS = askpass.helperFile;
       env.SSH_ASKPASS_REQUIRE = "force";
       env.DISPLAY = env.DISPLAY || "orbitdesk:0";
+      if (askpass.env) Object.assign(env, askpass.env);
     } else {
       delete env.SSH_ASKPASS;
       delete env.SSH_ASKPASS_REQUIRE;
@@ -337,29 +386,42 @@ function createTerminalHost(options = {}) {
 
     const cols = Math.min(240, Math.max(40, Number(dimensions.cols) || 100));
     const rows = Math.min(100, Math.max(10, Number(dimensions.rows) || 30));
-    const helperFile = privateFile(
-      path.join(directory, "pty-host.py"),
-      helperSource,
-      0o700
-    );
-    const child = spawn(pythonCommand, [
-      "-u",
-      helperFile,
-      String(cols),
-      String(rows),
-      sshCommand,
-      ...sshArgs
-    ], {
-      env: {
-        ...env,
-        COLUMNS: String(cols),
-        LINES: String(rows),
-        TERM: "xterm-256color"
-      },
-      cwd: os.homedir(),
-      stdio: ["pipe", "pipe", "pipe"],
-      detached: true
-    });
+    let child;
+    if (directSsh) {
+      child = spawn(sshCommand, sshArgs, {
+        env,
+        cwd: os.homedir(),
+        stdio: ["pipe", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+        windowsHide: true
+      });
+    } else {
+      const helperFile = privateFile(
+        path.join(directory, "pty-host.py"),
+        helperSource,
+        0o700
+      );
+      child = spawn(pythonCommand, [
+        ...pythonArgs,
+        "-u",
+        helperFile,
+        String(cols),
+        String(rows),
+        sshCommand,
+        ...sshArgs
+      ], {
+        env: {
+          ...env,
+          COLUMNS: String(cols),
+          LINES: String(rows),
+          TERM: "xterm-256color"
+        },
+        cwd: os.homedir(),
+        stdio: ["pipe", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+        windowsHide: true
+      });
+    }
 
     const session = {
       id: sessionId,
@@ -376,7 +438,8 @@ function createTerminalHost(options = {}) {
       unackedBytes: 0,
       paused: false,
       flowDisabled: false,
-      ackFallbackTimer: null
+      ackFallbackTimer: null,
+      directSsh
     };
     sessions.set(sessionId, session);
 
@@ -414,6 +477,14 @@ function createTerminalHost(options = {}) {
 
     child.stdout.on("data", handleOutput);
     child.stderr.on("data", handleOutput);
+    if (directSsh) {
+      const directReadyTimer = setTimeout(() => {
+        if (session.ready || session.closed) return;
+        session.ready = true;
+        emit({ type: "ready", sessionId });
+      }, readyDelayMs);
+      directReadyTimer.unref?.();
+    }
     child.on("error", (error) => {
       clearReadyTimer(session);
       clearFlowTimers(session);
@@ -460,6 +531,10 @@ function createTerminalHost(options = {}) {
     const text = String(data ?? "");
     if (!text || Buffer.byteLength(text, "utf8") > 1024 * 1024) return false;
     const payload = Buffer.from(text, "utf8");
+    if (session.directSsh) {
+      session.child.stdin.write(payload);
+      return true;
+    }
     const header = Buffer.alloc(5);
     header.write("I", 0, 1, "utf8");
     header.writeUInt32BE(payload.length, 1);
@@ -472,6 +547,7 @@ function createTerminalHost(options = {}) {
     if (!session || session.closed) return false;
     session.cols = Math.min(240, Math.max(40, Number(cols) || session.cols));
     session.rows = Math.min(100, Math.max(10, Number(rows) || session.rows));
+    if (session.directSsh) return true;
     const payload = Buffer.alloc(4);
     payload.writeUInt16BE(session.cols, 0);
     payload.writeUInt16BE(session.rows, 2);
@@ -492,7 +568,7 @@ function createTerminalHost(options = {}) {
     clearReadyTimer(session);
     clearFlowTimers(session);
     try {
-      if (session.child.pid) {
+      if (session.child.pid && process.platform !== "win32") {
         process.kill(-session.child.pid, "SIGTERM");
       } else {
         session.child.kill("SIGTERM");
@@ -505,7 +581,11 @@ function createTerminalHost(options = {}) {
     setTimeout(() => {
       try {
         if (!session.closed || session.child.exitCode === null) {
-          if (session.child.pid) process.kill(-session.child.pid, "SIGKILL");
+          if (session.child.pid && process.platform !== "win32") {
+            process.kill(-session.child.pid, "SIGKILL");
+          } else {
+            session.child.kill("SIGKILL");
+          }
         }
       } catch {}
       try {

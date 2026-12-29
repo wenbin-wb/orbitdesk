@@ -3,7 +3,7 @@
   "productName": "OrbitDesk",
   "version": "1.0.0",
   "private": true,
-  "description": "Offline-first SSH, SFTP and server operations workspace for macOS",
+  "description": "Offline-first SSH, SFTP and server operations workspace for macOS, Windows and Linux",
   "license": "MIT",
   "author": "wenbin-wb",
   "repository": {
@@ -17,6 +17,9 @@
   "keywords": [
     "electron",
     "macos",
+    "windows",
+    "linux",
+    "cross-platform",
     "ssh",
     "sftp",
     "terminal",
@@ -29,6 +32,7 @@
     "node": ">=22"
   },
   "devDependencies": {
+    "@electron/packager": "^20.3.1",
     "electron": "44.11.5"
   },
   "scripts": {
@@ -36,6 +40,10 @@
     "start:isolated": "node scripts/run-isolated.cjs",
     "test": "node --test test/*.test.cjs",
     "build:app": "node scripts/build-app.cjs",
+    "build:mac": "node scripts/package-app.cjs --platform=darwin --arch=x64",
+    "build:win": "node scripts/package-app.cjs --platform=win32 --arch=x64",
+    "build:linux": "node scripts/package-app.cjs --platform=linux --arch=x64",
+    "build:all": "node scripts/package-app.cjs --platform=all --arch=x64",
     "smoke": "node scripts/smoke-test.cjs"
   }
 }

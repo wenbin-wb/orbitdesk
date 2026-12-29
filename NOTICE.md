@@ -7,6 +7,7 @@ OrbitDesk 的原创源代码与文档采用 MIT License 发布，版权归 wenbi
 | 组件 | 版本 / 位置 | 许可证 | 说明 |
 |---|---|---|---|
 | Electron | `44.11.5`（开发依赖与桌面运行时） | MIT | 桌面应用容器；构建产物包含 Electron 运行时 |
+| @electron/packager | `20.3.1`（开发依赖） | BSD-2-Clause | 跨平台打包工具，不随应用运行时分发 |
 | Chromium | 随 Electron 分发 | BSD-style 及第三方许可证 | Electron 内置浏览器引擎，完整许可见 Electron 发行包 |
 | Node.js | 随 Electron 分发 | MIT | Electron 内置 JavaScript 运行时 |
 | xterm.js | `src/renderer/vendor/xterm/` | MIT | 终端渲染组件 |

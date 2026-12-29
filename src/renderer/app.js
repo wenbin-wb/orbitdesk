@@ -617,6 +617,14 @@
     const serviceTitle = state.service.running
       ? `${l("本地服务运行中", "Local service online")} · ${state.service.gmPort}`
       : l("本地服务已停止", "Local service offline");
+    const windowControls = state.appInfo.platform &&
+      state.appInfo.platform !== "darwin"
+      ? `<div class="window-controls" aria-label="${attr(l("窗口控制", "Window controls"))}">
+          <button type="button" data-action="window-minimize" aria-label="${attr(l("最小化", "Minimize"))}" title="${attr(l("最小化", "Minimize"))}">${icon("minimize", 13)}</button>
+          <button type="button" data-action="window-maximize" aria-label="${attr(l("最大化", "Maximize"))}" title="${attr(l("最大化", "Maximize"))}">${icon("maximize", 12)}</button>
+          <button type="button" class="is-close" data-action="window-close" aria-label="${attr(l("关闭", "Close"))}" title="${attr(l("关闭", "Close"))}">${icon("close", 13)}</button>
+        </div>`
+      : "";
 
     appRoot.innerHTML = `<div class="app-shell ${state.prefs.sidebarCollapsed ? "is-sidebar-collapsed" : ""}">
       <aside class="sidebar" aria-label="${l("主导航", "Primary navigation")}">
@@ -670,6 +678,7 @@
               ${state.service.running ? "LOCAL" : l("离线", "OFF")}
             </span>
             ${quickAction}
+            ${windowControls}
           </div>
         </header>
         <section class="content">
@@ -681,6 +690,13 @@
       </main>
     </div>`;
     renderModal();
+    if (state.appInfo.platform && state.appInfo.platform !== "darwin") {
+      const topbar = appRoot.querySelector(".topbar");
+      topbar?.addEventListener("dblclick", (event) => {
+        if (event.target.closest?.("button, input, select, textarea, a")) return;
+        void Api.windowAction("maximize");
+      });
+    }
     bindSidebarHoverTooltips();
     mountComponentsCenter();
     if (state.view === "settings" &&
@@ -6083,6 +6099,18 @@
     }
     if (action === "close-modal") {
       closeModal();
+      return;
+    }
+    if (action === "window-minimize") {
+      void Api.windowAction("minimize");
+      return;
+    }
+    if (action === "window-maximize") {
+      void Api.windowAction("maximize");
+      return;
+    }
+    if (action === "window-close") {
+      void Api.windowAction("close");
       return;
     }
     if (action === "confirm-modal") {

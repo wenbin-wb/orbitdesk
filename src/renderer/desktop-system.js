@@ -281,6 +281,102 @@
     return percentOf(item?.usedBytes, item?.totalBytes);
   }
 
+  const VIRTUAL_STORAGE_FILESYSTEMS = new Set([
+    "proc", "sysfs", "devtmpfs", "devfs", "devpts", "tmpfs", "ramfs",
+    "zram", "overlay", "aufs", "squashfs", "securityfs", "debugfs",
+    "tracefs", "pstore", "mqueue", "hugetlbfs", "fusectl", "configfs",
+    "autofs", "binfmt_misc", "rpc_pipefs", "nsfs", "nfsd", "efivarfs",
+    "cgroup", "cgroup2", "9p", "nfs", "nfs4", "cifs", "smbfs", "afpfs",
+    "sshfs", "webdav", "davfs", "shm"
+  ]);
+
+  function isCountableStorageMount(item) {
+    if (!item || typeof item !== "object") return false;
+    const totalBytes = Number(item.totalBytes);
+    if (!Number.isFinite(totalBytes) || totalBytes <= 0) return false;
+    const fstype = String(item.fstype || "").trim().toLowerCase();
+    if (!fstype || VIRTUAL_STORAGE_FILESYSTEMS.has(fstype)) return false;
+    if (fstype.startsWith("fuse.")) return false;
+    const device = String(item.device || "").trim();
+    if (/^(?:none|tmpfs|devtmpfs|devfs|overlay|aufs|squashfs|ramfs|shm|map|-)$/i.test(device)) {
+      return false;
+    }
+    if (device.startsWith("//") || device.startsWith("\\\\")) return false;
+    const mountpoint = String(item.mountpoint || "");
+    if (!mountpoint) return false;
+    if (mountpoint === "/proc" || mountpoint.startsWith("/proc/") ||
+        mountpoint === "/sys" || mountpoint.startsWith("/sys/") ||
+        mountpoint === "/dev" || mountpoint.startsWith("/dev/") ||
+        mountpoint === "/run" ||
+        (mountpoint.startsWith("/run/") && !mountpoint.startsWith("/run/media/")) ||
+        mountpoint === "/snap" || mountpoint.startsWith("/snap/") ||
+        /^\/System\/Volumes\/(?:Preboot|VM|Update|Recovery|Hardware)(?:\/|$)/.test(mountpoint)) {
+      return false;
+    }
+    return true;
+  }
+
+  function storageDeviceKey(item) {
+    const device = String(item?.device || "").trim();
+    const fstype = String(item?.fstype || "").trim().toLowerCase();
+    const macDisk = device.match(/^\/dev\/disk(\d+)/i);
+    if (macDisk && (fstype === "apfs" || fstype === "hfs" || fstype === "hfsplus")) {
+      return `mac-disk:${macDisk[1]}`;
+    }
+    if (device) return `device:${device}`;
+    return `mount:${String(item?.mountpoint || "")}`;
+  }
+
+  function storageCapacityTotals(mountsInput) {
+    const mounts = Array.isArray(mountsInput) ? mountsInput : [];
+    const devices = new Map();
+    for (const item of mounts) {
+      if (!isCountableStorageMount(item)) continue;
+      const key = storageDeviceKey(item);
+      const totalBytes = Math.max(0, Number(item.totalBytes) || 0);
+      const usedBytes = Math.max(0, Number(item.usedBytes) || 0);
+      const availableBytes = Math.max(0, Number(item.availableBytes) || 0);
+      const apfs = String(item.fstype || "").trim().toLowerCase() === "apfs";
+      const current = devices.get(key);
+      if (!current) {
+        devices.set(key, {
+          key,
+          apfs,
+          totalBytes,
+          usedBytes,
+          availableBytes,
+          mountpoints: [String(item.mountpoint || "")]
+        });
+        continue;
+      }
+      current.totalBytes = Math.max(current.totalBytes, totalBytes);
+      current.usedBytes = Math.max(current.usedBytes, usedBytes);
+      current.availableBytes = Math.max(current.availableBytes, availableBytes);
+      current.apfs = current.apfs || apfs;
+      current.mountpoints.push(String(item.mountpoint || ""));
+    }
+    let totalBytes = 0;
+    let usedBytes = 0;
+    let availableBytes = 0;
+    for (const device of devices.values()) {
+      const total = Math.max(0, device.totalBytes);
+      const available = Math.min(total, Math.max(0, device.availableBytes));
+      const used = device.apfs
+        ? Math.max(0, total - available)
+        : Math.min(total, Math.max(0, device.usedBytes));
+      totalBytes += total;
+      usedBytes += used;
+      availableBytes += available;
+    }
+    return {
+      totalBytes,
+      usedBytes,
+      availableBytes,
+      deviceCount: devices.size,
+      devices: [...devices.values()]
+    };
+  }
+
   function normalizeStorageAlertThreshold(value) {
     const numeric = Number(value);
     return [80, 90, 95].includes(numeric) ? numeric : 90;
@@ -1864,11 +1960,13 @@
     const swapDevices = Array.isArray(data?.swapDevices) ? data.swapDevices : [];
     const backups = Array.isArray(data?.backups) ? data.backups : [];
     const threshold = normalizeStorageAlertThreshold(thresholdInput);
+    const capacity = storageCapacityTotals(mounts);
     const alerts = mounts.filter((item) =>
       (mountUsePercent(item) ?? 0) >= threshold
     );
     return [
       `挂载点: ${mounts.length}`,
+      `总容量: ${formatBytes(capacity.usedBytes)} / ${formatBytes(capacity.totalBytes)} · ${capacity.deviceCount} 个设备`,
       `容量告警: ${alerts.length} 个（阈值 ${threshold}%）`,
       ...mounts.map((item) =>
         `  ${item.mountpoint || "—"} · ${item.device || "—"} · ${item.fstype || "—"} · ${formatPercent(item.usePercent)} · ${item.readOnly ? "只读" : "读写"}`
@@ -2733,8 +2831,9 @@
       const alertMounts = mounts.filter((item) =>
         (mountUsePercent(item) ?? 0) >= alertThreshold
       );
-      const totalBytes = mounts.reduce((sum, item) => sum + Math.max(0, Number(item.totalBytes) || 0), 0);
-      const usedBytes = mounts.reduce((sum, item) => sum + Math.max(0, Number(item.usedBytes) || 0), 0);
+      const capacity = storageCapacityTotals(mounts);
+      const totalBytes = capacity.totalBytes;
+      const usedBytes = capacity.usedBytes;
       const swapPercent = percentOf(swap.usedBytes, swap.totalBytes);
       const busy = store.storageBusy || "";
       const mountForm = store.storageForm;
@@ -2769,7 +2868,7 @@
         ${alertMounts.length ? `<div class="od-sys-inline-warning is-error">${icon("warning", 13)} ${escapeHtml(t(`${alertMounts.length} 个挂载点使用率达到或超过 ${alertThreshold}%：${alertMounts.map((item) => item.mountpoint || "—").join("、")}`, `${alertMounts.length} mount(s) at or above ${alertThreshold}%: ${alertMounts.map((item) => item.mountpoint || "—").join(", ")}`))}</div>` : ""}
         <div class="od-sys-summary-grid">
           <article><span>${icon("disk", 14)} 挂载点</span><strong>${mounts.length}</strong><small>${mounts.filter((item) => item.readOnly).length} 个只读 · ${alertMounts.length} 个容量告警</small></article>
-          <article><span>${icon("database", 14)} 总容量</span><strong class="is-wide-value">${escapeHtml(formatBytes(usedBytes))} / ${escapeHtml(formatBytes(totalBytes))}</strong><small>${totalBytes ? formatPercent(percentOf(usedBytes, totalBytes)) : "容量未知"}</small></article>
+          <article><span>${icon("database", 14)} 总容量</span><strong class="is-wide-value">${escapeHtml(formatBytes(usedBytes))} / ${escapeHtml(formatBytes(totalBytes))}</strong><small>${totalBytes ? `${formatPercent(percentOf(usedBytes, totalBytes))} · ${t(`${capacity.deviceCount} 个设备`, `${capacity.deviceCount} device(s)`)}` : t("容量未知", "Capacity unknown")}</small></article>
           <article><span>${icon("memory", 14)} Swap</span><strong class="is-wide-value">${escapeHtml(formatBytes(swap.usedBytes))} / ${escapeHtml(formatBytes(swap.totalBytes))}</strong><small>${swapPercent === null ? "未启用或未知" : `${formatPercent(swapPercent)} 已使用`}</small></article>
           <article><span>${icon("shield", 14)} 配置备份</span><strong>${backups.length}</strong><small>可回滚的存储配置</small></article>
         </div>
@@ -9742,6 +9841,7 @@
     parseDnsList,
     overviewSummary,
     storageSummary,
+    storageCapacityTotals,
     normalizeLvmUiData,
     networkConfigSummary,
     filterLogEntries,

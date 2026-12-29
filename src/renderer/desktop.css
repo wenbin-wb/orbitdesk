@@ -382,6 +382,44 @@
   justify-content: flex-end;
 }
 
+.od-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
+  -webkit-app-region: no-drag;
+}
+
+.od-window-controls button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: #8ba8ba;
+  background: transparent;
+  cursor: pointer;
+}
+
+.od-window-controls button:hover {
+  color: #f3faff;
+  border-color: rgba(148, 163, 184, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.od-window-controls button.is-close:hover {
+  color: #fff;
+  border-color: rgba(251, 113, 133, 0.42);
+  background: rgba(244, 63, 94, 0.78);
+}
+
+.od-window-controls button:focus-visible {
+  outline: 2px solid rgba(94, 234, 212, 0.55);
+  outline-offset: 1px;
+}
+
 .od-topbar-btn {
   display: inline-flex;
   align-items: center;
@@ -1943,47 +1981,6 @@ body.is-icon-dragging {
   height: 84px;
   padding-bottom: 10px;
   pointer-events: none;
-}
-
-.od-dock-reorder-hint {
-  flex: 0 0 auto;
-  padding: 0 4px 0 7px;
-  color: #6f8da2;
-  font-size: 7.5px;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-
-.od-desktop[data-dock-mode="immersive"] .od-dock-reorder-hint {
-  display: none;
-}
-
-.od-dock-reorder-controls {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  margin-left: 3px;
-}
-
-.od-dock-reset-order {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 27px;
-  padding: 0 7px;
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  border-radius: 8px;
-  color: #89a7ba;
-  background: rgba(148, 163, 184, 0.06);
-  font-size: 7.5px;
-  cursor: pointer;
-}
-
-.od-dock-reset-order:hover,
-.od-dock-reset-order:focus-visible {
-  color: #eafffb;
-  border-color: rgba(94, 234, 212, 0.28);
-  background: rgba(45, 212, 191, 0.1);
 }
 
 .od-dock-item {
@@ -7650,16 +7647,8 @@ body.is-dock-dragging {
     width: 46px;
   }
 
-  .od-dock-reorder-hint,
-  .od-dock-reset-order span,
   .od-icon-selection-bar small {
     display: none;
-  }
-
-  .od-dock-reset-order {
-    width: 30px;
-    justify-content: center;
-    padding: 0;
   }
 
   .od-stat-grid {

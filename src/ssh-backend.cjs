@@ -9,6 +9,7 @@ const {
   readKnownHostsFingerprints,
   verifyTrustedHost
 } = require("./host-trust.cjs");
+const { resolveRuntimeTools } = require("./platform.cjs");
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -580,6 +581,27 @@ function shellQuoteForAskpassHelper(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
+function nodeRequireOption(file) {
+  const value = String(file || "").replace(/"/g, '\\"');
+  return `--require=${/\s/.test(value) ? `"${value}"` : value}`;
+}
+
+function windowsAskpassScript(markerFile, secretFile) {
+  return [
+    'const fs = require("node:fs");',
+    `const marker = ${JSON.stringify(String(markerFile))};`,
+    `const secret = ${JSON.stringify(String(secretFile))};`,
+    "try {",
+    "  if (fs.existsSync(marker)) process.exit(1);",
+    "  fs.writeFileSync(marker, '1');",
+    "  process.stdout.write(fs.readFileSync(secret));",
+    "  process.exit(0);",
+    "} catch {",
+    "  process.exit(1);",
+    "}"
+  ].join("\n") + "\n";
+}
+
 function createOutputCollector(limit) {
   const chunks = [];
   let length = 0;
@@ -626,8 +648,25 @@ function writePrivateFile(file, content, mode = 0o600) {
 function createAskpassHelper(directory, password) {
   const secretFile = path.join(directory, "askpass.secret");
   const markerFile = path.join(directory, "askpass.marker");
-  const helperFile = path.join(directory, "askpass-helper");
   writePrivateFile(secretFile, password, 0o600);
+  if (process.platform === "win32") {
+    const helperScript = path.join(directory, "askpass-helper.cjs");
+    writePrivateFile(
+      helperScript,
+      windowsAskpassScript(markerFile, secretFile),
+      0o600
+    );
+    return {
+      helperFile: process.execPath,
+      secretFile,
+      markerFile,
+      env: {
+        ELECTRON_RUN_AS_NODE: "1",
+        NODE_OPTIONS: nodeRequireOption(helperScript)
+      }
+    };
+  }
+  const helperFile = path.join(directory, "askpass-helper");
   writePrivateFile(helperFile, [
     "#!/bin/sh",
     `if [ -f ${shellQuoteForAskpassHelper(markerFile)} ]; then exit 1; fi`,
@@ -1285,16 +1324,22 @@ function createSshBackend(options = {}) {
   const uid = typeof process.getuid === "function" ? process.getuid() : "user";
   const knownHostsFile = options.knownHostsFile ||
     path.join(os.tmpdir(), `orbitdesk-${uid}-known-hosts`);
-  const sshCommand = options.sshCommand || "/usr/bin/ssh";
-  const sftpCommand = options.sftpCommand || "/usr/bin/sftp";
-  const pythonCommand = options.pythonCommand || "/usr/bin/python3";
+  const baseEnv = options.env || {};
+  const runtimeTools = resolveRuntimeTools({
+    env: { ...process.env, ...baseEnv }
+  });
+  const sshCommand = options.sshCommand || runtimeTools.ssh;
+  const sftpCommand = options.sftpCommand || runtimeTools.sftp;
+  const pythonCommand = options.pythonCommand || runtimeTools.python;
+  const pythonArgs = Array.isArray(options.pythonArgs)
+    ? options.pythonArgs
+    : runtimeTools.pythonArgs;
   const sftpHelperSource = fs.readFileSync(
     path.join(__dirname, "sftp-host.py"),
     "utf8"
   );
-  const baseEnv = options.env || {};
   const defaultHostTrustOptions = {
-    sshKeyscanCommand: options.sshKeyscanCommand || "/usr/bin/ssh-keyscan",
+    sshKeyscanCommand: options.sshKeyscanCommand || runtimeTools.sshKeyscan,
     trustCacheMs: options.hostKeyTrustCacheMs,
     allowKnownHostsFallback: Boolean(options.hostKeyAllowKnownHostsFallback),
     ...(options.hostTrustOptions || {})
@@ -1310,6 +1355,7 @@ function createSshBackend(options = {}) {
       env.SSH_ASKPASS = askpass.helperFile;
       env.SSH_ASKPASS_REQUIRE = "force";
       env.DISPLAY = env.DISPLAY || "orbitdesk:0";
+      if (askpass.env) Object.assign(env, askpass.env);
     } else {
       delete env.SSH_ASKPASS;
       delete env.SSH_ASKPASS_REQUIRE;
@@ -2073,6 +2119,7 @@ function createSshBackend(options = {}) {
           baseArgs.push(rawArgs[index]);
         }
         const args = [
+          ...pythonArgs,
           "-u",
           helperFile,
           passwordFile,

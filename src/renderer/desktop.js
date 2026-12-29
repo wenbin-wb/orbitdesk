@@ -4259,6 +4259,14 @@
           ${hiddenTabs.length ? `<button class="od-workspace-tab-add" type="button" data-od-tab-add title="${attr(t("打开更多桌面标签", "Open more desktop tabs"))}" aria-label="${attr(t("打开更多桌面标签", "Open more desktop tabs"))}">${icon("plus", 12)}</button>` : ""}
         </div>`
       : "";
+    const windowControls = state.options.platform &&
+      state.options.platform !== "darwin"
+      ? `<div class="od-window-controls" aria-label="${attr(t("窗口控制", "Window controls"))}">
+          <button type="button" data-od-app-window-action="minimize" aria-label="${attr(t("最小化", "Minimize"))}" title="${attr(t("最小化", "Minimize"))}">${icon("minimize", 12)}</button>
+          <button type="button" data-od-app-window-action="maximize" aria-label="${attr(t("最大化", "Maximize"))}" title="${attr(t("最大化", "Maximize"))}">${icon("maximize", 11)}</button>
+          <button type="button" class="is-close" data-od-app-window-action="close" aria-label="${attr(t("关闭", "Close"))}" title="${attr(t("关闭", "Close"))}">${icon("close", 12)}</button>
+        </div>`
+      : "";
     host.innerHTML = `<div class="od-topbar-left">
         <span class="od-brand-mark">${Icons?.brand ? Icons.brand(28) : icon("orbit", 24)}</span>
         <div class="od-brand-copy">
@@ -4285,6 +4293,7 @@
         <button class="od-exit-btn" type="button" data-od-exit title="${attr(t("返回 OrbitDesk 工作台", "Return to OrbitDesk workspace"))}">
           ${icon("arrowLeft", 14)}<span>${t("返回工作台", "Back to workspace")}</span>
         </button>
+        ${windowControls}
       </div>`;
   }
 
@@ -5922,17 +5931,12 @@
         ${active ? `<i class="od-dock-dot" aria-hidden="true"></i>` : ""}
       </button>`;
     }).join("");
-    const reorderControls = state.prefs.dockApps.length
-      ? `<span class="od-dock-reorder-controls" data-od-dock-reorder-controls>
-          <button class="od-dock-reset-order" type="button" data-od-dock-reset-order title="${attr(t("恢复默认 Dock 顺序", "Reset Dock order to default"))}" aria-label="${attr(t("恢复默认 Dock 顺序", "Reset Dock order to default"))}">${icon("refresh", 12)}<span>${t("默认顺序", "Reset order")}</span></button>
-        </span>`
-      : "";
     const shortcutsDock = renderDockShortcuts();
     const dockHint = state.prefs.dockApps.length
-      ? `<span id="od-dock-reorder-hint" class="od-dock-reorder-hint" data-od-dock-reorder-hint>${t("拖动排序 · Alt+←/→ 调整", "Drag to reorder · Alt+←/→ to move")}</span>`
+      ? `<span id="od-dock-reorder-hint" class="od-sr-only" data-od-dock-reorder-hint>${t("拖动排序 · Alt+←/→ 调整", "Drag to reorder · Alt+←/→ to move")}</span>`
       : "";
     const dockStatus = `<span class="od-sr-only" role="status" aria-live="polite" data-od-dock-status></span>`;
-    host.innerHTML = launchpad + dockApps + dockHint + reorderControls + shortcutsDock + dockStatus;
+    host.innerHTML = launchpad + dockApps + dockHint + shortcutsDock + dockStatus;
   }
 
   function renderDockShortcuts() {
@@ -6092,8 +6096,7 @@
         node
       ])
     );
-    const anchor = host.querySelector("#od-dock-reorder-hint") ||
-      host.querySelector("[data-od-dock-reorder-controls]");
+    const anchor = host.querySelector("#od-dock-reorder-hint");
     for (const appId of next) {
       const node = nodes.get(appId);
       if (node && anchor) host.insertBefore(node, anchor);
@@ -19091,6 +19094,14 @@
       return;
     }
     const launcherOpenButton = target.closest?.("[data-od-launcher-open]");
+    const windowControl = target.closest?.("[data-od-app-window-action]");
+    if (windowControl) {
+      const action = String(windowControl.dataset.odAppWindowAction || "");
+      if (action === "minimize") window.orbit?.minimize?.();
+      else if (action === "maximize") window.orbit?.toggleMaximize?.();
+      else if (action === "close") window.orbit?.close?.();
+      return;
+    }
     if (launcherOpenButton) {
       if (state.launcher.open) closeLauncher(true);
       else openLauncher();
@@ -19109,10 +19120,6 @@
     }
     if (target.closest?.("[data-od-exit]")) {
       close();
-      return;
-    }
-    if (target.closest?.("[data-od-dock-reset-order]")) {
-      resetDockOrder();
       return;
     }
     if (target.closest?.("[data-od-icon-selection-clear]")) {
@@ -19312,7 +19319,15 @@
       openApp(appId, { newWindow: true });
       return;
     }
-    if (event.target.closest?.("[data-od-window-action]")) return;
+    if (event.target.closest?.("[data-od-window-action]") ||
+        event.target.closest?.("[data-od-app-window-action]")) return;
+    if (state.options.platform &&
+        state.options.platform !== "darwin" &&
+        event.target.closest?.(".od-topbar") &&
+        !event.target.closest?.("button, input, select, textarea, a")) {
+      window.orbit?.toggleMaximize?.();
+      return;
+    }
     const titlebar = event.target.closest?.("[data-od-drag]");
     if (titlebar) {
       const windowEl = titlebar.closest(".od-window");
@@ -19642,6 +19657,21 @@
       });
       return;
     }
+    const dockSurface = event.target.closest?.(".od-dock");
+    if (dockSurface && !event.target.closest?.(".od-dock-item")) {
+      event.preventDefault();
+      showMenu(event.clientX, event.clientY, [
+        {
+          label: t("恢复默认 Dock 顺序", "Reset Dock order to default"),
+          icon: "refresh",
+          onClick: () => resetDockOrder()
+        }
+      ], {
+        anchor: dockSurface,
+        returnFocus: dockSurface
+      });
+      return;
+    }
     const dockItem = event.target.closest?.("[data-od-dock-app]");
     if (dockItem) {
       event.preventDefault();
@@ -19680,6 +19710,11 @@
           label: t("从 Dock 取消固定", "Unpin from Dock"),
           icon: "pin",
           onClick: () => togglePinnedApp(appId)
+        },
+        {
+          label: t("恢复默认 Dock 顺序", "Reset Dock order to default"),
+          icon: "refresh",
+          onClick: () => resetDockOrder()
         }
       ], {
         anchor: dockItem,

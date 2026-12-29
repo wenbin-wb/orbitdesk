@@ -1,9 +1,18 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 
 const projectRoot = path.resolve(__dirname, "..");
+if (process.platform !== "darwin") {
+  const target = process.platform === "win32" ? "win32" : "linux";
+  const result = spawnSync(process.execPath, [
+    path.join(__dirname, "package-app.cjs"),
+    `--platform=${target}`,
+    `--arch=${process.arch}`
+  ], { stdio: "inherit" });
+  process.exit(result.status ?? 1);
+}
 const buildRoot = path.join(projectRoot, "build");
 const stageRoot = path.join(buildRoot, "asar-stage");
 const asarOutput = path.join(buildRoot, "app.asar");

@@ -4,17 +4,17 @@
 
 ## 提交 Issue
 
-- Bug 报告请使用仓库的 Bug 模板，说明 macOS 版本、OrbitDesk 版本、复现步骤、期望行为与实际行为。
+- Bug 报告请使用仓库的 Bug 模板，说明操作系统版本、OrbitDesk 版本、复现步骤、期望行为与实际行为。
 - 功能建议请使用 Feature 模板，说明使用场景与期望的交互。
 - 提交前先搜索是否已有相同 Issue。
 - 请勿在公开 Issue 中粘贴密码、私钥、访问令牌、真实主机地址或未脱敏日志。
 
 ## 开发环境
 
-- macOS
+- macOS、Windows 10/11 或 Linux x64
 - Node.js 22+
-- 系统 OpenSSH（`/usr/bin/ssh`、`/usr/bin/sftp`）
-- `/usr/bin/python3`
+- OpenSSH 客户端（`ssh`、`sftp`、`ssh-keyscan`）
+- Python 3（macOS/Linux 用于 PTY/SFTP 辅助进程；Windows 可省略，终端会自动回退到直接 SSH 模式）
 
 ```bash
 npm ci
@@ -25,10 +25,10 @@ npm test
 
 ```bash
 npm run build:app
-ORBITDESK_APP="$PWD/build/OrbitDesk.app" npm run smoke
+npm run smoke
 ```
 
-如果网络无法下载 Electron，可通过 `ORBITDESK_ELECTRON_APP` 指向已有的 macOS Electron `.app`。
+如果网络无法下载 Electron，macOS 可通过 `ORBITDESK_ELECTRON_APP` 指向已有的 Electron `.app`，其他平台可通过 `ORBITDESK_ELECTRON_BIN` 指定运行时可执行文件。
 
 ## 开发约定
 
@@ -57,7 +57,7 @@ ORBITDESK_APP="$PWD/build/OrbitDesk.app" npm run smoke
 
 1. 从最新 `main` 创建分支。
 2. 完成修改并运行 `npm test`。
-3. 涉及桌面构建或交互时运行 `npm run build:app` 与冒烟测试。
+3. 涉及桌面构建或交互时运行 `npm run build:app` 与冒烟测试；跨平台打包可使用 `build:mac`、`build:win`、`build:linux` 或 `build:all`。
 4. 按 PR 模板填写变更内容、原因与验证方式。
 5. 确认 CI 通过后再请求合并。
 

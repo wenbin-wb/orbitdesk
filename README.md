@@ -2,7 +2,7 @@
 
 # 🛰️ OrbitDesk · 星轨工作台
 
-**离线优先的 macOS 服务器运维工作台**
+**离线优先的跨平台服务器运维工作台**
 
 > 在一个原生桌面应用里管理 SSH 节点、交互终端、SFTP 文件、系统服务、Docker/Compose、网络、AI 助手与桌面环境。
 
@@ -12,7 +12,7 @@
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-22%2B-brightgreen.svg)](https://nodejs.org/)
 [![Electron](https://img.shields.io/badge/Electron-44-47848f.svg)](https://www.electronjs.org/)
-[![macOS](https://img.shields.io/badge/macOS-Desktop-111827.svg)](https://www.apple.com/macos/)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-111827.svg)](#环境要求)
 
 [功能说明](docs/FEATURES.md) · [架构设计](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md)
 
@@ -70,7 +70,7 @@ OrbitDesk 面向需要同时管理多台 Linux/macOS 服务器的开发者与运
 
 ## 技术栈
 
-- **桌面容器**：Electron `44.11.5`
+- **桌面容器**：Electron `44.11.5`（macOS / Windows / Linux）
 - **运行时**：Node.js `22+`
 - **界面**：原生 JavaScript、CSS、SVG 图标，无前端框架
 - **远程协议**：系统 OpenSSH、SFTP、PTY
@@ -83,12 +83,12 @@ OrbitDesk 面向需要同时管理多台 Linux/macOS 服务器的开发者与运
 
 ## 环境要求
 
-- macOS
+- macOS、Windows 10/11 或 Linux x64
 - Node.js 22+
-- 系统 OpenSSH（`/usr/bin/ssh`、`/usr/bin/sftp`）
-- `/usr/bin/python3`
+- OpenSSH 客户端（`ssh`、`sftp`、`ssh-keyscan`）：macOS/Linux 使用系统 OpenSSH；Windows 使用系统自带 OpenSSH 或 Git for Windows
+- Python 3：macOS/Linux 用于 PTY/SFTP 辅助进程；Windows 可省略，终端会自动回退到直接 SSH 模式
 
-首次安装 `electron@44.11.5` 需要从 GitHub 下载运行时。若网络不可达，可通过 `ORBITDESK_ELECTRON_APP` 指向已有的 macOS Electron `.app`。
+首次安装 `electron@44.11.5` 需要从 GitHub 下载运行时。若网络不可达，macOS 可通过 `ORBITDESK_ELECTRON_APP` 指向已有的 Electron `.app`，其他平台可通过 `ORBITDESK_ELECTRON_BIN` 指定运行时可执行文件。
 
 ## 快速开始
 
@@ -104,15 +104,19 @@ npm start
 ```bash
 npm test
 npm run build:app
-ORBITDESK_APP="$PWD/build/OrbitDesk.app" npm run smoke
+npm run smoke
 ```
 
 - `npm test`：运行全部 Node 单元与静态接线测试。
-- `npm run build:app`：生成 `build/app.asar`、`build/OrbitDesk.app` 与 `build/OrbitDesk-1.0.0-x64.dmg`。
-- `npm run smoke`：以独立 profile 启动构建产物，经回环 CDP 验证版本、页面与交互。
+- `npm run build:app`：按当前平台构建。macOS 生成 `build/OrbitDesk.app` 与 DMG；Windows/Linux 生成对应目录与压缩包。
+- `npm run build:mac` / `build:win` / `build:linux`：分别打包对应平台。
+- `npm run build:all`：依次打包 macOS、Windows 与 Linux 目录及压缩包。
+- `npm run smoke`：以独立 profile 启动当前平台构建产物，经回环 CDP 验证版本、页面与交互；可用 `ORBITDESK_APP` 指定应用目录或可执行文件。
 - `npm run start:isolated`：使用独立 HOME、独立 `userData` 并阻断公网运行构建产物。
 
-本地直接启动构建产物：
+离线或受限网络打包时，可通过 `ORBITDESK_ELECTRON_ZIP_DIR` 指向已缓存的 Electron ZIP 目录。
+
+macOS 直接启动构建产物：
 
 ```bash
 open "build/OrbitDesk.app"
@@ -122,7 +126,7 @@ open "build/OrbitDesk.app"
 
 ## 数据目录
 
-应用配置与本地数据保存在独立 `userData`：
+应用配置与本地数据保存在 Electron `userData`（macOS 为 `~/Library/Application Support/OrbitDesk`，Windows 为 `%APPDATA%/OrbitDesk`，Linux 为 `~/.config/OrbitDesk`）：
 
 - `config.json`：语言、端口、主题与窗口偏好。
 - `orbit-service/<hash>/orbit-data.json`：节点、命令、任务、AI 配置等业务数据。

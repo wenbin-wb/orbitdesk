@@ -30,6 +30,7 @@
 │   ├── external-*.cjs     本机应用打开、缓存与分块回写
 │   ├── office-preview.cjs Office 版式级预览
 │   ├── pdf-text-extractor.cjs PDF 文本提取
+│   ├── platform.cjs       跨平台 SSH/SFTP/Python 路径解析
 │   ├── pty-host.py        PTY 辅助进程
 │   ├── sftp-host.py       SFTP 辅助进程
 │   └── renderer/          主界面、桌面环境、终端与编辑器
@@ -104,16 +105,27 @@
 npm ci
 npm test
 npm run build:app
-ORBITDESK_APP="$PWD/build/OrbitDesk.app" npm run smoke
+npm run smoke
 ```
 
-`npm run build:app` 需要 macOS 与 Electron 运行时，生成：
+`npm run build:app` 会按当前平台构建。macOS 使用现有 DMG 流程，生成：
 
 - `build/app.asar`
 - `build/OrbitDesk.app`
 - `build/OrbitDesk-1.0.0-x64.dmg`
 
-本地构建使用 ad-hoc 签名；正式发布需要 Developer ID 签名与公证。
+Windows/Linux 使用 `scripts/package-app.cjs` 与 `@electron/packager` 生成对应平台目录及 `.zip`/`.tar.gz`。跨平台命令：
+
+```bash
+npm run build:mac
+npm run build:win
+npm run build:linux
+npm run build:all
+```
+
+离线或受限网络打包时，可通过 `ORBITDESK_ELECTRON_ZIP_DIR` 指向已缓存的 Electron ZIP 目录。
+
+本地 macOS 构建使用 ad-hoc 签名；正式发布需要 Developer ID 签名与公证。
 
 ## 第三方组件
 

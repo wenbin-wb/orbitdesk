@@ -10,9 +10,9 @@ permissions:
 
 jobs:
   release:
-    name: Build and publish macOS release
+    name: Build and publish cross-platform release
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -29,8 +29,11 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Build application
+      - name: Build macOS application
         run: npm run build:app
+
+      - name: Build cross-platform archives
+        run: npm run build:all
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -38,3 +41,5 @@ jobs:
           generate_release_notes: true
           files: |
             build/OrbitDesk-*.dmg
+            build/OrbitDesk-*.zip
+            build/OrbitDesk-*.tar.gz
