@@ -1,6 +1,6 @@
 # Changelog
 
-本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，当前版本仍处于 `1.0.0` 开发阶段。
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，当前版本为 `1.0.0-dev.0` 开发版。
 
 ## [Unreleased]
 
@@ -21,6 +21,7 @@
 
 ### Changed
 
+- 版本号调整为 `1.0.0-dev.0`，新增开发构建 Artifact 工作流与 `v*` 标签触发的正式发布工作流。
 - 统一开源仓库结构，补充 README、功能文档、架构文档、路线图、贡献指南、安全策略、行为准则、第三方声明与 GitHub 工作流。
 - 应用中心卡片改为两行网格布局，操作按钮统一对齐并适配窄窗口。
 - 统一应用界面、文档与仓库元数据中的 OrbitDesk / Orbit AI 命名。

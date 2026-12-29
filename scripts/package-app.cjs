@@ -4,7 +4,10 @@ const { spawnSync } = require("node:child_process");
 
 const projectRoot = path.resolve(__dirname, "..");
 const buildRoot = path.join(projectRoot, "build");
-const version = "1.0.0";
+const packageVersion = JSON.parse(
+  fs.readFileSync(path.join(projectRoot, "package.json"), "utf8")
+).version;
+const version = String(process.env.ORBITDESK_VERSION || packageVersion).trim();
 
 function argument(name, fallback) {
   const prefix = `--${name}=`;

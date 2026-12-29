@@ -7,6 +7,9 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 
 const projectRoot = path.resolve(__dirname, "..");
+const packageVersion = JSON.parse(
+  fs.readFileSync(path.join(projectRoot, "package.json"), "utf8")
+).version;
 let appPath = process.env.ORBITDESK_APP || (
   process.platform === "darwin"
     ? path.join(projectRoot, "build/OrbitDesk.app")
@@ -450,7 +453,10 @@ async function main() {
 
     const appInfo = await evaluate("window.orbit.getAppInfo()");
     assert.equal(appInfo.name, "OrbitDesk");
-    assert.equal(appInfo.version, "1.0.0");
+    assert.equal(
+      appInfo.version,
+      process.env.ORBITDESK_VERSION || packageVersion
+    );
     const externalBrowser = await evaluate("window.orbit.browser.externalInfo()");
     assert.equal(typeof externalBrowser?.available, "boolean");
     const autoRefreshDefault = await evaluate(

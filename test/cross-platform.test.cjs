@@ -40,18 +40,33 @@ test("desktop runtime resolves platform tools and provides cross-platform window
 
 test("build scripts expose macOS, Windows, Linux and all-platform packaging", () => {
   const packageJson = JSON.parse(read("package.json"));
+  const packageLock = JSON.parse(read("package-lock.json"));
   const packageApp = read("scripts/package-app.cjs");
   const buildApp = read("scripts/build-app.cjs");
   const release = read(".github/workflows/release.yml");
+  const devBuild = read(".github/workflows/dev-build.yml");
+  assert.equal(packageJson.version, packageLock.version);
+  assert.equal(packageJson.version, packageLock.packages[""].version);
+  assert.match(packageJson.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
   assert.equal(packageJson.scripts["build:mac"], "node scripts/package-app.cjs --platform=darwin --arch=x64");
   assert.equal(packageJson.scripts["build:win"], "node scripts/package-app.cjs --platform=win32 --arch=x64");
   assert.equal(packageJson.scripts["build:linux"], "node scripts/package-app.cjs --platform=linux --arch=x64");
   assert.equal(packageJson.scripts["build:all"], "node scripts/package-app.cjs --platform=all --arch=x64");
   assert.match(packageApp, /@electron\/packager/);
+  assert.match(packageApp, /ORBITDESK_VERSION/);
   assert.match(packageApp, /platform === "win32"/);
   assert.match(packageApp, /platform === "linux"/);
   assert.match(buildApp, /process\.platform !== "darwin"/);
+  assert.match(buildApp, /ORBITDESK_VERSION/);
   assert.match(release, /npm run build:all/);
+  assert.match(release, /Verify release tag matches package version/);
+  assert.match(release, /ORBITDESK_VERSION/);
+  assert.match(release, /SHA256SUMS\.txt/);
+  assert.match(release, /workflow_dispatch/);
   assert.match(release, /build\/OrbitDesk-\*\.zip/);
   assert.match(release, /build\/OrbitDesk-\*\.tar\.gz/);
+  assert.match(devBuild, /workflow_dispatch/);
+  assert.match(devBuild, /schedule/);
+  assert.match(devBuild, /ORBITDESK_VERSION/);
+  assert.match(devBuild, /upload-artifact/);
 });

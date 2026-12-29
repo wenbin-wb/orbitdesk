@@ -154,6 +154,7 @@ open "build/OrbitDesk.app"
 - [功能说明](docs/FEATURES.md)
 - [架构设计](docs/ARCHITECTURE.md)
 - [路线图](docs/ROADMAP.md)
+- [版本与发布](docs/RELEASING.md)
 - [更新日志](CHANGELOG.md)
 - [贡献指南](CONTRIBUTING.md)
 - [安全策略](SECURITY.md)
@@ -163,6 +164,12 @@ open "build/OrbitDesk.app"
 ## 贡献
 
 欢迎提交 Issue 与 Pull Request。提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并确保 `npm test` 通过。
+
+## 版本与发布
+
+当前开发版本为 `1.0.0-dev.0`。开发构建由 `Development Build` 工作流手动或每日定时生成，并作为 Actions Artifact 保留 14 天；正式版本通过 `v1.0.0` 形式的标签触发 `Release` 工作流，自动构建 macOS / Windows / Linux 产物并创建 GitHub Release。
+
+完整步骤见 [docs/RELEASING.md](docs/RELEASING.md)。
 
 ## 许可证
 

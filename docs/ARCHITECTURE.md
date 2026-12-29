@@ -112,7 +112,7 @@ npm run smoke
 
 - `build/app.asar`
 - `build/OrbitDesk.app`
-- `build/OrbitDesk-1.0.0-x64.dmg`
+- `build/OrbitDesk-<version>-<arch>.dmg`
 
 Windows/Linux 使用 `scripts/package-app.cjs` 与 `@electron/packager` 生成对应平台目录及 `.zip`/`.tar.gz`。跨平台命令：
 
@@ -126,6 +126,8 @@ npm run build:all
 离线或受限网络打包时，可通过 `ORBITDESK_ELECTRON_ZIP_DIR` 指向已缓存的 Electron ZIP 目录。
 
 本地 macOS 构建使用 ad-hoc 签名；正式发布需要 Developer ID 签名与公证。
+
+开发构建与正式发布工作流见 [RELEASING.md](RELEASING.md)。
 
 ## 第三方组件
 

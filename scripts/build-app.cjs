@@ -14,12 +14,20 @@ if (process.platform !== "darwin") {
   process.exit(result.status ?? 1);
 }
 const buildRoot = path.join(projectRoot, "build");
+const packageVersion = JSON.parse(
+  fs.readFileSync(path.join(projectRoot, "package.json"), "utf8")
+).version;
+const buildVersion = String(process.env.ORBITDESK_VERSION || packageVersion).trim();
+const bundleVersion = `${buildVersion.split("-")[0].replace(/[^0-9.]/g, "")}.1`;
 const stageRoot = path.join(buildRoot, "asar-stage");
 const asarOutput = path.join(buildRoot, "app.asar");
 const dmgStage = path.join(buildRoot, "dmg-stage");
 const appName = "OrbitDesk.app";
 const appOutput = path.join(buildRoot, appName);
-const dmgOutput = path.join(buildRoot, "OrbitDesk-1.0.0-x64.dmg");
+const dmgOutput = path.join(
+  buildRoot,
+  `OrbitDesk-${buildVersion}-${process.arch}.dmg`
+);
 
 function removeWithinBuild(target) {
   const resolved = path.resolve(target);
@@ -158,8 +166,8 @@ function assembleApplication(runtime) {
   replacePlistValue(plistPath, "CFBundleDisplayName", "OrbitDesk");
   replacePlistValue(plistPath, "CFBundleName", "OrbitDesk");
   replacePlistValue(plistPath, "CFBundleExecutable", runtime.executableName);
-  replacePlistValue(plistPath, "CFBundleShortVersionString", "1.0.0");
-  replacePlistValue(plistPath, "CFBundleVersion", "1.0.0.1");
+  replacePlistValue(plistPath, "CFBundleShortVersionString", buildVersion);
+  replacePlistValue(plistPath, "CFBundleVersion", bundleVersion);
   replacePlistValue(
     plistPath,
     "NSHumanReadableCopyright",
@@ -201,7 +209,7 @@ function buildDmg() {
   run("/usr/bin/hdiutil", [
     "create",
     "-volname",
-    "OrbitDesk 1.0.0",
+    `OrbitDesk ${buildVersion}`,
     "-srcfolder",
     dmgStage,
     "-ov",
