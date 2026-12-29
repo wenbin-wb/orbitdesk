@@ -5,13 +5,15 @@
   <summary>Offline-first SSH, SFTP and server operations workspace</summary>
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
+  <developer id="github.com/wenbin-wb">
+    <name>wenbin-wb</name>
+  </developer>
   <description>
     <p>OrbitDesk is a cross-platform desktop workspace for SSH, SFTP, terminal sessions, remote monitoring and AI-assisted server operations.</p>
     <p>Data stays in an isolated local directory and connections are made only to servers and model services configured by the user.</p>
   </description>
   <launchable type="desktop-id">orbitdesk.desktop</launchable>
-  <url type="homepage">https://github.com/wenbin-wb/orbitdesk</url>
-  <url type="bugtracker">https://github.com/wenbin-wb/orbitdesk/issues</url>
+  <content_rating type="oars-1.1"/>
   <provides>
     <binary>orbitdesk</binary>
   </provides>

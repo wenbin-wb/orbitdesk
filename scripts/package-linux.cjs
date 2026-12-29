@@ -30,7 +30,7 @@ Exec=/opt/OrbitDesk/OrbitDesk %U
 Icon=orbitdesk
 Terminal=false
 Type=Application
-Categories=Network;RemoteAccess;Development;
+Categories=Network;Development;
 StartupWMClass=OrbitDesk
 `;
 
@@ -67,8 +67,8 @@ function createDeb() {
   const appDataDir = path.join(stage, "usr", "share", "metainfo");
   fs.mkdirSync(appDataDir, { recursive: true });
   fs.copyFileSync(
-    path.join(projectRoot, "assets", "orbitdesk.appdata.xml"),
-    path.join(appDataDir, "orbitdesk.appdata.xml")
+    path.join(projectRoot, "assets", "app.orbitdesk.desktop.appdata.xml"),
+    path.join(appDataDir, "app.orbitdesk.desktop.appdata.xml")
   );
   const debianDir = path.join(stage, "DEBIAN");
   fs.mkdirSync(debianDir, { recursive: true });
@@ -128,8 +128,8 @@ function createAppImage() {
   const shareMeta = path.join(appImageDir, "usr", "share", "metainfo");
   fs.mkdirSync(shareMeta, { recursive: true });
   fs.copyFileSync(
-    path.join(projectRoot, "assets", "orbitdesk.appdata.xml"),
-    path.join(shareMeta, "orbitdesk.appdata.xml")
+    path.join(projectRoot, "assets", "app.orbitdesk.desktop.appdata.xml"),
+    path.join(shareMeta, "app.orbitdesk.desktop.appdata.xml")
   );
   const output = path.join(
     buildRoot,
