@@ -4,14 +4,24 @@ const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
 
 const projectRoot = path.resolve(__dirname, "..");
+function argument(name, fallback) {
+  const prefix = `--${name}=`;
+  const match = process.argv.slice(2).find((value) => value.startsWith(prefix));
+  return match ? match.slice(prefix.length) : fallback;
+}
+const requestedArch = argument("arch", process.arch);
 if (process.platform !== "darwin") {
   const target = process.platform === "win32" ? "win32" : "linux";
   const result = spawnSync(process.execPath, [
     path.join(__dirname, "package-app.cjs"),
     `--platform=${target}`,
-    `--arch=${process.arch}`
+    `--arch=${requestedArch}`
   ], { stdio: "inherit" });
   process.exit(result.status ?? 1);
+}
+if (!["arm64", "x64"].includes(requestedArch)) {
+  console.error(`不支持的 macOS 架构: ${requestedArch}`);
+  process.exit(1);
 }
 const buildRoot = path.join(projectRoot, "build");
 const packageVersion = JSON.parse(
@@ -19,15 +29,19 @@ const packageVersion = JSON.parse(
 ).version;
 const buildVersion = String(process.env.ORBITDESK_VERSION || packageVersion).trim();
 const bundleVersion = `${buildVersion.split("-")[0].replace(/[^0-9.]/g, "")}.1`;
+const signingIdentity = String(
+  process.env.ORBITDESK_MAC_SIGN_IDENTITY || ""
+).trim() || "-";
 const stageRoot = path.join(buildRoot, "asar-stage");
 const asarOutput = path.join(buildRoot, "app.asar");
-const dmgStage = path.join(buildRoot, "dmg-stage");
+const dmgStage = path.join(buildRoot, `dmg-stage-${requestedArch}`);
 const appName = "OrbitDesk.app";
-const appOutput = path.join(buildRoot, appName);
+const appOutput = path.join(buildRoot, `OrbitDesk-${requestedArch}.app`);
 const dmgOutput = path.join(
   buildRoot,
-  `OrbitDesk-${buildVersion}-${process.arch}.dmg`
+  `OrbitDesk-${buildVersion}-${requestedArch}.dmg`
 );
+let asarRawHeader = null;
 
 function removeWithinBuild(target) {
   const resolved = path.resolve(target);
@@ -37,30 +51,83 @@ function removeWithinBuild(target) {
   fs.rmSync(resolved, { recursive: true, force: true });
 }
 
-function findElectronRuntime() {
-  const candidates = [
-    process.env.ORBITDESK_ELECTRON_APP,
-    path.join(projectRoot, "node_modules/electron/dist/Electron.app")
-  ].filter(Boolean);
-
-  for (const candidate of candidates) {
-    const executable = path.join(candidate, "Contents/MacOS/OrbitDesk");
-    const fallbackExecutable = path.join(candidate, "Contents/MacOS/Electron");
-    const framework = path.join(
-      candidate,
-      "Contents/Frameworks/Electron Framework.framework"
-    );
-    if (fs.existsSync(framework) &&
-        (fs.existsSync(executable) || fs.existsSync(fallbackExecutable))) {
-      return {
-        path: candidate,
-        executableName: fs.existsSync(executable) ? "OrbitDesk" : "Electron"
-      };
-    }
-  }
-  throw new Error(
-    "未找到 Electron 运行时；先执行 npm install，或通过 ORBITDESK_ELECTRON_APP 指定 Electron.app"
+function describeRuntime(candidate) {
+  if (!candidate) return null;
+  const executable = path.join(candidate, "Contents/MacOS/OrbitDesk");
+  const fallbackExecutable = path.join(candidate, "Contents/MacOS/Electron");
+  const framework = path.join(
+    candidate,
+    "Contents/Frameworks/Electron Framework.framework"
   );
+  if (!fs.existsSync(framework) ||
+      (!fs.existsSync(executable) && !fs.existsSync(fallbackExecutable))) {
+    return null;
+  }
+  return {
+    path: candidate,
+    executableName: fs.existsSync(executable) ? "OrbitDesk" : "Electron"
+  };
+}
+
+async function ensureElectronRuntime(targetArch) {
+  const envRuntime = String(process.env.ORBITDESK_ELECTRON_APP || "").trim();
+  if (envRuntime) {
+    const described = describeRuntime(envRuntime);
+    if (!described) {
+      throw new Error(`ORBITDESK_ELECTRON_APP 不是有效的 Electron 运行时: ${envRuntime}`);
+    }
+    return described;
+  }
+  const localRuntime = path.join(
+    projectRoot,
+    "node_modules/electron/dist/Electron.app"
+  );
+  if (targetArch === process.arch) {
+    const describedLocal = describeRuntime(localRuntime);
+    if (describedLocal) return describedLocal;
+  }
+  const electronVersion = JSON.parse(
+    fs.readFileSync(
+      path.join(projectRoot, "node_modules/electron/package.json"),
+      "utf8"
+    )
+  ).version;
+  const cacheDir = path.join(
+    buildRoot,
+    ".electron-runtime",
+    `electron-v${electronVersion}-darwin-${targetArch}`
+  );
+  const cachedApp = path.join(cacheDir, "Electron.app");
+  const describedCached = describeRuntime(cachedApp);
+  if (describedCached) return describedCached;
+
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const { downloadArtifact } = require("@electron/get");
+  const zipPath = await downloadArtifact({
+    version: electronVersion,
+    artifactName: "electron",
+    platform: "darwin",
+    arch: targetArch
+  });
+  const extractDir = path.join(cacheDir, `extract-${Date.now()}`);
+  fs.mkdirSync(extractDir, { recursive: true });
+  try {
+    run("/usr/bin/ditto", ["-x", "-k", zipPath, extractDir]);
+    const extractedApp = path.join(extractDir, "Electron.app");
+    const describedExtracted = describeRuntime(extractedApp);
+    if (!describedExtracted) {
+      throw new Error(`下载的 Electron 运行时不完整 (${targetArch})`);
+    }
+    fs.rmSync(cachedApp, { recursive: true, force: true });
+    fs.renameSync(extractedApp, cachedApp);
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+  const described = describeRuntime(cachedApp);
+  if (!described) {
+    throw new Error(`Electron 运行时缓存不可用 (${targetArch})`);
+  }
+  return described;
 }
 
 function writeAsar(sourceDirectory, outputFile) {
@@ -107,6 +174,7 @@ function writeAsar(sourceDirectory, outputFile) {
   prefix.writeUInt32LE(header.length, 12);
 
   fs.writeFileSync(outputFile, Buffer.concat([prefix, alignedHeader, ...chunks]));
+  return Buffer.concat([prefix.subarray(8), alignedHeader]);
 }
 
 function run(file, args) {
@@ -128,7 +196,14 @@ function removePlistValue(plistPath, key) {
 
 function prepareAsarStage() {
   fs.mkdirSync(stageRoot, { recursive: true });
-  fs.copyFileSync(path.join(projectRoot, "package.json"), path.join(stageRoot, "package.json"));
+  const packageJson = JSON.parse(
+    fs.readFileSync(path.join(projectRoot, "package.json"), "utf8")
+  );
+  packageJson.version = buildVersion;
+  fs.writeFileSync(
+    path.join(stageRoot, "package.json"),
+    `${JSON.stringify(packageJson, null, 2)}\n`
+  );
   fs.cpSync(path.join(projectRoot, "src"), path.join(stageRoot, "src"), {
     recursive: true
   });
@@ -176,7 +251,22 @@ function assembleApplication(runtime) {
   removePlistValue(plistPath, "CFBundleAlternateNames");
   removePlistValue(plistPath, "CFBundleURLTypes");
   removePlistValue(plistPath, "MDItemKeywords");
-  removePlistValue(plistPath, "ElectronAsarIntegrity");
+  const asarIntegrityHash = crypto
+    .createHash("sha256")
+    .update(asarRawHeader || Buffer.alloc(0))
+    .digest("hex");
+  run("/usr/bin/plutil", [
+    "-replace",
+    "ElectronAsarIntegrity",
+    "-json",
+    JSON.stringify({
+      "Resources/app.asar": {
+        algorithm: "SHA256",
+        hash: asarIntegrityHash
+      }
+    }),
+    plistPath
+  ]);
   removePlistValue(plistPath, "TeamIdentifier");
 
   const executable = path.join(
@@ -188,13 +278,12 @@ function assembleApplication(runtime) {
     throw new Error(`运行时缺少主可执行文件: ${executable}`);
   }
 
-  run("/usr/bin/codesign", [
-    "--force",
-    "--deep",
-    "--sign",
-    "-",
-    appOutput
-  ]);
+  const codesignArgs = ["--force", "--deep", "--sign", signingIdentity];
+  if (signingIdentity !== "-") {
+    codesignArgs.push("--options", "runtime", "--timestamp");
+  }
+  codesignArgs.push(appOutput);
+  run("/usr/bin/codesign", codesignArgs);
 }
 
 function buildDmg() {
@@ -217,6 +306,15 @@ function buildDmg() {
     "UDZO",
     dmgOutput
   ]);
+  if (signingIdentity !== "-") {
+    run("/usr/bin/codesign", [
+      "--force",
+      "--timestamp",
+      "--sign",
+      signingIdentity,
+      dmgOutput
+    ]);
+  }
   removeWithinBuild(dmgStage);
 }
 
@@ -227,26 +325,33 @@ function digestFile(filePath) {
     .digest("hex");
 }
 
-fs.mkdirSync(buildRoot, { recursive: true });
-removeWithinBuild(stageRoot);
-prepareAsarStage();
-writeAsar(stageRoot, asarOutput);
-removeWithinBuild(stageRoot);
+async function main() {
+  fs.mkdirSync(buildRoot, { recursive: true });
+  removeWithinBuild(stageRoot);
+  prepareAsarStage();
+  asarRawHeader = writeAsar(stageRoot, asarOutput);
+  removeWithinBuild(stageRoot);
 
-const runtime = findElectronRuntime();
-assembleApplication(runtime);
-buildDmg();
+  const runtime = await ensureElectronRuntime(requestedArch);
+  assembleApplication(runtime);
+  buildDmg();
 
-const result = {
-  runtime: runtime.path,
-  runtimeExecutable: runtime.executableName,
-  asar: asarOutput,
-  application: appOutput,
-  dmg: dmgOutput,
-  sha256: {
-    asar: digestFile(asarOutput),
-    dmg: digestFile(dmgOutput)
-  }
-};
+  const result = {
+    arch: requestedArch,
+    runtime: runtime.path,
+    runtimeExecutable: runtime.executableName,
+    asar: asarOutput,
+    application: appOutput,
+    dmg: dmgOutput,
+    sha256: {
+      asar: digestFile(asarOutput),
+      dmg: digestFile(dmgOutput)
+    }
+  };
+  console.log(JSON.stringify(result, null, 2));
+}
 
-console.log(JSON.stringify(result, null, 2));
+main().catch((error) => {
+  console.error(error?.stack || error);
+  process.exit(1);
+});

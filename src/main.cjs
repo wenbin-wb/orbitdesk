@@ -58,7 +58,8 @@ const {
   trustedExternalApp
 } = require("./external-file-apps.cjs");
 const {
-  externalFileError
+  externalFileError,
+  isHighRiskExecutablePath
 } = require("./external-file-policy.cjs");
 const { createExternalFileSessionStore } = require("./external-file-sessions.cjs");
 const {
@@ -647,6 +648,7 @@ async function stopServiceInternal() {
   const activeBrowser = browserManager;
   const activeTunnel = tunnelManager;
   const activeTerminal = terminalHost;
+  await externalUploadCoordinator.cancelAll().catch(() => {});
   localService = null;
   externalBrowserManager = null;
   browserManager = null;
@@ -672,7 +674,6 @@ async function stopServiceInternal() {
     await activeTunnel.closeAll().catch(() => {});
   }
   await active.close();
-  await externalUploadCoordinator.cancelAll().catch(() => {});
   return serviceStatus();
 }
 
@@ -1734,6 +1735,12 @@ function registerIpc() {
           size: record.size,
           app: explicitExecutable.name
         };
+      }
+      if (isHighRiskExecutablePath(record.localPath)) {
+        throw externalFileError(
+          "EXTERNAL_APP_RISK",
+          "为防止执行远程脚本或程序，已阻止用默认应用直接打开可执行文件；请选用可信应用或使用内置编辑器查看"
+        );
       }
       const openError = await shell.openPath(record.localPath);
       if (openError) throw externalFileError("EXTERNAL_OPEN_FAILED", openError);
@@ -2825,6 +2832,15 @@ if (!singleInstanceLock) {
       browserManager = null;
     }
     if (serviceOpen) await stopService().catch(() => {});
+    if (terminalHost) {
+      try {
+        terminalHost.closeAll?.();
+      } catch {}
+      terminalHost = null;
+    }
+    try {
+      externalFileSessions.clearAll?.();
+    } catch {}
     if (tunnelManager) {
       await tunnelManager.closeAll().catch(() => {});
       tunnelManager = null;
@@ -2840,6 +2856,19 @@ process.on("uncaughtException", (error) => {
     fs.appendFileSync(
       path.join(logDir, "main.log"),
       `${new Date().toISOString()} ${error.stack || error.message}\n`,
+      "utf8"
+    );
+  } catch {}
+});
+
+process.on("unhandledRejection", (reason) => {
+  try {
+    const logDir = path.join(app.getPath("userData"), "logs");
+    fs.mkdirSync(logDir, { recursive: true });
+    const detail = reason && reason.stack ? reason.stack : String(reason);
+    fs.appendFileSync(
+      path.join(logDir, "main.log"),
+      `${new Date().toISOString()} unhandled-rejection ${detail}\n`,
       "utf8"
     );
   } catch {}

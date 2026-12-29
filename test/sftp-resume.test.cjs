@@ -523,7 +523,7 @@ test("resumable upload handles fresh, partial, complete and oversized parts", as
   let phaseCalls = harness.calls.slice(phaseStart);
   assert.deepEqual(
     phaseCalls.flatMap((call) => call.commands.map((item) => item.verb)),
-    ["ls", "reput", "ls", "rename", "rm", "rename"]
+    ["ls", "reput", "ls", "rename", "rename", "rename", "rm"]
   );
   assert.equal(
     phaseCalls
@@ -547,7 +547,7 @@ test("resumable upload handles fresh, partial, complete and oversized parts", as
   phaseCalls = harness.calls.slice(phaseStart);
   assert.deepEqual(
     phaseCalls.flatMap((call) => call.commands.map((item) => item.verb)),
-    ["ls", "ls", "rename", "rm", "rename"]
+    ["ls", "ls", "rename", "rename", "rename", "rm"]
   );
 
   phaseStart = harness.calls.length;
@@ -565,7 +565,7 @@ test("resumable upload handles fresh, partial, complete and oversized parts", as
   phaseCalls = harness.calls.slice(phaseStart);
   assert.deepEqual(
     phaseCalls.flatMap((call) => call.commands.map((item) => item.verb)),
-    ["ls", "rm", "put", "ls", "rename", "rm", "rename"]
+    ["ls", "rm", "put", "ls", "rename", "rename", "rename", "rm"]
   );
 });
 
@@ -641,10 +641,10 @@ test("resumable upload preserves partials and reports safe rename errors", async
   );
   assert.equal(renameFailed.ok, false);
   assert.match(renameFailed.error, /重命名远程临时分片失败/);
-  assert.match(renameFailed.error, /覆盖目标失败/);
+  assert.match(renameFailed.error, /备份现有目标失败/);
   assert.equal(renameFailed.error.includes(SECRET), false);
   assert.equal(harness.remote.get(renamePart).content.toString(), "1234");
-  assert.equal(harness.remote.has("/srv/rename-fail.bin"), false);
+  assert.equal(harness.remote.get("/srv/rename-fail.bin").content.toString(), "old");
 
   harness.setFile("/srv/rename-fail.bin", "old");
   harness.behavior.renameFailures = 0;

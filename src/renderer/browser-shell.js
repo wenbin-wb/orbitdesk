@@ -162,16 +162,6 @@
     }, durationMs);
   }
 
-  function setLoading(loading) {
-    elements.progress.classList.toggle("is-loading", loading);
-    elements.reload.title = loading ? "停止加载" : "刷新";
-    elements.reload.setAttribute("aria-label", loading ? "停止加载" : "刷新");
-    if (loading) {
-      setStatusText("正在通过服务器加载页面…");
-      elements.error.hidden = true;
-    }
-  }
-
   function clearLoadingFallback() {
     if (loadingFallback) {
       clearTimeout(loadingFallback);
@@ -216,6 +206,13 @@
   }
 
   function navigate(raw, options = {}) {
+    if (isTunnelOffline()) {
+      clearLoadingFallback();
+      elements.progress.classList.remove("is-loading");
+      setStatusText("SSH 隧道已断开，无法打开新页面");
+      if (elements.tunnelAlert) elements.tunnelAlert.hidden = false;
+      return false;
+    }
     let url;
     try {
       url = options.exact ? raw : normalizeBrowserInput(raw);
@@ -459,6 +456,7 @@
       elements.tunnelAlert.hidden = !offline;
     }
     if (offline) {
+      clearLoadingFallback();
       if (elements.tunnelAlertTitle) {
         elements.tunnelAlertTitle.textContent = status === "closed"
           ? "SSH 隧道已关闭"

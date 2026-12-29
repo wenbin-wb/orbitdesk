@@ -374,6 +374,7 @@ test("static route submission prevents duplicate concurrent requests", async () 
   };
   const first = submit(event);
   const second = submit(event);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(calls.filter((call) => call.route === "/node/system/route").length, 1);
   release({ ok: true, action: "add" });
   await Promise.all([first, second]);
@@ -453,6 +454,7 @@ test("network panel saves, applies and deletes profiles and submits batch route 
         : null
     }
   });
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const createCall = calls.find((call) => call.route === "/node/system/networkProfileCreate");
   assert.ok(createCall);
   assert.equal(createCall.payload.confirm, true);
@@ -467,6 +469,7 @@ test("network panel saves, applies and deletes profiles and submits batch route 
         : null
     }
   });
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const applyCall = calls.find((call) => call.route === "/node/system/networkConfig/apply");
   assert.ok(applyCall);
   assert.equal(applyCall.payload.confirm, true);
@@ -481,6 +484,7 @@ test("network panel saves, applies and deletes profiles and submits batch route 
         : null
     }
   });
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const deleteCall = calls.find((call) => call.route === "/node/system/networkProfileDelete");
   assert.ok(deleteCall);
   assert.equal(deleteCall.payload.profileId, "np-office-01");
@@ -502,6 +506,7 @@ test("network panel saves, applies and deletes profiles and submits batch route 
     },
     preventDefault() {}
   });
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const batchCall = calls.find((call) => call.route === "/node/system/routeBatch");
   assert.ok(batchCall);
   assert.equal(batchCall.payload.confirm, true);

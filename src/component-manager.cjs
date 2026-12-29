@@ -700,6 +700,7 @@ function verifyArchive(archivePath, expectedSha256, expectedTarget) {
   const entries = zipEntries(resolved);
   const prefix = expectedTargetNormalized ? `${expectedTargetNormalized}/` : "";
   let expandedBytes = 0;
+  let parsedEntries = 0;
   const detail = execFileSync(runtimeTools.unzip, ["-Z", "-l", resolved], {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
@@ -707,13 +708,29 @@ function verifyArchive(archivePath, expectedSha256, expectedTarget) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   for (const line of detail.split("\n")) {
-    if (/^l/.test(line)) throw componentError("SYMLINK_REJECTED", "资源包禁止包含符号链接");
-    const columns = line.trim().split(/\s+/);
-    if (!/^[dl\-][rwxstST\-]{9}$/.test(columns[0] || "")) continue;
-    expandedBytes += Number(columns[3] || 0);
+    const trimmed = line.trimStart();
+    if (!trimmed) continue;
+    const type = trimmed[0];
+    if (type === "l") {
+      throw componentError("SYMLINK_REJECTED", "资源包禁止包含符号链接");
+    }
+    if (type === "b" || type === "c" || type === "p" || type === "s") {
+      throw componentError("INVALID_ARCHIVE", "资源包禁止包含特殊文件");
+    }
+    const columns = trimmed.split(/\s+/);
+    if (!/^[d\-][rwxstST\-]{9}$/.test(columns[0] || "")) continue;
+    parsedEntries += 1;
+    const bytes = Number(columns[3]);
+    if (!Number.isFinite(bytes) || bytes < 0) {
+      throw componentError("INVALID_ARCHIVE", "资源包条目大小无效");
+    }
+    expandedBytes += bytes;
     if (expandedBytes > MAX_EXPANDED_BYTES) {
       throw componentError("ARCHIVE_TOO_LARGE", "资源包解压后大小超过限制");
     }
+  }
+  if (parsedEntries !== entries.length) {
+    throw componentError("INVALID_ARCHIVE", "资源包包含无法安全解析的条目名称");
   }
   if (prefix && expectedTargetNormalized !== ".") {
     const allowedParents = new Set();
@@ -759,6 +776,53 @@ function copyPrivateDirectory(source, destination) {
   }
 }
 
+function copyPrivateArchiveNoFollow(source, destination) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let inputFd;
+  try {
+    inputFd = fs.openSync(source, flags);
+  } catch (error) {
+    if (error && (error.code === "ELOOP" || error.code === "EMLINK")) {
+      throw componentError("SYMLINK_REJECTED", "资源包不能是符号链接");
+    }
+    throw componentError("INVALID_ARCHIVE", "无法读取资源包");
+  }
+  let outputFd;
+  try {
+    const stats = fs.fstatSync(inputFd);
+    if (!stats.isFile()) {
+      throw componentError("INVALID_ARCHIVE", "资源包不是普通文件");
+    }
+    if (stats.size <= 0 || stats.size > MAX_ARCHIVE_BYTES) {
+      throw componentError("ARCHIVE_TOO_LARGE", "资源包大小超过限制");
+    }
+    outputFd = fs.openSync(destination, "w", 0o600);
+    const buffer = Buffer.alloc(64 * 1024);
+    let position = 0;
+    while (position < stats.size) {
+      const read = fs.readSync(
+        inputFd,
+        buffer,
+        0,
+        Math.min(buffer.length, stats.size - position),
+        position
+      );
+      if (read <= 0) break;
+      fs.writeSync(outputFd, buffer, 0, read);
+      position += read;
+    }
+    if (position !== stats.size) {
+      throw componentError("INVALID_ARCHIVE", "资源包读取不完整");
+    }
+  } finally {
+    fs.closeSync(inputFd);
+    if (outputFd !== undefined) fs.closeSync(outputFd);
+  }
+  try {
+    fs.chmodSync(destination, 0o600);
+  } catch {}
+}
+
 function createComponentManager(options = {}) {
   const rootDirectory = path.resolve(options.rootDirectory);
   const packagesDirectory = path.join(rootDirectory, "packages");
@@ -767,6 +831,7 @@ function createComponentManager(options = {}) {
   const backupsDirectory = path.join(rootDirectory, "backups");
   const stateFile = path.join(rootDirectory, "components-state.json");
   const transactionFile = path.join(rootDirectory, "transaction.json");
+  let lastRecovery = null;
   const trustedKeysFile = path.join(rootDirectory, "trusted-keys.json");
   const revocationsFile = path.join(rootDirectory, "revoked-keys.json");
   fs.mkdirSync(rootDirectory, { recursive: true, mode: 0o700 });
@@ -1109,9 +1174,29 @@ function createComponentManager(options = {}) {
     let transaction;
     try {
       transaction = JSON.parse(fs.readFileSync(transactionFile, "utf8"));
-    } catch {
-      fs.rmSync(transactionFile, { force: true });
-      return { recovered: false };
+    } catch (error) {
+      const corruptFile = path.join(
+        rootDirectory,
+        `transaction.corrupt-${Date.now()}.json`
+      );
+      try {
+        fs.renameSync(transactionFile, corruptFile);
+      } catch {
+        fs.rmSync(transactionFile, { force: true });
+      }
+      let integrity = null;
+      try {
+        integrity = verifyAllInstalled();
+      } catch {}
+      lastRecovery = {
+        recovered: false,
+        corrupt: true,
+        corruptFile: fs.existsSync(corruptFile) ? corruptFile : "",
+        warning: "事务日志损坏，已保留现场并执行组件完整性自检",
+        reason: error instanceof Error ? error.message : String(error),
+        integrity
+      };
+      return lastRecovery;
     }
     if (transaction?.phase === "replacing") {
       const modules = transaction.modules || [];
@@ -1129,7 +1214,8 @@ function createComponentManager(options = {}) {
     fs.rmSync(transactionFile, { force: true });
     fs.rmSync(stagingDirectory, { recursive: true, force: true });
     fs.mkdirSync(stagingDirectory, { recursive: true, mode: 0o700 });
-    return { recovered: true, transaction };
+    lastRecovery = { recovered: true, transaction };
+    return lastRecovery;
   }
 
   function list() {
@@ -1179,7 +1265,8 @@ function createComponentManager(options = {}) {
       arch: process.arch,
       checks,
       coreReady: checks.filter((item) => item.required).every((item) => item.ok),
-      optionalInstalled: Object.keys(readState().installed).length
+      optionalInstalled: Object.keys(readState().installed).length,
+      recovery: lastRecovery
     };
   }
 
@@ -1212,7 +1299,7 @@ function createComponentManager(options = {}) {
     if (record?.signature) {
       const verification = verifyManifestSignatureWithTrustedKeys(
         record.signature.manifest || record.signature,
-        { nowMs: record.signature.nowMs }
+        { nowMs: options.nowMs }
       );
       result.signatureStatus = verification.status;
       result.signatureExpiresAt = verification.expiresAt;
@@ -1422,22 +1509,25 @@ function createComponentManager(options = {}) {
         if (!archivePath.startsWith(`${originRoot}${path.sep}`)) {
           throw componentError("INVALID_PATH", "资源包路径越出授权目录");
         }
-        const verified = verifyArchive(
-          archivePath,
-          component.sha256,
-          component.target
-        );
         const localArchive = path.join(packagesDirectory, `${component.key}.zip`);
-        fs.copyFileSync(archivePath, localArchive);
+        copyPrivateArchiveNoFollow(archivePath, localArchive);
+        let verified;
         try {
-          fs.chmodSync(localArchive, 0o600);
-        } catch {}
+          verified = verifyArchive(
+            localArchive,
+            component.sha256,
+            component.target
+          );
+        } catch (error) {
+          fs.rmSync(localArchive, { force: true });
+          throw error;
+        }
         const extractDirectory = path.join(stage, component.key);
         fs.mkdirSync(extractDirectory, { recursive: true, mode: 0o700 });
         const targetPrefix = component.target === "."
           ? ""
           : `${component.target.replace(/\/+$/, "")}/`;
-        const args = ["-q", "-o", archivePath];
+        const args = ["-q", "-o", localArchive];
         if (targetPrefix) {
           args.push(`${targetPrefix}*`);
         }

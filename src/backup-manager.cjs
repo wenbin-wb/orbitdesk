@@ -608,13 +608,26 @@ function applyWorkspaceFiles(dataDir, filesInput, options = {}) {
   try {
     writeFileSet(dataDir, nextFiles, { fsImpl });
   } catch (error) {
+    let rollbackSucceeded = true;
+    let rollbackError = null;
     try {
       writeFileSet(dataDir, previousRaw, { fsImpl });
-    } catch {}
-    throw backupError(
+    } catch (failure) {
+      rollbackSucceeded = false;
+      rollbackError = failure;
+    }
+    const restoreError = backupError(
       "BACKUP_RESTORE_FAILED",
-      `写入工作区数据失败，已尝试回滚：${error?.message || error}`
+      rollbackSucceeded
+        ? `写入工作区数据失败，已回滚：${error?.message || error}`
+        : `写入工作区数据失败，且回滚失败：${error?.message || error}；回滚错误：${rollbackError?.message || rollbackError}`
     );
+    restoreError.rollbackSucceeded = rollbackSucceeded;
+    restoreError.rollbackError = rollbackError
+      ? String(rollbackError.stack || rollbackError.message || rollbackError)
+      : "";
+    restoreError.cause = error;
+    throw restoreError;
   }
   return {
     restored: true,
@@ -624,21 +637,53 @@ function applyWorkspaceFiles(dataDir, filesInput, options = {}) {
 
 function readBackupFile(filePath, options = {}) {
   const fsImpl = options.fsImpl || fs;
+  const constants = fsImpl.constants || fs.constants;
   const target = String(filePath || "");
   if (!target) throw backupError("INVALID_BACKUP_FORMAT", "未选择备份文件");
-  let stats;
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0);
+  let descriptor;
   try {
-    stats = fsImpl.statSync(target);
-  } catch {
+    descriptor = fsImpl.openSync(target, flags);
+    const stats = fsImpl.fstatSync(descriptor);
+    if (!stats.isFile()) {
+      throw backupError("INVALID_BACKUP_FORMAT", "备份路径不是普通文件");
+    }
+    if (stats.size > MAX_BACKUP_BYTES) {
+      throw backupError("BACKUP_TOO_LARGE", "备份文件超过 50 MB 安全上限");
+    }
+    if (stats.size <= 0) {
+      throw backupError("INVALID_BACKUP_FORMAT", "备份文件为空");
+    }
+    const buffer = Buffer.alloc(stats.size);
+    let offset = 0;
+    while (offset < stats.size) {
+      const read = fsImpl.readSync(
+        descriptor,
+        buffer,
+        offset,
+        stats.size - offset,
+        offset
+      );
+      if (read <= 0) break;
+      offset += read;
+    }
+    if (offset !== stats.size) {
+      throw backupError("INVALID_BACKUP_FORMAT", "备份文件读取不完整");
+    }
+    return buffer;
+  } catch (error) {
+    if (error instanceof BackupError) throw error;
+    if (error?.code === "ELOOP") {
+      throw backupError("INVALID_BACKUP_FORMAT", "备份文件不能是符号链接");
+    }
     throw backupError("INVALID_BACKUP_FORMAT", "无法读取备份文件");
+  } finally {
+    if (descriptor !== undefined) {
+      try {
+        fsImpl.closeSync(descriptor);
+      } catch {}
+    }
   }
-  if (!stats.isFile()) {
-    throw backupError("INVALID_BACKUP_FORMAT", "备份路径不是普通文件");
-  }
-  if (stats.size > MAX_BACKUP_BYTES) {
-    throw backupError("BACKUP_TOO_LARGE", "备份文件超过 50 MB 安全上限");
-  }
-  return Buffer.from(fsImpl.readFileSync(target));
 }
 
 function exportWorkspaceBackup(options = {}) {
@@ -741,16 +786,48 @@ function safetyBackupPath(backupDirectory, idInput, fsImpl = fs) {
 }
 
 function readEnvelopeMetadataHead(filePath, fsImpl = fs) {
+  const constants = fsImpl.constants || fs.constants;
   let fd;
   try {
-    fd = fsImpl.openSync(filePath, "r");
-    const buffer = Buffer.alloc(64 * 1024);
-    const bytes = fsImpl.readSync(fd, buffer, 0, buffer.length, 0);
-    const head = buffer.subarray(0, bytes).toString("utf8");
-    const format = head.match(/"format"\s*:\s*"([^"]+)"/)?.[1] || "";
-    const version = Number(head.match(/"version"\s*:\s*(\d+)/)?.[1]);
-    const createdAt = head.match(/"createdAt"\s*:\s*"([^"]+)"/)?.[1] || "";
-    const appVersion = head.match(/"appVersion"\s*:\s*"([^"]*)"/)?.[1] || "";
+    fd = fsImpl.openSync(
+      filePath,
+      constants.O_RDONLY | (constants.O_NOFOLLOW || 0)
+    );
+    const chunk = Buffer.alloc(8 * 1024);
+    const chunks = [];
+    let total = 0;
+    let newlineOffset = -1;
+    const maxHeadBytes = 256 * 1024;
+    while (total < maxHeadBytes && newlineOffset < 0) {
+      const read = fsImpl.readSync(fd, chunk, 0, chunk.length, total);
+      if (read <= 0) break;
+      const slice = Buffer.from(chunk.subarray(0, read));
+      const relativeNewline = slice.indexOf(0x0a);
+      if (relativeNewline >= 0) newlineOffset = total + relativeNewline;
+      chunks.push(slice);
+      total += read;
+    }
+    const combined = Buffer.concat(chunks);
+    const headBytes = newlineOffset >= 0
+      ? combined.subarray(0, newlineOffset)
+      : combined;
+    let envelope;
+    try {
+      envelope = JSON.parse(headBytes.toString("utf8"));
+    } catch {
+      throw backupError("INVALID_BACKUP_FORMAT", "安全快照元数据无效");
+    }
+    if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
+      throw backupError("INVALID_BACKUP_FORMAT", "安全快照元数据无效");
+    }
+    const format = envelope.format;
+    const version = Number(envelope.version);
+    const createdAt = typeof envelope.createdAt === "string"
+      ? envelope.createdAt
+      : "";
+    const appVersion = typeof envelope.appVersion === "string"
+      ? envelope.appVersion
+      : "";
     if (format !== BACKUP_FORMAT || version !== BACKUP_VERSION) {
       throw backupError("INVALID_BACKUP_FORMAT", "安全快照格式或版本不受支持");
     }

@@ -27,6 +27,8 @@
   const MAX_SPLIT = 72;
   const DEFAULT_SPLIT = 55;
   const SPLIT_STORAGE_KEY = "orbitdesk:terminal-split:v1";
+  const FONT_STORAGE_KEY = "orbitdesk:terminal-font-size:v1";
+  let sharedTextEncoder = null;
   const TERMINAL_THEME = Object.freeze({
     background: "#050b14",
     foreground: "#d9ede9",
@@ -215,6 +217,16 @@
     return DEFAULT_SPLIT;
   }
 
+  function readStoredFontSize() {
+    try {
+      const stored = Number(window.localStorage?.getItem(FONT_STORAGE_KEY));
+      if (Number.isFinite(stored) && stored >= 10 && stored <= 18) {
+        return stored;
+      }
+    } catch {}
+    return 12.5;
+  }
+
   const state = {
     sessions: new Map(),
     activeId: null,
@@ -224,7 +236,7 @@
     resolveMachine: null,
     listMachines: null,
     translate: (zh, en) => zh,
-    fontSize: 12.5,
+    fontSize: readStoredFontSize(),
     layoutMode: "workspace",
     splitPercent: DEFAULT_SPLIT,
     fullscreen: false,
@@ -1202,7 +1214,10 @@
       if (session.term && session.connectedOnce && status !== "connected") {
         const color = status === "error" ? "31" : "33";
         try {
-          session.term.write(`\r\n\x1b[${color}m[OrbitDesk] ${message}\x1b[0m\r\n`);
+          const safeMessage = stripAnsi(String(message))
+            .replace(/\r\n?/g, "\n")
+            .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
+          session.term.write(`\r\n\x1b[${color}m[OrbitDesk] ${safeMessage}\x1b[0m\r\n`);
         } catch {}
       }
     }
@@ -1221,6 +1236,9 @@
 
   function setFontSize(nextSize) {
     state.fontSize = Math.min(18, Math.max(10, Number(nextSize) || 12.5));
+    try {
+      window.localStorage?.setItem(FONT_STORAGE_KEY, String(state.fontSize));
+    } catch {}
     if (state.root) {
       state.root.style.setProperty("--terminal-font-size", `${state.fontSize}px`);
     }
@@ -1680,10 +1698,25 @@
   function byteLengthOfText(text) {
     const value = String(text ?? "");
     try {
-      return new TextEncoder().encode(value).byteLength;
+      if (!sharedTextEncoder) sharedTextEncoder = new TextEncoder();
+      return sharedTextEncoder.encode(value).byteLength;
     } catch {
       return value.length;
     }
+  }
+
+  let toolbarUpdateTimer = null;
+  let toolbarUpdateSession = null;
+
+  function scheduleToolbarUpdate(session) {
+    toolbarUpdateSession = session;
+    if (toolbarUpdateTimer) return;
+    toolbarUpdateTimer = setTimeout(() => {
+      toolbarUpdateTimer = null;
+      const target = toolbarUpdateSession;
+      toolbarUpdateSession = null;
+      if (target) updateToolbar(target);
+    }, 120);
   }
 
   function acknowledgeOutput(session, bytes) {
@@ -1731,7 +1764,7 @@
       if (session === activeSession()) {
         const idle = state.root?.querySelector(".terminal-idle");
         if (idle && session.status === "connected") idle.hidden = true;
-        updateToolbar(session);
+        scheduleToolbarUpdate(session);
       }
     } else if (message.type === "exit") {
       session.ready = false;

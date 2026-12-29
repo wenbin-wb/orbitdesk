@@ -2,6 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
+const os = require("node:os");
 const path = require("node:path");
 const {
   createSshBackend,
@@ -616,9 +617,17 @@ function isAllowedHostHeader(value) {
 function isAllowedOrigin(value) {
   if (value === undefined || value === null || value === "") return true;
   const origin = String(value).toLowerCase();
-  return origin === "null" ||
-    origin.startsWith("file://") ||
-    origin === "orbitdesk://renderer";
+  return origin === "orbitdesk://renderer";
+}
+
+function safeParseRequestUrl(rawUrl) {
+  try {
+    const text = String(rawUrl === undefined || rawUrl === null ? "/" : rawUrl);
+    if (!text || text.length > 16 * 1024) return null;
+    return new URL(text, "http://127.0.0.1");
+  } catch {
+    return null;
+  }
 }
 
 function knownHostLineMatches(hostField, targetHost, targetPort) {
@@ -1271,10 +1280,33 @@ function createLocalService(options) {
     knownHostsFile
   });
   const aiBackend = options.aiBackend || createAiBackend();
-  const privateToolSocket = path.join(
-    "/tmp",
-    `orbitdesk-${process.getuid?.() || "user"}-${crypto.randomBytes(8).toString("hex")}.sock`
-  );
+  const privateToolSocket = (() => {
+    if (process.platform === "win32") {
+      return `\\\\.\\pipe\\orbitdesk-${process.pid}-${crypto.randomBytes(8).toString("hex")}`;
+    }
+    const shortDir = path.join(
+      "/tmp",
+      `orbitdesk-${process.getuid?.() || "user"}`
+    );
+    try {
+      fs.mkdirSync(shortDir, { recursive: true, mode: 0o700 });
+      fs.chmodSync(shortDir, 0o700);
+    } catch {}
+    const shortPath = path.join(
+      shortDir,
+      `c-${crypto.randomBytes(6).toString("hex")}.sock`
+    );
+    if (shortPath.length <= 100) return shortPath;
+    const fallbackDir = path.join(
+      os.tmpdir(),
+      `od-${process.getuid?.() || "user"}`
+    );
+    try {
+      fs.mkdirSync(fallbackDir, { recursive: true, mode: 0o700 });
+      fs.chmodSync(fallbackDir, 0o700);
+    } catch {}
+    return path.join(fallbackDir, `${crypto.randomBytes(5).toString("hex")}.sock`);
+  })();
   const accessToken = typeof options.accessToken === "string" &&
     options.accessToken.length > 0
     ? options.accessToken
@@ -11552,7 +11584,13 @@ function createLocalService(options) {
 
   function readBody(request) {
     return new Promise((resolve, reject) => {
-      const requestPath = new URL(request.url || "/", "http://127.0.0.1").pathname;
+      const parsedRequestUrl = safeParseRequestUrl(request.url);
+      if (!parsedRequestUrl) {
+        reject(Object.assign(new Error("请求 URL 无效"), { statusCode: 400 }));
+        request.destroy();
+        return;
+      }
+      const requestPath = parsedRequestUrl.pathname;
       const limit = requestPath === "/node/files/uploadBase64"
         ? MAX_BINARY_UPLOAD_ENCODED_BYTES
         : MAX_BODY_BYTES;
@@ -11579,7 +11617,16 @@ function createLocalService(options) {
         }
         try {
           resolve(JSON.parse(text));
-        } catch {
+        } catch (error) {
+          const contentType = String(request.headers["content-type"] || "")
+            .toLowerCase();
+          if (contentType.includes("application/json")) {
+            reject(Object.assign(new Error("请求体不是有效的 JSON"), {
+              statusCode: 400,
+              cause: error
+            }));
+            return;
+          }
           resolve({ value: text });
         }
       });
@@ -11622,7 +11669,12 @@ function createLocalService(options) {
       return;
     }
 
-    const parsed = new URL(request.url || "/", "http://127.0.0.1");
+    const parsed = safeParseRequestUrl(request.url);
+    if (!parsed) {
+      res.writeHead(400);
+      res.end(JSON.stringify(response(null, 400, "请求 URL 无效")));
+      return;
+    }
     const url = parsed.pathname;
     const isPublicHealth = request.method === "GET" && url === "/health";
     if (!isPublicHealth &&
@@ -11694,7 +11746,12 @@ function createLocalService(options) {
           socket.destroy();
           return;
         }
-        const parsed = new URL(request.url || "/", "http://127.0.0.1");
+        const parsed = safeParseRequestUrl(request.url);
+        if (!parsed) {
+          socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+          socket.destroy();
+          return;
+        }
         const key = request.headers["sec-websocket-key"];
         if (!isAllowedHostHeader(request.headers.host) ||
             !isAllowedOrigin(request.headers.origin)) {

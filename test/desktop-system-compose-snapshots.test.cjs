@@ -529,6 +529,7 @@ test("Compose snapshot create is serialized while a request is pending", async (
 
   click(host, "[data-od-compose-snapshot-create]");
   click(host, "[data-od-compose-snapshot-create]");
+  await flush();
   assert.equal(calls.filter((call) => call.route === "/node/system/composeSnapshotCreate").length, 1);
   assert.match(host.innerHTML, /创建中…/);
   assert.match(host.innerHTML, /data-od-compose-snapshot-create[^>]*disabled/);

@@ -114,8 +114,8 @@ test("local control plane requires a token and restricts Host and Origin", async
       Origin: "null"
     }
   });
-  assert.equal(nullOrigin.status, 200);
-  assert.equal(nullOrigin.headers["access-control-allow-origin"], "null");
+  assert.equal(nullOrigin.status, 403);
+  assert.equal(nullOrigin.headers["access-control-allow-origin"], undefined);
 
   const fileOrigin = await rawRequest(ports.multiPort, {
     method: "POST",
@@ -126,8 +126,8 @@ test("local control plane requires a token and restricts Host and Origin", async
       Origin: "file://"
     }
   });
-  assert.equal(fileOrigin.status, 200);
-  assert.equal(fileOrigin.headers["access-control-allow-origin"], "file://");
+  assert.equal(fileOrigin.status, 403);
+  assert.equal(fileOrigin.headers["access-control-allow-origin"], undefined);
 
   const rendererOrigin = await rawRequest(ports.multiPort, {
     method: "POST",
@@ -178,14 +178,21 @@ test("local control plane requires a token and restricts Host and Origin", async
   const preflight = await rawRequest(ports.multiPort, {
     method: "OPTIONS",
     path: "/node/list",
-    headers: { Origin: "null" }
+    headers: { Origin: "orbitdesk://renderer" }
   });
   assert.equal(preflight.status, 204);
-  assert.equal(preflight.headers["access-control-allow-origin"], "null");
+  assert.equal(preflight.headers["access-control-allow-origin"], "orbitdesk://renderer");
   assert.match(
     preflight.headers["access-control-allow-headers"],
     /X-Orbit-Token/
   );
+
+  const nullPreflight = await rawRequest(ports.multiPort, {
+    method: "OPTIONS",
+    path: "/node/list",
+    headers: { Origin: "null" }
+  });
+  assert.equal(nullPreflight.status, 403);
 
   const badHost = await rawRequest(ports.multiPort, {
     method: "POST",

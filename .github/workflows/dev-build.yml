@@ -25,12 +25,18 @@ jobs:
           - os: macos-latest
             platform: darwin
             artifact: build/OrbitDesk-*.dmg
+            build: npm run build:mac
           - os: ubuntu-latest
             platform: linux
-            artifact: build/OrbitDesk-*.tar.gz
+            artifact: |
+              build/OrbitDesk-*.tar.gz
+              build/OrbitDesk-*.deb
+              build/OrbitDesk-*.AppImage
+            build: npm run build:app
           - os: windows-latest
             platform: win32
             artifact: build/OrbitDesk-*.zip
+            build: npm run build:app
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -55,7 +61,18 @@ jobs:
       - name: Build development package
         env:
           ORBITDESK_VERSION: ${{ inputs.version || format('1.0.0-dev.{0}', github.run_number) }}
-        run: npm run build:app
+        run: ${{ matrix.build }}
+
+      - name: Build Linux native packages
+        if: matrix.platform == 'linux'
+        env:
+          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.0-dev.{0}', github.run_number) }}
+          ORBITDESK_APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: |
+          curl -fsSL -o "$ORBITDESK_APPIMAGETOOL" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$ORBITDESK_APPIMAGETOOL"
+          npm run build:linux:packages
 
       - name: Upload development artifact
         uses: actions/upload-artifact@v7

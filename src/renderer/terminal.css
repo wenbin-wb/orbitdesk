@@ -815,11 +815,11 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 27px;
-  padding: 4px 14px;
+  padding: 5px 14px;
   border-top: 1px solid rgba(148, 163, 184, 0.12);
-  color: #7d98ad;
+  color: #a9c2d4;
   background: rgba(5, 12, 22, 0.96);
-  font-size: 9.5px;
+  font-size: 10.5px;
 }
 
 .terminal-footer kbd {
@@ -828,7 +828,7 @@
   padding: 0 4px;
   border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 4px;
-  color: #b8ccda;
+  color: #d5e8f4;
   background: rgba(148, 163, 184, 0.09);
   font: 8.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }

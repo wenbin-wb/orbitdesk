@@ -151,7 +151,9 @@
         type: "all"
       },
       tasks: {
-        query: ""
+        query: "",
+        status: "all",
+        type: "all"
       }
     },
     data: {
@@ -502,6 +504,12 @@
     if (state.modal?.type === "task-detail" && modal?.type !== "task-detail") {
       invalidateTaskRequests();
     }
+    if (state.modal && state.modal !== modal &&
+        typeof state.modal.onCancel === "function") {
+      try {
+        state.modal.onCancel();
+      } catch {}
+    }
     if (!state.modal && document.activeElement instanceof HTMLElement) {
       state.modalReturnFocus = document.activeElement;
     }
@@ -515,6 +523,12 @@
 
   function closeModal() {
     const shouldRestoreFocus = Boolean(state.modal);
+    if (state.modal?.type === "confirm" &&
+        typeof state.modal.onCancel === "function") {
+      try {
+        state.modal.onCancel();
+      } catch {}
+    }
     if (state.modal?.type === "remote-tools") window.OrbitRemoteTools?.close?.();
     if (state.modal?.type === "port-forwards") window.OrbitPortForwards?.close?.();
     invalidateTaskRequests();
@@ -542,6 +556,82 @@
       confirmLabel: options.confirmLabel || l("确定", "Confirm"),
       danger: options.danger !== false,
       onConfirm: options.onConfirm
+    });
+  }
+
+  function requestConfirm(options = {}) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const overlay = document.createElement("div");
+      overlay.className = "modal-backdrop od-confirm-overlay";
+      overlay.dataset.odConfirmOverlay = "1";
+      overlay.innerHTML = `<section class="modal-card modal-sm" role="alertdialog" aria-modal="true" aria-labelledby="od-confirm-title" aria-describedby="od-confirm-message">
+        <div class="modal-header">
+          <div class="modal-icon">${icon(options.danger === false ? "info" : "warning", 18)}</div>
+          <div class="modal-title-wrap">
+            <h2 class="modal-title" id="od-confirm-title">${escapeHtml(options.title || l("请确认", "Confirm"))}</h2>
+          </div>
+        </div>
+        <div class="modal-body">
+          <p class="confirm-copy" id="od-confirm-message">${escapeHtml(options.message || "")}</p>
+          ${options.detail ? `<p class="danger-note">${escapeHtml(options.detail)}</p>` : ""}
+        </div>
+        <footer class="modal-footer">
+          <button class="btn btn-secondary" type="button" data-od-confirm="cancel">${l("取消", "Cancel")}</button>
+          <button class="btn ${options.danger === false ? "btn-primary" : "btn-danger"}" type="button" data-od-confirm="ok">${escapeHtml(options.confirmLabel || l("确定", "Confirm"))}</button>
+        </footer>
+      </section>`;
+      const previousFocus = document.activeElement;
+      const onKeydown = (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(false);
+          return;
+        }
+        if (event.key === "Enter" &&
+            !(event.target instanceof HTMLButtonElement) &&
+            !(event.target instanceof HTMLTextAreaElement)) {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(true);
+          return;
+        }
+        if (event.key === "Tab") {
+          const buttons = [...overlay.querySelectorAll("button")];
+          if (!buttons.length) return;
+          const index = buttons.indexOf(document.activeElement);
+          const nextIndex = event.shiftKey
+            ? (index <= 0 ? buttons.length - 1 : index - 1)
+            : (index + 1) % buttons.length;
+          event.preventDefault();
+          buttons[nextIndex].focus();
+        }
+      };
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener("keydown", onKeydown, true);
+        overlay.remove();
+        if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+          try {
+            previousFocus.focus({ preventScroll: true });
+          } catch {}
+        }
+        resolve(value);
+      };
+      overlay.addEventListener("click", (event) => {
+        if (event.target === overlay) {
+          finish(false);
+          return;
+        }
+        const button = event.target.closest?.("[data-od-confirm]");
+        if (!button) return;
+        finish(button.dataset.odConfirm === "ok");
+      });
+      document.addEventListener("keydown", onKeydown, true);
+      (document.body || modalRoot).appendChild(overlay);
+      overlay.querySelector('[data-od-confirm="ok"]')?.focus?.();
     });
   }
 
@@ -741,7 +831,8 @@
       try {
         window.OrbitComponents.mount(root, {
           language: state.prefs.language,
-          toast
+          toast,
+          confirm: (options) => requestConfirm(options)
         });
       } catch (error) {
         console.error("component center mount failed", error);
@@ -1190,7 +1281,6 @@
         ${machine.proxyJump ? `<span class="chip" title="${attr(machine.proxyJump)}">${icon("arrowUpRight", 11)} ${l("跳板", "Jump")}</span>` : ""}
       </div>
       <p class="server-note">${escapeHtml(note)}</p>
-      ${status === "offline" && machine.refreshError ? `<div class="server-error-note" title="${attr(machine.refreshError)}">${icon("warning", 12)}<span>${escapeHtml(machine.refreshError)}</span></div>` : ""}
       <div class="metrics">
         ${renderMetric(`CPU · ${Number(machine.cpuCores || 1)} ${l("核", "cores")}`, "cpu", metricValue(machine.cpu))}
         ${renderMetric(l("内存", "Memory"), "memory", metricValue(machine.memory))}
@@ -1208,7 +1298,7 @@
         <div class="server-actions-group">
           <button class="btn btn-ghost btn-sm" data-action="open-external-browser" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("chrome", l("用本机 Chrome / Chromium / Edge 打开（每节点独立 Profile，不自动下载浏览器）", "Open with local Chrome / Chromium / Edge (isolated per-node profile, no browser download)")))}">${icon("externalLink", 13)} ${l("Chrome", "Chrome")}</button>
           <button class="btn btn-ghost btn-sm" data-action="open-remote-console" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("console", l("一次性命令与文件面板", "One-shot command and file console")))}">${icon("folder", 13)} ${l("命令", "Console")}</button>
-          <button class="btn btn-ghost btn-icon btn-sm" data-action="test-machine" data-id="${attr(machine.id)}" title="${attr(l("测试连接", "Test link"))}" aria-label="${attr(l("测试连接", "Test link"))}">${icon("bolt", 14)}</button>
+          <button class="btn btn-ghost btn-sm" data-action="test-machine" data-id="${attr(machine.id)}" title="${attr(l("测试连接", "Test link"))}" aria-label="${attr(l("测试连接", "Test link"))}">${icon("bolt", 13)} ${l("检测", "Test")}</button>
         </div>
       </div>
     </article>`;
@@ -1522,10 +1612,22 @@
 
   function filteredTasks() {
     const query = state.filters.tasks.query.trim().toLowerCase();
-    if (!query) return state.data.tasks;
     return state.data.tasks.filter((task) => {
-      return [task.name, task.content, task.id]
-        .some((value) => String(value || "").toLowerCase().includes(query));
+      if (query && ![task.name, task.content, task.id]
+        .some((value) => String(value || "").toLowerCase().includes(query))) {
+        return false;
+      }
+      const status = taskStatus(task);
+      const statusFilter = state.filters.tasks.status || "all";
+      if (statusFilter === "active" &&
+          status !== "running" && status !== "pending") return false;
+      if (statusFilter === "partial" && status !== "partial") return false;
+      if (statusFilter === "failed" && status !== "failed") return false;
+      const typeFilter = state.filters.tasks.type || "all";
+      const isScript = task.type === "script" || task.type === "2";
+      if (typeFilter === "script" && !isScript) return false;
+      if (typeFilter === "command" && isScript) return false;
+      return true;
     });
   }
 
@@ -1619,7 +1721,6 @@
         <div class="task-meta">
           <span>${icon("clock", 12)} ${escapeHtml(formatTime(task.start_time || task.startedAt || task.createdAt))}</span>
           <span>${icon("terminal", 12)} ${escapeHtml(String(task.content || "").slice(0, 68) || "—")}</span>
-          <span class="mono">${escapeHtml(task.id || "")}</span>
         </div>
       </div>
       <div class="task-counts">
@@ -1630,7 +1731,7 @@
       <div class="task-actions">
         <button class="btn btn-secondary btn-sm" data-action="view-task" data-id="${attr(task.id)}">${icon("eye", 13)} ${l("详情", "Details")}</button>
         ${active ? `<button class="btn btn-danger btn-sm" data-action="stop-task" data-id="${attr(task.id)}">${icon("power", 13)} ${l("停止", "Stop")}</button>` : ""}
-        ${!active && retryableCount ? `<button class="btn btn-secondary btn-sm" data-action="retry-failed-task" data-id="${attr(task.id)}" title="${attr(l("只重新执行失败或中断的节点", "Retry only failed or interrupted nodes"))}">${icon("refresh", 13)} ${l(`重试失败项 (${retryableCount})`, `Retry failed (${retryableCount})`)}</button>` : ""}
+        ${!active && retryableCount ? `<button class="btn btn-secondary btn-sm" data-action="retry-failed-task" data-id="${attr(task.id)}" title="${attr(l("只重新执行失败或中断的节点", "Retry only failed or interrupted nodes"))}">${icon("refresh", 13)} ${l(`重试 (${retryableCount})`, `Retry (${retryableCount})`)}</button>` : ""}
         <button class="btn btn-ghost btn-icon btn-sm" data-action="rerun-task" data-id="${attr(task.id)}" title="${l("重新执行", "Run again")}" aria-label="${l("重新执行", "Run again")}">${icon("refresh", 14)}</button>
         <button class="btn btn-ghost btn-icon btn-sm" data-action="delete-task" data-id="${attr(task.id)}" title="${l("删除", "Delete")}" aria-label="${l("删除", "Delete")}">${icon("trash", 14)}</button>
       </div>
@@ -1720,6 +1821,19 @@
           ${renderSearchField(state.filters.tasks.query, "task-query", l("搜索任务名称或内容", "Search run name or content"))}
         </div>
         <div class="toolbar-right">
+          <div class="filter-pills" role="group" aria-label="${attr(l("按状态筛选任务", "Filter runs by status"))}">
+            ${[
+              ["all", l("全部", "All")],
+              ["active", l("进行中", "Running")],
+              ["partial", l("部分完成", "Partial")],
+              ["failed", l("失败", "Failed")]
+            ].map(([value, label]) => `<button class="filter-pill ${state.filters.tasks.status === value ? "is-active" : ""}" type="button" data-action="filter-task-status" data-value="${value}" aria-pressed="${state.filters.tasks.status === value ? "true" : "false"}">${label}</button>`).join("")}
+          </div>
+          <select class="filter-select" data-filter="task-type" aria-label="${attr(l("按类型筛选任务", "Filter runs by type"))}">
+            <option value="all" ${state.filters.tasks.type === "all" ? "selected" : ""}>${l("全部类型", "All types")}</option>
+            <option value="command" ${state.filters.tasks.type === "command" ? "selected" : ""}>${l("命令", "Command")}</option>
+            <option value="script" ${state.filters.tasks.type === "script" ? "selected" : ""}>${l("脚本", "Script")}</option>
+          </select>
           <button class="btn btn-ghost btn-icon" data-action="refresh-view" title="${l("刷新", "Refresh")}" aria-label="${l("刷新", "Refresh")}">${icon("refresh", 16)}</button>
         </div>
       </div>
@@ -4531,7 +4645,7 @@
     });
   }
 
-  function renderModal() {
+  function renderModal(options = {}) {
     if (!state.modal) {
       modalRoot.innerHTML = "";
       modalRoot.removeAttribute("data-open");
@@ -4581,7 +4695,7 @@
     else if (modal.type === "batch-add") modalRoot.innerHTML = renderBatchAddModal();
     else if (modal.type === "import-machines") modalRoot.innerHTML = renderImportModal();
     else if (modal.type === "ai-audit") modalRoot.innerHTML = renderAiAuditModal();
-    focusModal();
+    if (options.preserveFocus !== true) focusModal();
     bindRemoteToolsRoot();
   }
 
@@ -6335,10 +6449,14 @@
       return;
     }
     if (action === "clear-ai-audit") {
-      if (!window.confirm(l(
-        "清空本机保存的全部 AI 工具审计记录？此操作无法撤销。",
-        "Clear all locally stored AI tool audit records? This cannot be undone."
-      ))) return;
+      if (!(await requestConfirm({
+        title: l("清空 AI 审计", "Clear AI audit"),
+        message: l(
+          "清空本机保存的全部 AI 工具审计记录？此操作无法撤销。",
+          "Clear all locally stored AI tool audit records? This cannot be undone."
+        ),
+        confirmLabel: l("清空", "Clear")
+      }))) return;
       writeAiAuditLog({ version: 1, entries: [] });
       state.chat.auditError = "";
       renderModal();
@@ -6711,7 +6829,14 @@
     }
     if (action === "clear-task-filter") {
       state.filters.tasks.query = "";
+      state.filters.tasks.status = "all";
+      state.filters.tasks.type = "all";
       renderApp();
+      return;
+    }
+    if (action === "filter-task-status") {
+      state.filters.tasks.status = String(element.dataset.value || "all");
+      renderCurrentView();
       return;
     }
     if (action === "run-command") {
@@ -7010,10 +7135,14 @@
       const tool = findCustomTool(element.dataset.id);
       if (!tool) return;
       const nextEnabled = tool.enabled === false;
-      if (!nextEnabled && !window.confirm(l(
-        `禁用自定义工具「${tool.name}」后，模型将不再看到该工具。是否继续？`,
-        `Disable custom tool "${tool.name}"? Models will no longer see it.`
-      ))) return;
+      if (!nextEnabled && !(await requestConfirm({
+        title: l("禁用自定义工具", "Disable custom tool"),
+        message: l(
+          `禁用自定义工具「${tool.name}」后，模型将不再看到该工具。是否继续？`,
+          `Disable custom tool "${tool.name}"? Models will no longer see it.`
+        ),
+        confirmLabel: l("禁用", "Disable")
+      }))) return;
       element.disabled = true;
       try {
         await Api.gmPost("/api/gmai/custom_tool_save", {
@@ -7277,10 +7406,14 @@
         return;
       }
       const retentionCount = normalizeBackupRetentionCount(store.retentionCount);
-      if (!window.confirm(l(
-        `确定按“保留最近 ${retentionCount} 个”清理旧安全快照？此操作无法撤销。`,
-        `Prune old safety snapshots using “keep newest ${retentionCount}”? This cannot be undone.`
-      ))) {
+      if (!(await requestConfirm({
+        title: l("清理旧安全快照", "Prune old safety snapshots"),
+        message: l(
+          `确定按“保留最近 ${retentionCount} 个”清理旧安全快照？此操作无法撤销。`,
+          `Prune old safety snapshots using “keep newest ${retentionCount}”? This cannot be undone.`
+        ),
+        confirmLabel: l("清理", "Prune")
+      }))) {
         return;
       }
       store.pruning = true;
@@ -7311,7 +7444,14 @@
       const id = String(element.dataset.id || "");
       const name = String(element.dataset.name || id);
       if (!id) return;
-      if (!window.confirm(l(`确定删除安全快照「${name}」？此操作无法撤销。`, `Delete safety snapshot “${name}”? This cannot be undone.`))) {
+      if (!(await requestConfirm({
+        title: l("删除安全快照", "Delete safety snapshot"),
+        message: l(
+          `确定删除安全快照「${name}」？此操作无法撤销。`,
+          `Delete safety snapshot “${name}”? This cannot be undone.`
+        ),
+        confirmLabel: l("删除", "Delete")
+      }))) {
         return;
       }
       const bridge = window.orbit?.backups;
@@ -7393,6 +7533,11 @@
       refreshViewBody();
       return;
     }
+    if (target.matches('[data-filter="task-type"]')) {
+      state.filters.tasks.type = target.value || "all";
+      refreshViewBody();
+      return;
+    }
     if (target.matches('[data-action="tool-mode"]')) {
       await updateToolValue(target.dataset.id, target.value, target);
       return;
@@ -7421,14 +7566,42 @@
     }
   }
 
+  const filterRenderTimers = new Map();
+
+  function scheduleFilterRender(filterName, delayMs = 140) {
+    if (filterRenderTimers.has(filterName)) {
+      clearTimeout(filterRenderTimers.get(filterName));
+    }
+    const timer = setTimeout(() => {
+      filterRenderTimers.delete(filterName);
+      const selector = `input[data-filter="${filterName}"]`;
+      const active = document.activeElement;
+      const preserveFocus = Boolean(active?.matches?.(selector));
+      const caret = preserveFocus && typeof active.selectionStart === "number"
+        ? active.selectionStart
+        : null;
+      refreshViewBody();
+      if (!preserveFocus) return;
+      const next = document.querySelector(selector);
+      if (!next) return;
+      next.focus({ preventScroll: true });
+      if (caret !== null && typeof next.setSelectionRange === "function") {
+        try {
+          next.setSelectionRange(caret, caret);
+        } catch {}
+      }
+    }, Math.max(0, Number(delayMs) || 0));
+    filterRenderTimers.set(filterName, timer);
+  }
+
   function handleInput(event) {
     const target = event.target;
     if (target.matches?.("[data-ai-audit-search]")) {
       state.chat.auditQuery = String(target.value || "").slice(0, 120);
       state.chat.auditError = "";
-      renderModal();
+      renderModal({ preserveFocus: true });
       const next = modalRoot.querySelector("[data-ai-audit-search]");
-      next?.focus?.();
+      next?.focus?.({ preventScroll: true });
       if (next && typeof target.selectionStart === "number") {
         try { next.setSelectionRange(target.selectionStart, target.selectionStart); } catch {}
       }
@@ -7445,17 +7618,17 @@
     const filter = target.dataset.filter;
     if (filter === "server-query") {
       state.filters.servers.query = target.value;
-      refreshViewBody();
+      if (!event.isComposing) scheduleFilterRender(filter);
       return;
     }
     if (filter === "command-query") {
       state.filters.commands.query = target.value;
-      refreshViewBody();
+      if (!event.isComposing) scheduleFilterRender(filter);
       return;
     }
     if (filter === "task-query") {
       state.filters.tasks.query = target.value;
-      refreshViewBody();
+      if (!event.isComposing) scheduleFilterRender(filter);
       return;
     }
     if (filter === "chat-provider") {
@@ -8347,10 +8520,15 @@
           throw new Error(l("并发数必须是 1–32 的整数", "Concurrency must be a whole number from 1 to 32"));
         }
         if (Number.isFinite(timeout) && timeout === 0) {
-          const confirmed = window.confirm(l(
-            "当前任务未设置超时时间，若命令阻塞可能持续占用资源。是否继续执行？",
-            "No timeout is set. A blocking command may keep resources occupied. Continue?"
-          ));
+          const confirmed = await requestConfirm({
+            title: l("未设置超时时间", "No timeout set"),
+            message: l(
+              "当前任务未设置超时时间，若命令阻塞可能持续占用资源。是否继续执行？",
+              "No timeout is set. A blocking command may keep resources occupied. Continue?"
+            ),
+            confirmLabel: l("继续执行", "Continue"),
+            danger: false
+          });
           if (!confirmed) {
             setSubmissionBusy(button, false);
             return;
@@ -8388,10 +8566,14 @@
         if (existing?.id) payload.id = existing.id;
         else delete payload.id;
         if (existing?.enabled !== false && payload.enabled === false) {
-          const confirmed = window.confirm(l(
-            `禁用自定义工具「${existing.name}」后，模型将不再看到该工具。是否继续？`,
-            `Disable custom tool "${existing.name}"? Models will no longer see it.`
-          ));
+          const confirmed = await requestConfirm({
+            title: l("禁用自定义工具", "Disable custom tool"),
+            message: l(
+              `禁用自定义工具「${existing.name}」后，模型将不再看到该工具。是否继续？`,
+              `Disable custom tool "${existing.name}"? Models will no longer see it.`
+            ),
+            confirmLabel: l("禁用", "Disable")
+          });
           if (!confirmed) {
             setSubmissionBusy(button, false);
             return;
@@ -8571,10 +8753,15 @@
         if (wasRunning) {
           const summary = await collectActiveWorkSummary();
           if (summary.total > 0) {
-            const confirmed = window.confirm(l(
-              `更改端口会重启本地服务，并关闭当前 ${activeWorkDetail(summary)}。\n\n是否继续？`,
-              `Changing the port restarts the local service and closes ${activeWorkDetail(summary)}.\n\nContinue?`
-            ));
+            const confirmed = await requestConfirm({
+              title: l("更改本地服务端口？", "Change local service port?"),
+              message: l(
+                `更改端口会重启本地服务，并关闭当前 ${activeWorkDetail(summary)}。是否继续？`,
+                `Changing the port restarts the local service and closes ${activeWorkDetail(summary)}. Continue?`
+              ),
+              detail: l("重启期间远程会话和传输会短暂中断。", "Remote sessions and transfers are interrupted while the service restarts."),
+              confirmLabel: l("重启并更改", "Restart and change")
+            });
             if (!confirmed) return;
           }
         }

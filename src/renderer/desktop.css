@@ -196,6 +196,12 @@
   cursor: pointer;
 }
 
+.od-machine-switch:focus-visible {
+  outline: 2px solid rgba(94, 234, 212, 0.7);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
 .od-machine-switch option {
   color: #0f1a2c;
 }
@@ -1745,9 +1751,9 @@ body.is-icon-dragging {
   height: 52px;
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 15px;
-  color: #d9f8f2;
+  color: var(--od-app-color, #5eead4);
   background:
-    linear-gradient(145deg, rgba(45, 212, 191, 0.18), rgba(56, 189, 248, 0.08)),
+    linear-gradient(145deg, color-mix(in srgb, var(--od-app-color, #5eead4) 18%, transparent), rgba(56, 189, 248, 0.08)),
     rgba(7, 18, 33, 0.72);
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.24);
   backdrop-filter: blur(10px);
@@ -1781,7 +1787,7 @@ body.is-icon-dragging {
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 14px;
   background: #07111f;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.48);
+  box-shadow: 0 18px 52px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.32);
   pointer-events: auto;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
@@ -3107,6 +3113,19 @@ body.is-dock-dragging {
   background: rgba(56, 189, 248, 0.2);
 }
 
+.od-process-info:focus,
+.od-process-kill:focus,
+.od-icon-tool:focus {
+  outline: none;
+}
+
+.od-process-info:focus-visible,
+.od-process-kill:focus-visible,
+.od-icon-tool:focus-visible {
+  outline: 2px solid rgba(94, 234, 212, 0.7);
+  outline-offset: 1px;
+}
+
 .od-process-kill {
   display: inline-grid;
   place-items: center;
@@ -3630,6 +3649,45 @@ body.is-dock-dragging {
 
 .od-editor-find-history[hidden] {
   display: none;
+}
+
+.od-find-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 7px;
+  background: rgba(148, 163, 184, 0.06);
+  cursor: pointer;
+}
+
+.od-find-toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.od-find-toggle span {
+  color: #8ea7ba;
+  font: 10px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.od-find-toggle:has(input:checked) {
+  border-color: rgba(94, 234, 212, 0.45);
+  background: rgba(45, 212, 191, 0.16);
+}
+
+.od-find-toggle:has(input:checked) span {
+  color: #d7fff9;
+}
+
+.od-find-toggle:has(input:focus-visible) {
+  outline: 2px solid rgba(94, 234, 212, 0.7);
+  outline-offset: 1px;
 }
 
 .od-editor-find-layer {

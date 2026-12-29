@@ -31,12 +31,9 @@ jobs:
 
       - name: Syntax check
         run: |
-          node --check src/main.cjs
-          node --check src/local-service.cjs
-          node --check src/platform.cjs
-          node --check src/renderer/desktop.js
-          node --check src/renderer/app.js
-          node --check scripts/package-app.cjs
+          find src scripts -type f \( -name '*.cjs' -o -name '*.js' \) \
+            -not -path 'src/renderer/vendor/*' -print0 \
+            | xargs -0 -n1 node --check
 
       - name: Unit tests
         run: npm test

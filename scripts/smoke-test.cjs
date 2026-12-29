@@ -12,7 +12,11 @@ const packageVersion = JSON.parse(
 ).version;
 let appPath = process.env.ORBITDESK_APP || (
   process.platform === "darwin"
-    ? path.join(projectRoot, "build/OrbitDesk.app")
+    ? (
+        fs.existsSync(path.join(projectRoot, `build/OrbitDesk-${process.arch}.app`))
+          ? path.join(projectRoot, `build/OrbitDesk-${process.arch}.app`)
+          : path.join(projectRoot, "build/OrbitDesk.app")
+      )
     : path.join(projectRoot, `build/OrbitDesk-${process.platform}-${process.arch}`)
 );
 
@@ -247,6 +251,21 @@ async function main() {
         if (timeoutId) clearTimeout(timeoutId);
       }
     };
+
+    await evaluate(`(() => {
+      if (window.__smokeConfirmObserver) return true;
+      const clickConfirm = () => {
+        for (const button of document.querySelectorAll(
+          '.od-confirm-overlay [data-od-desktop-confirm="ok"], .od-confirm-overlay [data-od-confirm="ok"]'
+        )) {
+          button.click();
+        }
+      };
+      const observer = new MutationObserver(clickConfirm);
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+      window.__smokeConfirmObserver = observer;
+      return true;
+    })()`);
 
     const waitFor = async (expression, timeoutMs = 10000) => {
       const deadline = Date.now() + timeoutMs;

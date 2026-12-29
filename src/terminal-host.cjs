@@ -314,113 +314,117 @@ function createTerminalHost(options = {}) {
 
     let askpass = null;
     let identityFile = "";
-    if (normalized.authentication === "password") {
-      askpass = createAskpassHelper(directory, normalized.identity);
-    } else if (normalized.identity) {
-      identityFile = writeIdentityFile(directory, normalized.identity);
-    } else if (normalized.keyPath) {
-      identityFile = normalized.keyPath;
-    }
-    if (normalized.authentication === "key" && normalized.passphrase) {
-      askpass = createAskpassHelper(directory, normalized.passphrase);
-    }
-
-    const { args } = buildSshArguments(
-      {
-        ...machine,
-        ip: normalized.host,
-        userName: normalized.user,
-        port: normalized.port,
-        authType: normalized.authentication,
-        authValue: normalized.identity,
-        keyPass: normalized.passphrase,
-        proxyJump: normalized.proxyJump,
-        hostKeyFingerprint: normalized.hostKeyFingerprint,
-        hostKeyAlgorithm: normalized.hostKeyAlgorithm
-      },
-      knownHostsFile,
-      {
-        identityFile,
-        usePassphrase: Boolean(normalized.passphrase)
-      }
-    );
-
-    const filteredArgs = args.filter((argument) => argument !== "-T");
-    const requestTtyIndex = filteredArgs.indexOf("RequestTTY=no");
-    if (requestTtyIndex >= 0) {
-      filteredArgs[requestTtyIndex] = "RequestTTY=force";
-    }
-    const batchModeIndex = filteredArgs.indexOf("BatchMode=yes");
-    if (batchModeIndex >= 0) {
-      filteredArgs[batchModeIndex] = "BatchMode=no";
-    }
-    const remoteCommand = String(terminalOptions?.remoteCommand || "").trim();
-    if (remoteCommand &&
-        (remoteCommand.length > 1024 ||
-         /[\u0000-\u001f\u007f]/.test(remoteCommand))) {
-      throw new Error("终端远程命令格式无效");
-    }
-    const sshArgs = remoteCommand
-      ? [...filteredArgs, remoteCommand]
-      : filteredArgs;
-
-    const commandArgs = [
-      "-q",
-      "/dev/null",
-      sshCommand,
-      ...sshArgs
-    ];
-    const env = {
-      ...process.env,
-      LC_ALL: "C.UTF-8"
-    };
-    if (askpass) {
-      env.SSH_ASKPASS = askpass.helperFile;
-      env.SSH_ASKPASS_REQUIRE = "force";
-      env.DISPLAY = env.DISPLAY || "orbitdesk:0";
-      if (askpass.env) Object.assign(env, askpass.env);
-    } else {
-      delete env.SSH_ASKPASS;
-      delete env.SSH_ASKPASS_REQUIRE;
-    }
-
     const cols = Math.min(240, Math.max(40, Number(dimensions.cols) || 100));
     const rows = Math.min(100, Math.max(10, Number(dimensions.rows) || 30));
     let child;
-    if (directSsh) {
-      child = spawn(sshCommand, sshArgs, {
-        env,
-        cwd: os.homedir(),
-        stdio: ["pipe", "pipe", "pipe"],
-        detached: process.platform !== "win32",
-        windowsHide: true
-      });
-    } else {
-      const helperFile = privateFile(
-        path.join(directory, "pty-host.py"),
-        helperSource,
-        0o700
-      );
-      child = spawn(pythonCommand, [
-        ...pythonArgs,
-        "-u",
-        helperFile,
-        String(cols),
-        String(rows),
-        sshCommand,
-        ...sshArgs
-      ], {
-        env: {
-          ...env,
-          COLUMNS: String(cols),
-          LINES: String(rows),
-          TERM: "xterm-256color"
+    try {
+      if (normalized.authentication === "password") {
+        askpass = createAskpassHelper(directory, normalized.identity);
+      } else if (normalized.identity) {
+        identityFile = writeIdentityFile(directory, normalized.identity);
+      } else if (normalized.keyPath) {
+        identityFile = normalized.keyPath;
+      }
+      if (normalized.authentication === "key" && normalized.passphrase) {
+        askpass = createAskpassHelper(directory, normalized.passphrase);
+      }
+
+      const { args } = buildSshArguments(
+        {
+          ...machine,
+          ip: normalized.host,
+          userName: normalized.user,
+          port: normalized.port,
+          authType: normalized.authentication,
+          authValue: normalized.identity,
+          keyPass: normalized.passphrase,
+          proxyJump: normalized.proxyJump,
+          hostKeyFingerprint: normalized.hostKeyFingerprint,
+          hostKeyAlgorithm: normalized.hostKeyAlgorithm
         },
-        cwd: os.homedir(),
-        stdio: ["pipe", "pipe", "pipe"],
-        detached: process.platform !== "win32",
-        windowsHide: true
-      });
+        knownHostsFile,
+        {
+          identityFile,
+          usePassphrase: Boolean(normalized.passphrase)
+        }
+      );
+
+      const filteredArgs = args.filter((argument) => argument !== "-T");
+      const requestTtyIndex = filteredArgs.indexOf("RequestTTY=no");
+      if (requestTtyIndex >= 0) {
+        filteredArgs[requestTtyIndex] = "RequestTTY=force";
+      }
+      const batchModeIndex = filteredArgs.indexOf("BatchMode=yes");
+      if (batchModeIndex >= 0) {
+        filteredArgs[batchModeIndex] = "BatchMode=no";
+      }
+      const remoteCommand = String(terminalOptions?.remoteCommand || "").trim();
+      if (remoteCommand &&
+          (remoteCommand.length > 1024 ||
+           /[\u0000-\u001f\u007f]/.test(remoteCommand))) {
+        throw new Error("终端远程命令格式无效");
+      }
+      const sshArgs = remoteCommand
+        ? [...filteredArgs, remoteCommand]
+        : filteredArgs;
+
+      const env = {
+        ...process.env,
+        LC_ALL: "C.UTF-8"
+      };
+      if (askpass) {
+        env.SSH_ASKPASS = askpass.helperFile;
+        env.SSH_ASKPASS_REQUIRE = "force";
+        env.DISPLAY = env.DISPLAY || "orbitdesk:0";
+        if (askpass.env) Object.assign(env, askpass.env);
+      } else {
+        delete env.SSH_ASKPASS;
+        delete env.SSH_ASKPASS_REQUIRE;
+      }
+
+      if (directSsh) {
+        child = spawn(sshCommand, sshArgs, {
+          env,
+          cwd: os.homedir(),
+          stdio: ["pipe", "pipe", "pipe"],
+          detached: process.platform !== "win32",
+          windowsHide: true
+        });
+      } else {
+        const helperFile = privateFile(
+          path.join(directory, "pty-host.py"),
+          helperSource,
+          0o700
+        );
+        child = spawn(pythonCommand, [
+          ...pythonArgs,
+          "-u",
+          helperFile,
+          String(cols),
+          String(rows),
+          sshCommand,
+          ...sshArgs
+        ], {
+          env: {
+            ...env,
+            COLUMNS: String(cols),
+            LINES: String(rows),
+            TERM: "xterm-256color"
+          },
+          cwd: os.homedir(),
+          stdio: ["pipe", "pipe", "pipe"],
+          detached: process.platform !== "win32",
+          windowsHide: true
+        });
+      }
+      child.stdin?.on("error", () => {});
+      child.stdout?.on("error", () => {});
+      child.stderr?.on("error", () => {});
+    } catch (error) {
+      try {
+        fs.rmSync(directory, { recursive: true, force: true });
+      } catch {}
+      throw error;
     }
 
     const session = {
@@ -527,7 +531,8 @@ function createTerminalHost(options = {}) {
 
   function input(sessionId, data) {
     const session = sessions.get(sessionId);
-    if (!session || session.closed || !session.child.stdin.writable) return false;
+    if (!session || session.closed || !session.child.stdin.writable ||
+        session.child.stdin.destroyed) return false;
     const text = String(data ?? "");
     if (!text || Buffer.byteLength(text, "utf8") > 1024 * 1024) return false;
     const payload = Buffer.from(text, "utf8");

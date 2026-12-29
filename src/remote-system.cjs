@@ -416,7 +416,7 @@ function buildNetworkTestCommand(targetInput) {
   const hostArg = shellSingleQuote(host);
   const lines = [
     "printf '__OD_TEST_HOST__\\n'",
-    host,
+    `printf '%s\\n' ${hostArg}`,
     "printf '__OD_TEST_DNS__\\n'",
     `{ getent ahosts ${hostArg} 2>/dev/null || getent hosts ${hostArg} 2>/dev/null || host ${hostArg} 2>/dev/null || dscacheutil -q host -a name ${hostArg} 2>/dev/null; } | head -n 14`,
     "printf '__OD_TEST_PING__\\n'",

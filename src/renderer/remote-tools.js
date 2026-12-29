@@ -147,15 +147,15 @@
             </div>
           </div>
           <div class="remote-tabs" role="tablist" aria-label="${escapeHtml(t("节点工具", "Node tools"))}">
-            <button class="remote-tab ${state.mode === "terminal" ? "is-active" : ""}" type="button" data-action="remote-mode" data-mode="terminal" role="tab" aria-selected="${state.mode === "terminal"}">
+            <button id="remote-tab-terminal" class="remote-tab ${state.mode === "terminal" ? "is-active" : ""}" type="button" data-action="remote-mode" data-mode="terminal" role="tab" aria-selected="${state.mode === "terminal"}" aria-controls="remote-panel-terminal" tabindex="${state.mode === "terminal" ? "0" : "-1"}">
               ${icon("terminal", 14)} ${t("远程命令", "Remote command")}
             </button>
-            <button class="remote-tab ${state.mode === "files" ? "is-active" : ""}" type="button" data-action="remote-mode" data-mode="files" role="tab" aria-selected="${state.mode === "files"}">
+            <button id="remote-tab-files" class="remote-tab ${state.mode === "files" ? "is-active" : ""}" type="button" data-action="remote-mode" data-mode="files" role="tab" aria-selected="${state.mode === "files"}" aria-controls="remote-panel-files" tabindex="${state.mode === "files" ? "0" : "-1"}">
               ${icon("folder", 14)} ${t("文件浏览", "Files")}
             </button>
           </div>
         </header>
-        <div class="remote-tools-body">
+        <div class="remote-tools-body" id="remote-panel-${state.mode}" role="tabpanel" aria-labelledby="remote-tab-${state.mode}" tabindex="0">
           ${state.mode === "terminal" ? renderCommandPane(machine) : renderFilesPane(machine)}
         </div>
         ${renderDialog()}
@@ -790,6 +790,33 @@
     root.addEventListener("keydown", (event) => {
       if (state.dialog) {
         handleDialogKeydown(event);
+        return;
+      }
+      const tab = event.target?.closest?.(".remote-tab");
+      if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        if (isBusy()) return;
+        const tabs = [...root.querySelectorAll(".remote-tab")];
+        if (!tabs.length) return;
+        const currentIndex = Math.max(0, tabs.indexOf(tab));
+        let nextIndex = currentIndex;
+        if (event.key === "ArrowLeft") {
+          nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        } else if (event.key === "ArrowRight") {
+          nextIndex = (currentIndex + 1) % tabs.length;
+        } else if (event.key === "Home") {
+          nextIndex = 0;
+        } else {
+          nextIndex = tabs.length - 1;
+        }
+        const mode = tabs[nextIndex]?.dataset.mode === "files" ? "files" : "terminal";
+        state.mode = mode;
+        render();
+        root.querySelector(`.remote-tab[data-mode="${mode}"]`)?.focus?.();
+        if (mode === "files" && !state.files.length &&
+            !state.loadFailed && !state.fileError && !isBusy()) {
+          listRemote(state.remotePath || "/");
+        }
         return;
       }
       if (event.key === "Enter" && event.target?.matches?.('[name="remotePath"]')) {

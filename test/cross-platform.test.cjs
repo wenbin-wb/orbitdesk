@@ -48,7 +48,12 @@ test("build scripts expose macOS, Windows, Linux and all-platform packaging", ()
   assert.equal(packageJson.version, packageLock.version);
   assert.equal(packageJson.version, packageLock.packages[""].version);
   assert.match(packageJson.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
-  assert.equal(packageJson.scripts["build:mac"], "node scripts/package-app.cjs --platform=darwin --arch=x64");
+  assert.equal(
+    packageJson.scripts["build:mac"],
+    "node scripts/build-app.cjs --arch=arm64 && node scripts/build-app.cjs --arch=x64"
+  );
+  assert.equal(packageJson.scripts["build:mac:arm64"], "node scripts/build-app.cjs --arch=arm64");
+  assert.equal(packageJson.scripts["build:mac:x64"], "node scripts/build-app.cjs --arch=x64");
   assert.equal(packageJson.scripts["build:win"], "node scripts/package-app.cjs --platform=win32 --arch=x64");
   assert.equal(packageJson.scripts["build:linux"], "node scripts/package-app.cjs --platform=linux --arch=x64");
   assert.equal(packageJson.scripts["build:all"], "node scripts/package-app.cjs --platform=all --arch=x64");
@@ -58,7 +63,9 @@ test("build scripts expose macOS, Windows, Linux and all-platform packaging", ()
   assert.match(packageApp, /platform === "linux"/);
   assert.match(buildApp, /process\.platform !== "darwin"/);
   assert.match(buildApp, /ORBITDESK_VERSION/);
-  assert.match(release, /npm run build:all/);
+  assert.match(release, /package-app\.cjs --platform=win32/);
+  assert.match(release, /npm run build:mac/);
+  assert.match(release, /framework.*notarize|notarytool/i);
   assert.match(release, /Verify release tag matches package version/);
   assert.match(release, /ORBITDESK_VERSION/);
   assert.match(release, /SHA256SUMS\.txt/);

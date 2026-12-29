@@ -7,6 +7,27 @@
     defaultPort: 21789,
     token: ""
   };
+  const DEFAULT_REQUEST_TIMEOUT_MS = 30 * 1000;
+  const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120 * 1000;
+  const LONG_RUNNING_ROUTE_TIMEOUTS = [
+    [/^\/node\/files\/(?:upload|uploadBase64|download|transferPartials|archive|extract|uploadUrl|search)/, 10 * 60 * 1000],
+    [/^\/node\/(?:execute|import|script)/, 10 * 60 * 1000],
+    [/^\/node\/system\/(?:networkTest|logs|overview|storage|containerBatch|containerAction|composeSchedules\/runNow|composeSnapshot(?:Create|Restore)|networkConfig\/apply|serviceAction)/, 2 * 60 * 1000],
+    [/^\/api\/gmai\/tool_call/, 2 * 60 * 1000],
+    [/^\/node\//, 2 * 60 * 1000],
+    [/^\/tunnel\//, 60 * 1000]
+  ];
+
+  function resolveRequestTimeout(path, options = {}) {
+    const requested = Number(options.timeoutMs);
+    if (Number.isFinite(requested) && requested > 0) return requested;
+    if (requested === 0) return 0;
+    const route = String(path || "");
+    for (const [pattern, timeoutMs] of LONG_RUNNING_ROUTE_TIMEOUTS) {
+      if (pattern.test(route)) return timeoutMs;
+    }
+    return DEFAULT_REQUEST_TIMEOUT_MS;
+  }
 
   function normalizeStatus(raw) {
     const value = raw || {};
@@ -63,45 +84,88 @@
     return updateService(status);
   }
 
-  async function request(base, path, payload, method) {
+  async function request(base, path, payload, method, options = {}) {
     if (!base) {
       const error = new Error("本地服务尚未启动");
       error.code = "SERVICE_OFFLINE";
       throw error;
     }
     const url = `${base}${path}`;
-    const options = {
+    const timeoutMs = resolveRequestTimeout(path, options);
+    const controller = new AbortController();
+    let timedOut = false;
+    let timer = null;
+    const onUserAbort = () => {
+      try {
+        controller.abort();
+      } catch {}
+    };
+    if (options.signal) {
+      if (options.signal.aborted) controller.abort();
+      else options.signal.addEventListener("abort", onUserAbort, { once: true });
+    }
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          controller.abort();
+        } catch {}
+      }, timeoutMs);
+    }
+    const fetchOptions = {
       method,
       headers: {
         Accept: "application/json"
       },
-      cache: "no-store"
+      cache: "no-store",
+      signal: controller.signal
     };
     if (method !== "GET") {
-      options.headers["Content-Type"] = "application/json";
-      options.body = JSON.stringify(payload ?? {});
+      fetchOptions.headers["Content-Type"] = "application/json";
+      fetchOptions.body = JSON.stringify(payload ?? {});
     }
     if (service.token) {
-      options.headers["X-Orbit-Token"] = service.token;
+      fetchOptions.headers["X-Orbit-Token"] = service.token;
     }
-    const response = await fetch(url, options);
-    const text = await response.text();
-    let parsed;
     try {
-      parsed = text ? JSON.parse(text) : {};
-    } catch {
-      throw new Error(`服务返回了无效数据 (${response.status})`);
+      const response = await fetch(url, fetchOptions);
+      const text = await response.text();
+      let parsed;
+      try {
+        parsed = text ? JSON.parse(text) : {};
+      } catch {
+        throw new Error(`服务返回了无效数据 (${response.status})`);
+      }
+      if (!response.ok) {
+        throw new Error(parsed.msg || parsed.message || `请求失败 (${response.status})`);
+      }
+      if (parsed.code !== undefined &&
+          parsed.code !== 0 &&
+          parsed.code !== 200 &&
+          parsed.code !== 201) {
+        throw new Error(parsed.msg || parsed.message || "请求失败");
+      }
+      return parsed.data;
+    } catch (error) {
+      if (timedOut) {
+        const timeoutError = new Error(
+          `请求超时（${Math.round(timeoutMs / 1000)} 秒）`
+        );
+        timeoutError.code = "REQUEST_TIMEOUT";
+        timeoutError.timeoutMs = timeoutMs;
+        throw timeoutError;
+      }
+      if (options.signal?.aborted) {
+        const cancelled = new Error("请求已取消");
+        cancelled.name = "AbortError";
+        cancelled.code = "REQUEST_CANCELLED";
+        throw cancelled;
+      }
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener?.("abort", onUserAbort);
     }
-    if (!response.ok) {
-      throw new Error(parsed.msg || parsed.message || `请求失败 (${response.status})`);
-    }
-    if (parsed.code !== undefined &&
-        parsed.code !== 0 &&
-        parsed.code !== 200 &&
-        parsed.code !== 201) {
-      throw new Error(parsed.msg || parsed.message || "请求失败");
-    }
-    return parsed.data;
   }
 
   function gmBase() {
@@ -116,12 +180,12 @@
       : "";
   }
 
-  function gmGet(path) {
-    return request(gmBase(), path, undefined, "GET");
+  function gmGet(path, options = {}) {
+    return request(gmBase(), path, undefined, "GET", options);
   }
 
-  function gmPost(path, payload = {}) {
-    return request(gmBase(), path, payload, "POST");
+  function gmPost(path, payload = {}, options = {}) {
+    return request(gmBase(), path, payload, "POST", options);
   }
 
   async function gmStream(path, payload = {}, options = {}) {
@@ -136,6 +200,38 @@
       "Content-Type": "application/json"
     };
     if (service.token) headers["X-Orbit-Token"] = service.token;
+    const idleTimeoutMs = Number(options.timeoutMs) > 0
+      ? Number(options.timeoutMs)
+      : DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+    const controller = new AbortController();
+    let timedOut = false;
+    let idleTimer = null;
+    const onUserAbort = () => {
+      try {
+        controller.abort();
+      } catch {}
+    };
+    if (options.signal) {
+      if (options.signal.aborted) controller.abort();
+      else options.signal.addEventListener("abort", onUserAbort, { once: true });
+    }
+    const resetIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        timedOut = true;
+        try {
+          controller.abort();
+        } catch {}
+      }, idleTimeoutMs);
+    };
+    const cleanupStream = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      options.signal?.removeEventListener?.("abort", onUserAbort);
+    };
+    resetIdleTimer();
     let response;
     try {
       response = await fetch(`${base}${path}`, {
@@ -143,9 +239,15 @@
         headers,
         cache: "no-store",
         body: JSON.stringify(payload ?? {}),
-        signal: options.signal
+        signal: controller.signal
       });
     } catch (error) {
+      cleanupStream();
+      if (timedOut) {
+        const timeoutError = new Error("模型服务响应超时");
+        timeoutError.code = "AI_TIMEOUT";
+        throw timeoutError;
+      }
       if (options.signal?.aborted || error?.name === "AbortError") {
         const cancelled = new Error("已停止生成");
         cancelled.name = "AbortError";
@@ -155,6 +257,7 @@
       throw error;
     }
     if (!response.ok) {
+      cleanupStream();
       let parsed = null;
       try {
         const text = await response.text();
@@ -168,20 +271,24 @@
     }
     const contentType = String(response.headers?.get("content-type") || "").toLowerCase();
     if (!contentType.includes("text/event-stream") || typeof response.body?.getReader !== "function") {
-      const text = await response.text();
-      let parsed;
       try {
-        parsed = text ? JSON.parse(text) : {};
-      } catch {
-        throw new Error(`服务返回了无效数据 (${response.status})`);
+        const text = await response.text();
+        let parsed;
+        try {
+          parsed = text ? JSON.parse(text) : {};
+        } catch {
+          throw new Error(`服务返回了无效数据 (${response.status})`);
+        }
+        if (parsed.code !== undefined &&
+            parsed.code !== 0 &&
+            parsed.code !== 200 &&
+            parsed.code !== 201) {
+          throw new Error(parsed.msg || parsed.message || "请求失败");
+        }
+        return parsed.data;
+      } finally {
+        cleanupStream();
       }
-      if (parsed.code !== undefined &&
-          parsed.code !== 0 &&
-          parsed.code !== 200 &&
-          parsed.code !== 201) {
-        throw new Error(parsed.msg || parsed.message || "请求失败");
-      }
-      return parsed.data;
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -231,6 +338,7 @@
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        resetIdleTimer();
         buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
         let separator = buffer.indexOf("\n\n");
         while (separator >= 0) {
@@ -242,6 +350,11 @@
       buffer += decoder.decode().replace(/\r\n/g, "\n");
       if (buffer.trim()) consumeFrame(buffer);
     } catch (error) {
+      if (timedOut) {
+        const timeoutError = new Error("模型服务响应超时");
+        timeoutError.code = "AI_TIMEOUT";
+        throw timeoutError;
+      }
       if (options.signal?.aborted || error?.name === "AbortError" || error?.code === "AI_CANCELLED") {
         const cancelled = new Error("已停止生成");
         cancelled.name = "AbortError";
@@ -250,6 +363,7 @@
       }
       throw error;
     } finally {
+      cleanupStream();
       try {
         reader.releaseLock();
       } catch {}
@@ -263,12 +377,12 @@
     return finalResult;
   }
 
-  function multiGet(path) {
-    return request(multiBase(), path, undefined, "GET");
+  function multiGet(path, options = {}) {
+    return request(multiBase(), path, undefined, "GET", options);
   }
 
-  function multiPost(path, payload = {}) {
-    return request(multiBase(), path, payload, "POST");
+  function multiPost(path, payload = {}, options = {}) {
+    return request(multiBase(), path, payload, "POST", options);
   }
 
   async function pickFile(options = {}) {

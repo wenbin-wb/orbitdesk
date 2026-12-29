@@ -755,7 +755,7 @@ test("custom tool UI, preview route and rendered-command approval wiring are pre
     assert.match(appSource, pattern);
   }
   assert.match(appSource, /escapeHtml\(tool\.commandTemplate/);
-  assert.match(appSource, /window\.confirm\(/);
+  assert.match(appSource, /requestConfirm\(/);
   assert.match(desktopSource, /commandPreview/);
   assert.match(desktopSource, /实际执行命令/);
   assert.match(desktopSource, /renderCustomToolsPanel/);

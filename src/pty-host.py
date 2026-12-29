@@ -64,7 +64,10 @@ def main():
             stdout.write(output)
             stdout.flush()
         if stdin_fd in readable:
-            chunk = os.read(stdin_fd, 65536)
+            try:
+                chunk = os.read(stdin_fd, 65536)
+            except OSError:
+                chunk = b""
             if not chunk:
                 try:
                     os.kill(child_pid, signal.SIGTERM)

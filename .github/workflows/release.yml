@@ -19,8 +19,62 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  linux-packages:
+    name: Build Linux native packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Linux packaging utilities
+        run: sudo apt-get update && sudo apt-get install -y zip unzip
+
+      - name: Resolve version
+        id: version
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Linux application
+        env:
+          ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
+        run: npm run build:app
+
+      - name: Build deb and AppImage packages
+        env:
+          ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
+          ORBITDESK_APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: |
+          curl -fsSL -o "$ORBITDESK_APPIMAGETOOL" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$ORBITDESK_APPIMAGETOOL"
+          npm run build:linux:packages
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: orbitdesk-linux-packages
+          path: |
+            build/OrbitDesk-*.tar.gz
+            build/OrbitDesk-*.deb
+            build/OrbitDesk-*.AppImage
+          retention-days: 7
+
   release:
     name: Build and publish cross-platform release
+    needs: linux-packages
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -41,6 +95,25 @@ jobs:
       - name: Install Electron runtime
         run: node node_modules/electron/install.js
 
+      - name: Import macOS signing certificate
+        if: ${{ secrets.MACOS_CERT_P12 != '' }}
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p actions build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p actions build.keychain
+          security import "$RUNNER_TEMP/certificate.p12" -k build.keychain -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions build.keychain
+          IDENTITY="$(security find-identity -v -p codesigning build.keychain | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.+)".*/\1/')"
+          if [ -z "$IDENTITY" ]; then
+            echo "No Developer ID Application identity found in imported certificate"
+            exit 1
+          fi
+          echo "ORBITDESK_MAC_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
       - name: Verify release tag matches package version
         id: version
         run: |
@@ -56,15 +129,44 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Build macOS application
-        run: npm run build:app
+      - name: Build macOS applications (arm64 and x64)
+        run: npm run build:mac
         env:
           ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
 
-      - name: Build cross-platform archives
-        run: npm run build:all
+      - name: Build macOS and Windows archives
+        run: |
+          node scripts/package-app.cjs --platform=darwin --arch=x64
+          node scripts/package-app.cjs --platform=win32 --arch=x64
         env:
           ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
+
+      - name: Build macOS arm64 archive
+        run: node scripts/package-app.cjs --platform=darwin --arch=arm64
+        env:
+          ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
+
+      - name: Download Linux packages
+        uses: actions/download-artifact@v8
+        with:
+          name: orbitdesk-linux-packages
+          path: build
+
+      - name: Notarize macOS DMGs
+        if: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          for dmg in build/OrbitDesk-*.dmg; do
+            xcrun notarytool submit "$dmg" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --wait
+            xcrun stapler staple "$dmg"
+          done
 
       - name: Generate checksums
         run: |
@@ -79,4 +181,6 @@ jobs:
             build/OrbitDesk-*.dmg
             build/OrbitDesk-*.zip
             build/OrbitDesk-*.tar.gz
+            build/OrbitDesk-*.deb
+            build/OrbitDesk-*.AppImage
             build/SHA256SUMS.txt

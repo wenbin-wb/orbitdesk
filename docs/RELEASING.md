@@ -19,7 +19,7 @@ OrbitDesk 使用 [Semantic Versioning](https://semver.org/lang/zh-CN/)：
 
 1. 在 macOS、Windows、Linux 上分别安装依赖。
 2. 使用 `ORBITDESK_VERSION` 注入开发版本号（默认 `1.0.0-dev.<run_number>`）。
-3. 生成对应平台安装包/压缩包。
+3. macOS 同时构建 `arm64` 与 `x64` DMG（缺失架构的 Electron 运行时由 `@electron/get` 自动下载）；Linux 构建 tar.gz、`.deb` 与 AppImage；Windows 构建 zip。
 4. 上传为 GitHub Actions Artifact，保留 14 天。
 
 开发构建不会创建 GitHub Release。
@@ -56,19 +56,26 @@ git push origin v1.0.0
 
 - 校验标签 `v1.0.0` 与 `package.json` 版本一致。
 - 运行完整测试。
-- 构建 macOS DMG、Windows ZIP、Linux tar.gz。
+- 构建 macOS `arm64` / `x64` 双架构 DMG 与 zip、Windows x64 ZIP、Linux x64 tar.gz / `.deb` / AppImage。
 - 生成 `SHA256SUMS.txt`。
 - 自动创建 GitHub Release 并上传全部产物。
 
 也可以在 Actions 中手动触发 Release 工作流，填写已存在的标签名（如 `v1.0.0`）。
 
-## 后续正式分发能力
+## 代码签名与公证
 
-当前产物为本地/开发构建，macOS 使用 ad-hoc 签名。正式面向用户分发前建议补齐：
+未配置密钥时，macOS 仍使用 ad-hoc 签名，产物可用于内部测试。配置以下 GitHub Actions Secrets 后，Release 工作流会自动启用正式签名与公证：
 
-- macOS：Developer ID Application 签名 + notarization。
-- Windows：Authenticode 代码签名。
-- Linux：AppImage / deb / rpm 等发行格式。
-- 自动更新：`electron-updater` 或自建更新清单与签名校验。
+- `MACOS_CERT_P12`：Developer ID Application 证书的 base64 编码 `.p12`。
+- `MACOS_CERT_PASSWORD`：上述 `.p12` 的密码。
+- `APPLE_ID`：用于 notarization 的 Apple ID。
+- `APPLE_TEAM_ID`：Apple Developer Team ID。
+- `APPLE_APP_SPECIFIC_PASSWORD`：Apple ID 的 App-Specific Password。
 
-在这些能力完成前，不建议将 `1.0.0` 标记为稳定正式版。
+`build-app.cjs` 还会写入 `ElectronAsarIntegrity`，并在签名时启用 Hardened Runtime 与时间戳；DMG 会经过 `notarytool` 提交并由 `stapler` 装订公证票据。
+
+## 尚待补充
+
+- Windows Authenticode 签名：需在 Windows runner 上导入 `.pfx` 并对 `OrbitDesk.exe` 执行 `signtool`（当前 Windows 产物未签名）。
+- Linux `.rpm` 与 arm64 原生包（当前提供 `.deb` 与 x64 AppImage）。
+- 自动更新：计划接入 `electron-updater` 或基于 GitHub Releases 的签名更新清单。

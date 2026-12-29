@@ -100,6 +100,8 @@
   const fileClipboards = new Map();
   const overwriteWaiters = [];
   let processingTransfers = false;
+  const MAX_CONCURRENT_TRANSFERS = 3;
+  const activeTransferMachines = new Set();
   let transferCenterRevision = 0;
   let transferCenterUpdatedAt = Date.now();
   let transferEventSequence = 0;
@@ -122,6 +124,7 @@
     loadingPath: "",
     listError: "",
     filter: "",
+    editingPath: false,
     searchRecursive: false,
     searchRequest: 0,
     searchQuery: "",
@@ -2970,8 +2973,18 @@
 
   async function searchRecursive() {
     if (!state.machine || !api()?.multiPost) return false;
+    if (state.searchAbortController) {
+      try {
+        state.searchAbortController.abort();
+      } catch {}
+      state.searchAbortController = null;
+    }
     const query = String(state.filter || "").trim();
     const filters = searchFiltersPayload();
+    const controller = typeof AbortController === "function"
+      ? new AbortController()
+      : null;
+    state.searchAbortController = controller;
     const captured = {
       requestId: ++state.searchRequest,
       generation: state.generation,
@@ -3001,7 +3014,7 @@
         query,
         maxResults: SEARCH_RESULT_LIMIT,
         ...captured.filters
-      });
+      }, controller ? { signal: controller.signal } : {});
       if (!searchIsCurrent(captured)) return false;
       if (result?.ok === false) {
         throw new Error(result.error || t("递归搜索失败", "Recursive search failed"));
@@ -3025,7 +3038,8 @@
     } catch (error) {
       if (!searchIsCurrent(captured)) return false;
       state.searchLoading = false;
-      if (error?.name === "AbortError" || error?.code === "ABORT_ERR") {
+      if (error?.name === "AbortError" || error?.code === "ABORT_ERR" ||
+          error?.code === "REQUEST_CANCELLED") {
         state.searchError = "";
         state.searchCancelled = true;
       } else {
@@ -3038,6 +3052,13 @@
 
   function toggleRecursiveSearch(force) {
     const next = typeof force === "boolean" ? force : !state.searchRecursive;
+    clearSearchDebounce();
+    if (state.searchAbortController) {
+      try {
+        state.searchAbortController.abort();
+      } catch {}
+      state.searchAbortController = null;
+    }
     state.searchRequest += 1;
     state.searchRecursive = next;
     if (next) {
@@ -3057,6 +3078,13 @@
 
   function cancelRecursiveSearch() {
     if (!state.searchRecursive) return false;
+    clearSearchDebounce();
+    if (state.searchAbortController) {
+      try {
+        state.searchAbortController.abort();
+      } catch {}
+      state.searchAbortController = null;
+    }
     state.searchRequest += 1;
     state.searchLoading = false;
     state.searchResults = [];
@@ -3071,6 +3099,37 @@
   function retryRecursiveSearch() {
     if (!state.searchRecursive) return false;
     return searchRecursive();
+  }
+
+  function clearSearchDebounce() {
+    if (state.searchDebounceTimer) {
+      clearTimeout(state.searchDebounceTimer);
+      state.searchDebounceTimer = null;
+    }
+  }
+
+  function scheduleRecursiveSearch(delayMs = 280) {
+    if (typeof window.requestAnimationFrame !== "function") {
+      void searchRecursive();
+      return;
+    }
+    clearSearchDebounce();
+    state.searchDebounceTimer = setTimeout(() => {
+      state.searchDebounceTimer = null;
+      void searchRecursive();
+    }, Math.max(0, Number(delayMs) || 0));
+  }
+
+  function scheduleFilterRender(delayMs = 100) {
+    if (typeof window.requestAnimationFrame !== "function") {
+      renderFilterUpdate();
+      return;
+    }
+    if (state.filterDebounceTimer) clearTimeout(state.filterDebounceTimer);
+    state.filterDebounceTimer = setTimeout(() => {
+      state.filterDebounceTimer = null;
+      renderFilterUpdate();
+    }, Math.max(0, Number(delayMs) || 0));
   }
 
   function changeRecursiveSearchFilter(fieldInput, value) {
@@ -3107,7 +3166,7 @@
     if (state[stateKey] === nextValue) return false;
     state[stateKey] = nextValue;
     if (state.searchRecursive) {
-      void searchRecursive();
+      scheduleRecursiveSearch(0);
     } else {
       render();
     }
@@ -3350,9 +3409,10 @@
             : `<button class="tfiles-icon-btn" type="button" data-tf-action="download-entry-archive" data-path="${attr(entry.path)}" title="${attr(t("打包下载目录", "Download folder as archive"))}" aria-label="${attr(t("打包下载目录", "Download folder as archive"))}">${icon("download", 14)}</button>`}
           ${!directory && canOpenExternal(entry) ? `<button class="tfiles-icon-btn" type="button" data-tf-action="external-open" data-path="${attr(entry.path)}" title="${attr(t("用本机应用打开", "Open with a local app"))}" aria-label="${attr(t("用本机应用打开", "Open with a local app"))}">${icon("externalLink", 14)}</button>` : ""}
           <button class="tfiles-icon-btn" type="button" data-tf-action="rename-entry" data-path="${attr(entry.path)}" title="${attr(t("重命名", "Rename"))}" aria-label="${attr(t("重命名", "Rename"))}">${icon("edit", 14)}</button>
-          ${state.hooks.permissionsEnabled ? `<button class="tfiles-icon-btn" type="button" data-tf-action="chmod-entry" data-path="${attr(entry.path)}" data-type="${attr(entry.type)}" data-permissions="${attr(entry.permissions || entry.mode || "")}" title="${attr(entry.permissions ? t(`修改权限 (${entry.permissions})`, `Change permissions (${entry.permissions})`) : t("修改权限", "Change permissions"))}" aria-label="${attr(t("修改权限", "Change permissions"))}">${icon("lock", 14)}</button>` : ""}
-          ${state.hooks.trashEnabled ? `<button class="tfiles-icon-btn" type="button" data-tf-action="trash-entry" data-path="${attr(entry.path)}" data-type="${attr(entry.type)}" data-name="${attr(entry.name)}" title="${attr(t("移入回收站", "Move to recycle bin"))}" aria-label="${attr(t("移入回收站", "Move to recycle bin"))}">${icon("trash", 14)}</button>` : ""}
-          <button class="tfiles-icon-btn is-danger" type="button" data-tf-action="delete-entry" data-path="${attr(entry.path)}" data-type="${attr(entry.type)}" data-name="${attr(entry.name)}" title="${attr(state.hooks.trashEnabled ? t("永久删除", "Delete permanently") : t("删除", "Delete"))}" aria-label="${attr(state.hooks.trashEnabled ? t("永久删除", "Delete permanently") : t("删除", "Delete"))}">${icon(state.hooks.trashEnabled ? "x" : "trash", 14)}</button>
+          ${state.hooks.trashEnabled
+            ? `<button class="tfiles-icon-btn" type="button" data-tf-action="trash-entry" data-path="${attr(entry.path)}" data-type="${attr(entry.type)}" data-name="${attr(entry.name)}" title="${attr(t("移入回收站", "Move to recycle bin"))}" aria-label="${attr(t("移入回收站", "Move to recycle bin"))}">${icon("trash", 14)}</button>`
+            : `<button class="tfiles-icon-btn is-danger" type="button" data-tf-action="delete-entry" data-path="${attr(entry.path)}" data-type="${attr(entry.type)}" data-name="${attr(entry.name)}" title="${attr(t("删除", "Delete"))}" aria-label="${attr(t("删除", "Delete"))}">${icon("trash", 14)}</button>`}
+          <button class="tfiles-icon-btn" type="button" data-tf-action="row-more" data-path="${attr(entry.path)}" data-type="${attr(entry.type)}" data-name="${attr(entry.name)}" data-permissions="${attr(entry.permissions || entry.mode || "")}" title="${attr(t("更多操作", "More actions"))}" aria-label="${attr(t("更多操作", "More actions"))}" aria-haspopup="menu" aria-expanded="false">${icon("more", 14)}</button>
         </div>
       </td>
     </tr>`;
@@ -5351,7 +5411,7 @@
              <option value="zip" ${dialog.format === "zip" ? "selected" : ""}>zip</option>
              <option value="tar" ${dialog.format === "tar" ? "selected" : ""}>tar</option>
            </select>
-           <p class="tfiles-dialog-hint">${t(`保存到当前目录 ${state.currentPath}，不会覆盖已有文件。`, `Saved in ${state.currentPath}; existing files are never overwritten.`)}</p>`
+           <p class="tfiles-dialog-hint">${t(`保存到当前目录 ${escapeHtml(state.currentPath)}，不会覆盖已有文件。`, `Saved in ${escapeHtml(state.currentPath)}; existing files are never overwritten.`)}</p>`
         : dialog.type === "extract"
           ? `<p class="tfiles-dialog-copy">${t("解压远程压缩包：", "Extract remote archive:")}</p>
              <code class="tfiles-dialog-path">${escapeHtml(dialog.path)}</code>
@@ -5365,7 +5425,7 @@
                <input id="tfiles-dialog-filename" class="field" name="value" value="${attr(dialog.value || "")}" placeholder="${attr(t("留空则从 URL 提取", "Leave empty to derive from URL"))}" autocomplete="off" spellcheck="false" ${state.dialogLoading ? "disabled" : ""}>
                <label class="tfiles-dialog-label" for="tfiles-url-proxy">${t("代理 URL（可选）", "Proxy URL (optional)")}</label>
                <input id="tfiles-url-proxy" class="field" name="proxy" data-tf-url-proxy value="${attr(dialog.proxy || "")}" placeholder="socks5h://127.0.0.1:1080" autocomplete="off" spellcheck="false" ${state.dialogLoading ? "disabled" : ""}>
-               <p class="tfiles-dialog-hint">${t(`在远程节点使用 curl 下载到 ${state.currentPath}，仅允许 http/https，禁止覆盖同名文件；大小上限 512 MB。代理支持 http/https/socks5/socks5h。SFTP 传输沿用节点 SSH/ProxyJump 配置，此处用于远端 curl 下载。`, `Downloads on the remote node with curl into ${state.currentPath}; only http/https is allowed, existing files are never overwritten, and the limit is 512 MB. Proxy supports http/https/socks5/socks5h. SFTP transfers continue to use the node's SSH/ProxyJump configuration; this proxy applies only to the remote curl download.`)}</p>`
+               <p class="tfiles-dialog-hint">${t(`在远程节点使用 curl 下载到 ${escapeHtml(state.currentPath)}，仅允许 http/https，禁止覆盖同名文件；大小上限 512 MB。代理支持 http/https/socks5/socks5h。SFTP 传输沿用节点 SSH/ProxyJump 配置，此处用于远端 curl 下载。`, `Downloads on the remote node with curl into ${escapeHtml(state.currentPath)}; only http/https is allowed, existing files are never overwritten, and the limit is 512 MB. Proxy supports http/https/socks5/socks5h. SFTP transfers continue to use the node's SSH/ProxyJump configuration; this proxy applies only to the remote curl download.`)}</p>`
             : `<label class="tfiles-dialog-label" for="tfiles-dialog-input">${dialog.type === "mkdir"
           ? t("目录名称", "Folder name")
           : dialog.type === "newfile"
@@ -5471,7 +5531,16 @@
             ${typeof state.hooks.openTerminal === "function" ? `<button class="tfiles-icon-btn" type="button" data-tf-action="open-terminal" title="${attr(t("在当前目录打开终端", "Open terminal in this folder"))}" aria-label="${attr(t("在当前目录打开终端", "Open terminal in this folder"))}">${icon("terminal", 14)}</button>` : ""}
             ${typeof state.hooks.createShortcut === "function" ? `<button class="tfiles-icon-btn" type="button" data-tf-action="create-shortcut" title="${attr(t("为当前目录创建桌面快捷方式", "Create desktop shortcut for this folder"))}" aria-label="${attr(t("为当前目录创建桌面快捷方式", "Create desktop shortcut for this folder"))}">${icon("orbit", 14)}</button>` : ""}
           </div>
-          <nav class="tfiles-breadcrumbs" aria-label="${attr(t("当前路径", "Current path"))}">${renderBreadcrumbs()}</nav>
+          <div class="tfiles-breadcrumbs-wrap">
+            ${state.editingPath
+              ? `<form class="tfiles-path-form" data-tf-form="path">
+                  <span class="tfiles-path-prefix" aria-hidden="true">cd</span>
+                  <input class="tfiles-path-input" name="path" value="${attr(currentPath)}" aria-label="${attr(t("远程路径", "Remote path"))}" placeholder="/" autocomplete="off" spellcheck="false" autofocus>
+                  <button type="submit" class="tfiles-mini-btn">${t("前往", "Go")}</button>
+                </form>`
+              : `<nav class="tfiles-breadcrumbs" aria-label="${attr(t("当前路径", "Current path"))}">${renderBreadcrumbs()}</nav>`}
+            <button class="tfiles-icon-btn tfiles-path-edit" type="button" data-tf-action="${state.editingPath ? "cancel-path-edit" : "edit-path"}" title="${attr(state.editingPath ? t("取消编辑路径", "Cancel path editing") : t("编辑路径", "Edit path"))}" aria-label="${attr(state.editingPath ? t("取消编辑路径", "Cancel path editing") : t("编辑路径", "Edit path"))}">${icon(state.editingPath ? "x" : "edit", 12)}</button>
+          </div>
           <div class="tfiles-toolbar-actions">
             <button class="tfiles-icon-btn" type="button" data-tf-action="url-download" title="${attr(t("从 URL 下载到当前目录", "Download from URL to this folder"))}" aria-label="${attr(t("从 URL 下载到当前目录", "Download from URL to this folder"))}" ${isBusyOperation() || state.loadingPath ? "disabled" : ""}>${icon("downloadCloud", 14)}</button>
             ${typeof api()?.pickUploadFolder === "function" ? `<button class="tfiles-icon-btn" type="button" data-tf-action="upload-folder" title="${attr(t("上传本地文件夹", "Upload local folder"))}" aria-label="${attr(t("上传本地文件夹", "Upload local folder"))}" ${isBusyOperation() || state.loadingPath ? "disabled" : ""}>${icon("folder", 14)}</button>` : ""}
@@ -5481,11 +5550,6 @@
           </div>
         </div>
         <div class="tfiles-subbar">
-          <form class="tfiles-path-form" data-tf-form="path">
-            <span class="tfiles-path-prefix" aria-hidden="true">cd</span>
-            <input class="tfiles-path-input" name="path" value="${attr(currentPath)}" aria-label="${attr(t("远程路径", "Remote path"))}" placeholder="/" autocomplete="off" spellcheck="false">
-            <button type="submit" class="tfiles-mini-btn">${t("前往", "Go")}</button>
-          </form>
           <label class="tfiles-filter">
             ${icon("search", 13)}
             <input class="tfiles-filter-input" data-tf-input="filter" value="${attr(state.filter)}" placeholder="${attr(filterPlaceholder)}" aria-label="${attr(filterLabel)}" autocomplete="off">
@@ -7488,9 +7552,10 @@
     return item;
   }
 
-  function nextQueuedTransfer() {
+  function nextQueuedTransfer(excludedMachines = null) {
     for (const priority of TRANSFER_PRIORITIES) {
       for (const queue of transferQueues.values()) {
+        if (excludedMachines?.has(queue.machineId)) continue;
         const item = queue.items.find((entry) =>
           entry.status === "queued" &&
           normalizeTransferPriority(entry.priority) === priority
@@ -7710,10 +7775,26 @@
     if (processingTransfers) return;
     processingTransfers = true;
     try {
-      let next = nextQueuedTransfer();
-      while (next) {
-        await executeTransfer(next.queue, next.item);
-        next = nextQueuedTransfer();
+      const workers = new Set();
+      for (;;) {
+        while (workers.size < MAX_CONCURRENT_TRANSFERS) {
+          const next = nextQueuedTransfer(activeTransferMachines);
+          if (!next) break;
+          const machineId = next.queue.machineId;
+          next.item.status = "running";
+          next.item.startedAt = next.item.startedAt || Date.now();
+          activeTransferMachines.add(machineId);
+          let worker;
+          worker = executeTransfer(next.queue, next.item)
+            .catch(() => {})
+            .finally(() => {
+              activeTransferMachines.delete(machineId);
+              workers.delete(worker);
+            });
+          workers.add(worker);
+        }
+        if (!workers.size) break;
+        await Promise.race(workers);
       }
     } finally {
       processingTransfers = false;
@@ -8534,8 +8615,62 @@
     syncSelectionControls();
   }
 
+  function closeRowMenu() {
+    if (state.rowMenu?.isConnected) state.rowMenu.remove();
+    state.rowMenu = null;
+    for (const button of state.root?.querySelectorAll?.('[data-tf-action="row-more"][aria-expanded="true"]') || []) {
+      button.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  function openRowActionMenu(entry, anchorRect) {
+    if (!state.root || !entry?.path) return;
+    closeRowMenu();
+    const directory = entryIsDirectory(entry);
+    const path = entry.path;
+    const name = entry.name || baseNameRemotePath(path);
+    const items = [];
+    if (!directory && canOpenExternal(entry)) {
+      items.push(`<button class="tfiles-menu-item" type="button" role="menuitem" data-tf-action="external-open" data-path="${attr(path)}">${icon("externalLink", 13)} ${t("用本机应用打开", "Open with local app")}</button>`);
+    }
+    items.push(`<button class="tfiles-menu-item" type="button" role="menuitem" data-tf-action="rename-entry" data-path="${attr(path)}">${icon("edit", 13)} ${t("重命名", "Rename")}</button>`);
+    if (state.hooks.permissionsEnabled) {
+      items.push(`<button class="tfiles-menu-item" type="button" role="menuitem" data-tf-action="chmod-entry" data-path="${attr(path)}" data-type="${attr(entry.type)}" data-permissions="${attr(entry.permissions || entry.mode || "")}">${icon("lock", 13)} ${t("修改权限", "Change permissions")}</button>`);
+    }
+    if (state.hooks.trashEnabled) {
+      items.push(`<button class="tfiles-menu-item" type="button" role="menuitem" data-tf-action="trash-entry" data-path="${attr(path)}" data-type="${attr(entry.type)}" data-name="${attr(name)}">${icon("trash", 13)} ${t("移入回收站", "Move to recycle bin")}</button>`);
+      items.push(`<button class="tfiles-menu-item is-danger" type="button" role="menuitem" data-tf-action="delete-entry" data-path="${attr(path)}" data-type="${attr(entry.type)}" data-name="${attr(name)}">${icon("x", 13)} ${t("永久删除", "Delete permanently")}</button>`);
+    } else {
+      items.push(`<button class="tfiles-menu-item is-danger" type="button" role="menuitem" data-tf-action="delete-entry" data-path="${attr(path)}" data-type="${attr(entry.type)}" data-name="${attr(name)}">${icon("trash", 13)} ${t("删除", "Delete")}</button>`);
+    }
+    const menu = document.createElement("div");
+    menu.className = "tfiles-floating-menu";
+    menu.dataset.path = path;
+    menu.setAttribute("role", "menu");
+    menu.innerHTML = `<div class="tfiles-floating-menu-head">${escapeHtml(name)}</div>${items.join("")}`;
+    state.root.appendChild(menu);
+    state.rowMenu = menu;
+    const rect = menu.getBoundingClientRect();
+    const hasAnchorBox = Number(anchorRect?.width) > 0;
+    let left = hasAnchorBox
+      ? Number(anchorRect.right) - rect.width
+      : Number(anchorRect?.left ?? 8);
+    let top = Number(anchorRect?.bottom ?? anchorRect?.top ?? 8) + 4;
+    left = Math.max(8, Math.min(left, window.innerWidth - rect.width - 8));
+    if (top + rect.height > window.innerHeight - 8) {
+      top = Math.max(8, Number(anchorRect?.top ?? top) - rect.height - 4);
+    }
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
   function handleClick(event) {
     if (!state.root) return;
+    if (state.rowMenu &&
+        !event.target.closest?.(".tfiles-floating-menu") &&
+        !event.target.closest?.('[data-tf-action="row-more"]')) {
+      closeRowMenu();
+    }
     const button = event.target.closest("[data-tf-action]");
     if (!button || !state.root.contains(button)) return;
     const action = button.dataset.tfAction;
@@ -8599,6 +8734,34 @@
     }
     if (action === "crumb") {
       void listRemote(button.dataset.path);
+      return;
+    }
+    if (action === "edit-path") {
+      state.editingPath = true;
+      render();
+      const input = state.root.querySelector(".tfiles-path-input");
+      input?.focus?.();
+      input?.select?.();
+      return;
+    }
+    if (action === "cancel-path-edit") {
+      state.editingPath = false;
+      render();
+      return;
+    }
+    if (action === "row-more") {
+      const path = String(button.dataset.path || "");
+      const alreadyOpen = state.rowMenu?.dataset?.path === path;
+      closeRowMenu();
+      if (alreadyOpen) return;
+      const entry = {
+        path,
+        type: button.dataset.type || "file",
+        name: button.dataset.name || baseNameRemotePath(path),
+        permissions: button.dataset.permissions || ""
+      };
+      openRowActionMenu(entry, button.getBoundingClientRect());
+      button.setAttribute("aria-expanded", "true");
       return;
     }
     if (action === "nav-up") {
@@ -9190,6 +9353,7 @@
     event.preventDefault();
     if (form.dataset.tfForm === "path") {
       const value = String(form.elements.path?.value || "").trim();
+      state.editingPath = false;
       void listRemote(value || "/");
       return;
     }
@@ -9254,10 +9418,10 @@
     if (!event.target.matches?.('[data-tf-input="filter"]')) return;
     state.filter = String(event.target.value || "");
     if (state.searchRecursive) {
-      void searchRecursive();
+      scheduleRecursiveSearch();
       return;
     }
-    renderFilterUpdate();
+    scheduleFilterRender();
   }
 
   function handleChange(event) {
@@ -9360,6 +9524,11 @@
   }
 
   function handleKeydown(event) {
+    if (event.key === "Escape" && state.rowMenu) {
+      event.preventDefault();
+      closeRowMenu();
+      return true;
+    }
     if (!state.root || !state.root.contains(event.target)) return false;
     const target = event.target;
     if (state.externalDialog && !event.isComposing) {
@@ -9819,6 +9988,23 @@
     state.root = root;
     state.hooks = { ...options };
     root.addEventListener("click", handleClick);
+    root.addEventListener("contextmenu", (event) => {
+      const row = event.target.closest?.("[data-entry-path]");
+      if (!row) return;
+      const path = row.dataset.entryPath || "";
+      const entry = state.entries.find((item) => item.path === path) ||
+        state.searchResults.find((item) => item.path === path);
+      if (!entry) return;
+      event.preventDefault();
+      openRowActionMenu(entry, {
+        left: event.clientX,
+        right: event.clientX,
+        top: event.clientY,
+        bottom: event.clientY,
+        width: 0,
+        height: 0
+      });
+    });
     root.addEventListener("submit", handleSubmit);
     root.addEventListener("input", handleInput);
     root.addEventListener("change", handleChange);
@@ -9838,6 +10024,17 @@
 
   function resetMachine(machine, options = {}) {
     cancelOverwriteRequests();
+    clearSearchDebounce();
+    if (state.filterDebounceTimer) {
+      clearTimeout(state.filterDebounceTimer);
+      state.filterDebounceTimer = null;
+    }
+    if (state.searchAbortController) {
+      try {
+        state.searchAbortController.abort();
+      } catch {}
+      state.searchAbortController = null;
+    }
     state.generation += 1;
     state.listRequest += 1;
     state.operationToken += 1;
@@ -9854,6 +10051,7 @@
     state.loadingPath = "";
     state.listError = "";
     state.filter = "";
+    state.editingPath = false;
     state.searchRecursive = false;
     state.searchQuery = "";
     state.searchType = "all";

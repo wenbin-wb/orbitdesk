@@ -2260,8 +2260,10 @@
     let requestSeq = 0;
     let lvmRequestSeq = 0;
     const alive = () => !disposed && host.isConnected && (!context.isCurrent || context.isCurrent());
-    const confirmAction = (message) =>
-      typeof context.confirm === "function" ? context.confirm(message) : true;
+    const confirmAction = async (message) =>
+      typeof context.confirm === "function"
+        ? Boolean(await context.confirm(message))
+        : true;
     const notifyStorageAlerts = (data) => {
       const mounts = Array.isArray(data?.mounts) ? data.mounts : [];
       const threshold = normalizeStorageAlertThreshold(store.storageAlertThreshold);
@@ -2387,7 +2389,7 @@
 
     const runAction = async (kind, endpoint, payload, confirmMessage, successMessage) => {
       if (store.storageBusy) return;
-      if (!confirmAction(confirmMessage)) return;
+      if (!await confirmAction(confirmMessage)) return;
       store.storageBusy = kind;
       store.storageError = "";
       store.storageResult = "";
@@ -2566,7 +2568,7 @@
     const runLvmAction = async (action, payload, successMessage) => {
       if (store.lvmBusy) return;
       if (!ensureLvmActionAvailable(action)) return;
-      if (!confirmAction(lvmConfirmationText(action, payload))) return;
+      if (!await confirmAction(lvmConfirmationText(action, payload))) return;
       store.lvmBusy = action;
       store.lvmError = "";
       store.lvmResult = "";
@@ -3033,7 +3035,7 @@
       </div>`;
     };
 
-    host.addEventListener("click", (event) => {
+    host.addEventListener("click", async (event) => {
       const action = event.target.closest?.("[data-od-sys-action]")?.dataset.odSysAction;
       if (action === "refresh-storage") {
         if (store.lvmBusy) return;
@@ -3057,7 +3059,7 @@
         return;
       }
       if (event.target.closest?.("[data-od-storage-alert-history-clear]")) {
-        if (!confirmAction(t(
+        if (!await confirmAction(t(
           "确定清空当前节点的容量告警历史？\n\n不会修改挂载点或告警阈值。",
           "Clear capacity alert history for this node?\n\nMounts and alert thresholds are not changed."
         ))) {
@@ -3574,8 +3576,10 @@
     const alive = () => !disposed && host.isConnected && (!context.isCurrent || context.isCurrent());
     const api = context.api;
     const machineId = String(context.machineId);
-    const confirmAction = (message) =>
-      typeof context.confirm === "function" ? context.confirm(message) : true;
+    const confirmAction = async (message) =>
+      typeof context.confirm === "function"
+        ? Boolean(await context.confirm(message))
+        : true;
 
     const load = async (force = false) => {
       const cached = store.network;
@@ -3716,7 +3720,7 @@
 
     const runConfigAction = async (kind, endpoint, payload, confirmMessage, successMessage) => {
       if (store.networkConfigBusy) return;
-      if (!confirmAction(confirmMessage)) return;
+      if (!await confirmAction(confirmMessage)) return;
       store.networkConfigBusy = kind;
       store.networkConfigError = "";
       store.networkConfigResult = "";
@@ -3857,9 +3861,10 @@
       const persistNote = built.payload.persist
         ? "该操作会写入系统网络配置并持久化。"
         : "该操作仅对当前运行状态生效，重启后可能失效。";
-      if (!confirmAction(
+      if (!await confirmAction(
         `确定${actionLabel}静态路由 ${built.payload.destination}？\n\n${persistNote}\n\n修改路由可能短暂中断当前 SSH 连接，请确保有带外访问方式。`
       )) return;
+      if (store.routeBusy || store.networkConfigBusy || store.vlanBusy) return;
       store.routeBusy = built.payload.action;
       store.routeError = "";
       store.routeResult = "";
@@ -3901,7 +3906,7 @@
         return;
       }
       const actionLabel = built.payload.action === "create" ? "创建" : "删除";
-      if (!confirmAction(
+      if (!await confirmAction(
         `确定在父接口 ${built.payload.parent} 上${actionLabel} VLAN ${built.payload.vlanId}？\n\n修改 VLAN 配置可能短暂中断当前 SSH 连接，请确认已准备带外访问方式。`
       )) return;
       store.vlanBusy = built.payload.action;
@@ -4228,7 +4233,7 @@
       );
       if (!snapshot || compare.snapshotBusy || compare.loading) return;
       const label = formatDate(snapshot.createdAt);
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `确定删除 ${label} 的路由对比快照？\n\n仅删除本地保存的摘要，不会修改远端路由。`,
         `Delete the route comparison snapshot from ${label}?\n\nOnly the locally stored summary is removed; remote routes are unchanged.`
       ))) return;
@@ -4272,7 +4277,7 @@
       const compare = store.routeCompare;
       if (compare.snapshotBusy || compare.loading ||
           !Array.isArray(compare.snapshots) || !compare.snapshots.length) return;
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `确定清空当前节点参与的全部 ${compare.snapshots.length} 个路由对比快照？\n\n此操作无法撤销，不会修改远端路由。`,
         `Clear all ${compare.snapshots.length} route comparison snapshots that include this node?\n\nThis cannot be undone and does not change remote routes.`
       ))) return;
@@ -4319,7 +4324,7 @@
         render();
         return;
       }
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `保存网络配置档案“${name}”？\n\n档案仅保存在远端受控目录，不会立即修改当前网络。`,
         `Save network profile “${name}”?\n\nThe profile is stored in the controlled remote directory and does not change the current network.`
       ))) return;
@@ -4371,7 +4376,7 @@
         ? "DHCP"
         : `${profile.address}/${profile.prefix}`;
       const dns = Array.isArray(profile.dns) ? profile.dns.join(", ") : String(profile.dns || "");
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `将网络配置档案“${profile.name}”应用到接口 ${profile.interfaceName || profile.interface}？\n\n模式：${modeLabel}${profile.gateway ? ` · 网关：${profile.gateway}` : ""}${dns ? ` · DNS：${dns}` : ""}\n\n修改可能导致当前 SSH 连接短暂中断。`,
         `Apply network profile “${profile.name}” to interface ${profile.interfaceName || profile.interface}?\n\nMode: ${modeLabel}${profile.gateway ? ` · Gateway: ${profile.gateway}` : ""}${dns ? ` · DNS: ${dns}` : ""}\n\nThis may briefly interrupt the current SSH connection.`
       ))) return;
@@ -4417,7 +4422,7 @@
 
     const deleteNetworkProfile = async (profileInput) => {
       if (!profileInput?.id || store.networkProfileBusy) return;
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `删除网络配置档案“${profileInput.name || profileInput.id}”？\n\n不会修改当前网络配置。`,
         `Delete network profile “${profileInput.name || profileInput.id}”?\n\nThe current network configuration is not changed.`
       ))) return;
@@ -4471,7 +4476,7 @@
         : built.payload.mode === "append"
           ? t("追加", "append")
           : t("替换", "replace");
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `批量${actionLabel} ${built.payload.routes.length} 条路由${built.payload.persist ? "并写入持久化配置" : "（临时生效）"}？\n\n批量执行不会自动回滚已完成项；失败时会列出每条路由的结果。`,
         `${actionLabel} ${built.payload.routes.length} route(s)${built.payload.persist ? " in persistent configuration" : " temporarily"}?\n\nBatch execution does not automatically roll back completed items; per-route results are reported on failure.`
       ))) return;
@@ -5843,8 +5848,10 @@
     let composeScheduleHistorySeq = 0;
     let composeScheduleActionSeq = 0;
     const alive = () => !disposed && host.isConnected && (!context.isCurrent || context.isCurrent());
-    const confirmAction = (message) =>
-      typeof context.confirm === "function" ? context.confirm(message) : true;
+    const confirmAction = async (message) =>
+      typeof context.confirm === "function"
+        ? Boolean(await context.confirm(message))
+        : true;
 
     const load = async (force = false) => {
       const cached = store.services;
@@ -5923,7 +5930,7 @@
     const runServiceAction = async (unit, action) => {
       if (store.serviceActionBusy) return;
       const labels = { start: "启动", stop: "停止", restart: "重启" };
-      if (!confirmAction(`确定${labels[action] || action}远程服务 ${unit}？`)) return;
+      if (!await confirmAction(`确定${labels[action] || action}远程服务 ${unit}？`)) return;
       store.serviceActionBusy = `service:${unit}:${action}`;
       store.serviceActionError = "";
       render();
@@ -5952,7 +5959,7 @@
     const runContainerAction = async (containerId, action) => {
       if (store.serviceActionBusy || store.containerBatchBusy) return;
       const labels = { start: "启动", stop: "停止", restart: "重启" };
-      if (!confirmAction(`确定${labels[action] || action} Docker 容器 ${containerId}？`)) return;
+      if (!await confirmAction(`确定${labels[action] || action} Docker 容器 ${containerId}？`)) return;
       store.serviceActionBusy = `container:${containerId}:${action}`;
       store.serviceActionError = "";
       render();
@@ -6176,12 +6183,13 @@
         return;
       }
       const project = String(drawer.project || "");
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `确定为 Compose 项目“${project}”创建配置快照？\n\n快照会保存到远端受控目录，不会修改当前配置。`,
         `Create a configuration snapshot for Compose project “${project}”?\n\nThe snapshot is stored in the controlled remote directory and does not change the current configuration.`
       ))) {
         return;
       }
+      if (drawer.creating) return;
       const session = drawer.session;
       const actionSeq = ++composeSnapshotActionSeq;
       drawer.creating = true;
@@ -6319,7 +6327,7 @@
         ? `\n\nTarget files:\n${pathLines}${remainingPaths ? `\n… ${remainingPaths} more` : ""}`
         : "";
       const hash = String(snapshot.hash || snapshot.contentHash || "").slice(0, 12);
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `确定将 Compose 项目“${project}”恢复到此配置快照？\n\n快照：${snapshotId}${hash ? `\n哈希：${hash}…` : ""}${zhPaths}\n\n恢复前会自动创建 pre-restore 快照；仅写入该快照记录的配置文件，失败时自动回滚。`,
         `Restore Compose project “${project}” from this configuration snapshot?\n\nSnapshot: ${snapshotId}${hash ? `\nHash: ${hash}…` : ""}${enPaths}\n\nA pre-restore snapshot is created automatically. Only files recorded in this snapshot are written, and failures trigger an automatic rollback.`
       ))) {
@@ -7159,7 +7167,7 @@
             `确定创建 Compose 计划任务“${label}”？\n\n编排目标（声明顺序）：\n${targetLines}\n\n${dependencyNote}\n\n动作：${payload.action}\n频率：每 ${payload.intervalMinutes} 分钟\n失败重试：${payload.maxRetries} 次\n失败策略：${policyLabel}\n\n计划由本地服务执行，仅对已确认在线的节点生效。`,
             `Create Compose schedule “${label}”?\n\nTargets (declared order):\n${targetLines}\n\n${dependencyNote}\n\nAction: ${payload.action}\nInterval: every ${payload.intervalMinutes} minutes\nRetries: ${payload.maxRetries}\nFailure policy: ${policyLabel}\n\nThe local service runs the plan only on nodes confirmed online.`
           );
-      if (!confirmAction(confirmMessage)) return;
+      if (!await confirmAction(confirmMessage)) return;
       const actionSeq = ++composeScheduleActionSeq;
       drawer.submitting = true;
       drawer.actionError = "";
@@ -7388,7 +7396,7 @@
         render();
         return;
       }
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         "确定导入模板中的 Compose 计划？\n\n将忽略原始 ID 与时间戳并重新生成计划，校验当前节点必须包含在编排目标中；默认跳过完全相同的重复计划。",
         "Import Compose schedules from this template?\n\nOriginal IDs and timestamps are ignored and regenerated; the current node must be included in each plan's targets. Identical duplicates are skipped by default."
       ))) {
@@ -7464,7 +7472,7 @@
         return;
       }
       const enabled = !schedule.enabled;
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `确定${enabled ? "启用" : "停用"} Compose 计划任务“${schedule.name || schedule.project}”？`,
         `${enabled ? "Enable" : "Disable"} Compose schedule “${schedule.name || schedule.project}”?`
       ))) {
@@ -7521,7 +7529,7 @@
       if (!drawer || !schedule || drawer.loading || drawer.submitting || drawer.actionBusy) {
         return;
       }
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `确定立即运行 Compose 计划任务“${schedule.name || schedule.project}”？\n\n将按顺序对 ${Number(schedule.targetCount) || 1} 个目标执行一次“${schedule.action}”，可能短暂中断服务。`,
         `Run Compose schedule “${schedule.name || schedule.project}” now?\n\nThis performs “${schedule.action}” once across ${Number(schedule.targetCount) || 1} target(s) in order and may briefly interrupt services.`
       ))) {
@@ -7605,7 +7613,7 @@
       if (!drawer || !schedule || drawer.loading || drawer.submitting || drawer.actionBusy) {
         return;
       }
-      if (!confirmAction(t(
+      if (!await confirmAction(t(
         `确定删除 Compose 计划任务“${schedule.name || schedule.project}”及其历史？\n\n此操作无法撤销，不会删除远端 Compose 项目或容器。`,
         `Delete Compose schedule “${schedule.name || schedule.project}” and its history?\n\nThis cannot be undone and does not delete the remote Compose project or containers.`
       ))) {
@@ -7720,7 +7728,7 @@
       if (!containerIds.length) return;
       const labels = { start: "启动", stop: "停止", restart: "重启" };
       const label = labels[action] || action;
-      if (!confirmAction(`确定批量${label} ${containerIds.length} 个 Docker 容器？`)) return;
+      if (!await confirmAction(`确定批量${label} ${containerIds.length} 个 Docker 容器？`)) return;
       store.containerBatchBusy = `containerBatch:${action}`;
       store.containerBatchError = "";
       store.containerBatchResult = "";
@@ -7888,7 +7896,7 @@
         : action === "recreate"
           ? `确定批量强制重建 ${projects.length} 个 Compose 项目？\n\n现有容器会被重新创建，可能出现短暂服务中断。`
           : `确定批量${label} ${projects.length} 个 Compose 项目？`;
-      if (!confirmAction(confirmMessage)) return;
+      if (!await confirmAction(confirmMessage)) return;
       store.composeBatchBusy = `composeBatch:${action}`;
       store.composeBatchError = "";
       store.composeBatchResult = "";
@@ -7966,7 +7974,7 @@
           : action === "recreate"
             ? `确定强制重建 Compose 项目 ${project} 的所有容器？\n\n现有容器会被重新创建，短暂服务中断可能出现。`
             : `确定对 Compose 项目 ${project} 执行“${label}”？`;
-      if (!confirmAction(confirmMessage)) return;
+      if (!await confirmAction(confirmMessage)) return;
       store.composeActionBusy = `compose:${project}:${action}`;
       store.composeActionError = "";
       store.composeActionResult = "";

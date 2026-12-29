@@ -97,7 +97,11 @@ function createExternalUploadCoordinator(options = {}) {
     while (bindings.size > MAX_BINDINGS) {
       const oldest = bindings.keys().next().value;
       if (oldest === undefined) break;
+      const binding = bindings.get(oldest);
       bindings.delete(oldest);
+      if (binding) {
+        void cancelRemoteUpload(binding).catch(() => {});
+      }
     }
   }
 

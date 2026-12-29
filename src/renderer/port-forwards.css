@@ -152,7 +152,17 @@
   line-height: 1.55;
 }
 
+.port-forward-error[hidden] {
+  display: none;
+}
+
 .port-forward-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.port-forward-rows {
   display: flex;
   flex-direction: column;
   gap: 8px;

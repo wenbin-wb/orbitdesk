@@ -978,6 +978,69 @@
       : zh;
   }
 
+  function odConfirm(message, options = {}) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const overlay = document.createElement("div");
+      overlay.className = "modal-backdrop od-confirm-overlay";
+      overlay.dataset.odConfirmOverlay = "1";
+      const title = options.title || t("请确认", "Confirm");
+      const confirmLabel = options.confirmLabel || t("确定", "Confirm");
+      overlay.innerHTML = `<section class="modal-card modal-sm" role="alertdialog" aria-modal="true" aria-labelledby="od-desktop-confirm-title">
+        <div class="modal-header">
+          <div class="modal-icon">${icon(options.danger === false ? "info" : "warning", 18)}</div>
+          <div class="modal-title-wrap">
+            <h2 class="modal-title" id="od-desktop-confirm-title">${escapeHtml(title)}</h2>
+          </div>
+        </div>
+        <div class="modal-body">
+          <p class="confirm-copy">${escapeHtml(String(message || ""))}</p>
+        </div>
+        <footer class="modal-footer">
+          <button class="btn btn-secondary" type="button" data-od-desktop-confirm="cancel">${t("取消", "Cancel")}</button>
+          <button class="btn ${options.danger === false ? "btn-primary" : "btn-danger"}" type="button" data-od-desktop-confirm="ok">${escapeHtml(confirmLabel)}</button>
+        </footer>
+      </section>`;
+      const previousFocus = document.activeElement;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener("keydown", onKeydown, true);
+        overlay.remove();
+        if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+          try {
+            previousFocus.focus({ preventScroll: true });
+          } catch {}
+        }
+        resolve(value);
+      };
+      const onKeydown = (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(false);
+        } else if (event.key === "Enter" &&
+            !(event.target instanceof HTMLButtonElement)) {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(true);
+        }
+      };
+      overlay.addEventListener("click", (event) => {
+        if (event.target === overlay) {
+          finish(false);
+          return;
+        }
+        const button = event.target.closest?.("[data-od-desktop-confirm]");
+        if (!button) return;
+        finish(button.dataset.odDesktopConfirm === "ok");
+      });
+      document.addEventListener("keydown", onKeydown, true);
+      (document.body || document.documentElement).appendChild(overlay);
+      overlay.querySelector('[data-od-desktop-confirm="ok"]')?.focus?.();
+    });
+  }
+
   function shortcutIconLabel(name) {
     const pair = SHORTCUT_ICON_LABELS[String(name || "")] || [String(name || ""), String(name || "")];
     return t(pair[0], pair[1]);
@@ -4768,7 +4831,7 @@
         const title = locked
           ? `${item.label} · ${t("节点离线", "Node offline")}`
           : item.label;
-        return `<button class="od-icon ${selected ? "is-selected" : ""} ${primary ? "is-primary-selected" : ""} ${locked ? "is-locked" : ""}" type="button" data-od-icon="${attr(item.app)}" data-od-icon-key="${attr(item.key)}" data-od-icon-group="${attr(group.key)}" data-od-selection-anchor="${attr(selectionAnchorKey === item.key ? "true" : "false")}" aria-pressed="${selected}" ${locked ? 'aria-disabled="true"' : ""} title="${attr(title)}" style="${positionStyle}">
+        return `<button class="od-icon ${selected ? "is-selected" : ""} ${primary ? "is-primary-selected" : ""} ${locked ? "is-locked" : ""}" type="button" data-od-icon="${attr(item.app)}" data-od-icon-key="${attr(item.key)}" data-od-icon-group="${attr(group.key)}" data-od-selection-anchor="${attr(selectionAnchorKey === item.key ? "true" : "false")}" aria-pressed="${selected}" ${locked ? 'aria-disabled="true"' : ""} title="${attr(title)}" style="--od-app-color:${attr(source.color || "#5eead4")};${positionStyle}">
           <span class="od-icon-art">${icon(source.icon, 28)}</span>
           <span class="od-icon-label">${escapeHtml(item.label)}</span>
         </button>`;
@@ -12146,10 +12209,19 @@
     };
     win.data.refresh = refresh;
     const timer = setInterval(() => {
+      if (document.hidden) return;
       if (stillCurrent() && !win.minimized && win.data.processState.autoRefresh) void refresh();
     }, 5000);
+    const onVisibilityChange = () => {
+      if (document.hidden) return;
+      if (stillCurrent() && !win.minimized && win.data.processState.autoRefresh) {
+        void refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     win.cleanup.push(() => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       win.data.processDetailSeq += 1;
     });
     win.body.addEventListener("click", async (event) => {
@@ -12449,9 +12521,9 @@
           <button class="od-icon-tool" type="button" data-od-editor-find-next title="${attr(t("下一个", "Next"))}" aria-label="${attr(t("下一个", "Next"))}">↓</button>
           <button class="od-btn od-btn-secondary od-btn-sm" type="button" data-od-editor-replace-one>${t("替换", "Replace")}</button>
           <button class="od-btn od-btn-secondary od-btn-sm" type="button" data-od-editor-replace-all>${t("全部替换", "Replace all")}</button>
-          <label class="od-task-check"><input type="checkbox" data-od-editor-match-case><span>${t("区分大小写", "Match case")}</span></label>
-          <label class="od-task-check"><input type="checkbox" data-od-editor-regex><span>${t("正则", "Regex")}</span></label>
-          <label class="od-task-check"><input type="checkbox" data-od-editor-whole-word><span>${t("全词", "Whole word")}</span></label>
+          <label class="od-task-check od-find-toggle" title="${attr(t("区分大小写", "Match case"))}"><input type="checkbox" data-od-editor-match-case><span>Aa</span></label>
+          <label class="od-task-check od-find-toggle" title="${attr(t("正则表达式", "Regex"))}"><input type="checkbox" data-od-editor-regex><span>.*</span></label>
+          <label class="od-task-check od-find-toggle" title="${attr(t("全词匹配", "Whole word"))}"><input type="checkbox" data-od-editor-whole-word><span>ab</span></label>
           <label class="od-task-check"><input type="checkbox" data-od-editor-selection-only><span>${t("仅选区", "Selection")}</span></label>
           <label class="od-task-check"><input type="checkbox" data-od-editor-find-highlight-all ${win.data.highlightAll ? "checked" : ""}><span>${t("高亮全部", "Highlight all")}</span></label>
           <button class="od-icon-tool" type="button" data-od-editor-find-close title="${attr(t("关闭查找", "Close find"))}" aria-label="${attr(t("关闭查找", "Close find"))}">${icon("x", 13)}</button>
@@ -15726,7 +15798,7 @@
             formatDateTime,
             escapeHtml,
             attr,
-            confirm: (message) => window.confirm(message),
+            confirm: (message) => odConfirm(message),
             openContainerTerminal: (info) => openApp("terminal", {
               newWindow: true,
               containerId: String(info?.containerId || ""),
@@ -18671,6 +18743,14 @@
     const originRect = { x: win.x, y: win.y, w: win.w, h: win.h };
     const wasMaximized = Boolean(win.maximized);
     const wasSnapped = Boolean(win.snapState && normalizeSnapZone(win.snapState.zone));
+    const originalSnapState = win.snapState
+      ? {
+          zone: win.snapState.zone,
+          restoreRect: win.snapState.restoreRect
+            ? { ...win.snapState.restoreRect }
+            : undefined
+        }
+      : null;
     const restoreRect = win.snapState?.restoreRect
       ? { ...win.snapState.restoreRect }
       : { ...originRect };
@@ -18779,6 +18859,15 @@
       document.removeEventListener("pointercancel", cancel);
       state.dragCleanup = null;
       hideSnapPreview();
+      win.x = originRect.x;
+      win.y = originRect.y;
+      win.w = originRect.w;
+      win.h = originRect.h;
+      win.maximized = wasMaximized;
+      win.snapState = originalSnapState;
+      applyWindowRect(win);
+      win.onResize?.();
+      saveLayout();
     };
     state.dragCleanup?.();
     state.dragCleanup = () => {
@@ -18813,6 +18902,21 @@
     }
     const minW = win.app.minSize?.[0] || 420;
     const minH = win.app.minSize?.[1] || 280;
+    let resizeFrame = 0;
+    const applyResizeFrame = () => {
+      resizeFrame = 0;
+      applyWindowRect(win);
+      win.onResize?.();
+    };
+    const cancelResizeFrame = () => {
+      if (!resizeFrame) return;
+      if (typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(resizeFrame);
+      } else {
+        clearTimeout(resizeFrame);
+      }
+      resizeFrame = 0;
+    };
     const move = (moveEvent) => {
       const rect = resizeWindowRect(
         origin,
@@ -18833,14 +18937,19 @@
       win.h = rect.h;
       win.maximized = false;
       win.snapState = null;
-      applyWindowRect(win);
-      win.onResize?.();
+      if (resizeFrame) return;
+      resizeFrame = typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(applyResizeFrame)
+        : setTimeout(applyResizeFrame, 16);
     };
     const up = () => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", cancel);
       state.resizeCleanup = null;
+      cancelResizeFrame();
+      applyWindowRect(win);
+      win.onResize?.();
       saveLayout();
       refreshWindowOverview();
     };
@@ -18849,6 +18958,8 @@
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", cancel);
       state.resizeCleanup = null;
+      cancelResizeFrame();
+      applyWindowRect(win);
     };
     state.resizeCleanup?.();
     state.resizeCleanup = () => {
@@ -20266,9 +20377,31 @@
           .sort((left, right) => right.zIndex - left.zIndex);
         if (visible.length < 2) return;
         event.preventDefault();
-        const current = visible.findIndex((win) => win.id === state.activeId);
-        const next = visible[(current + 1 + visible.length) % visible.length] ||
-          visible[0];
+        const now = Date.now();
+        const cached = state.altTabSession;
+        const cachedOrder = cached && now - cached.at < 2500 &&
+            Boolean(cached.shiftKey) === Boolean(event.shiftKey)
+          ? cached.order.filter((id) =>
+              visible.some((win) => win.id === id))
+          : [];
+        let session;
+        if (cachedOrder.length === visible.length && cachedOrder.length > 0) {
+          session = { ...cached, order: cachedOrder, at: now };
+        } else {
+          const order = visible.map((win) => win.id);
+          const currentIndex = Math.max(0, order.indexOf(state.activeId));
+          session = {
+            order,
+            index: currentIndex,
+            at: now,
+            shiftKey: Boolean(event.shiftKey)
+          };
+        }
+        const step = event.shiftKey ? -1 : 1;
+        session.index = (session.index + step + session.order.length) %
+          session.order.length;
+        state.altTabSession = session;
+        const next = state.windows.get(session.order[session.index]) || visible[0];
         if (next) focusWindow(next.id, { focusElement: true });
         return;
       }
@@ -20294,6 +20427,14 @@
         }
       }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      const terminalFocused = Boolean(
+        event.target?.closest?.(".xterm, .terminal-root, .terminal-drawer")
+      );
+      if (editable || terminalFocused) return;
+      const isMacPlatform = /mac/i.test(
+        String(navigator.platform || navigator.userAgent || "")
+      );
+      if (!isMacPlatform && !event.shiftKey) return;
       if (key === "w" && state.activeId) {
         event.preventDefault();
         closeWindow(state.activeId);
@@ -20325,6 +20466,12 @@
     root.addEventListener("focusin", onFocusIn);
     window.addEventListener("pointermove", onPointerMove);
     document.addEventListener("keydown", onKeyDown);
+    const onKeyUp = (event) => {
+      if (event.key === "Alt" || !event.altKey) {
+        state.altTabSession = null;
+      }
+    };
+    document.addEventListener("keyup", onKeyUp);
     document.addEventListener("click", onDocumentClick);
     window.addEventListener("resize", handleViewportResize);
     state.globalCleanup.push(() => {
@@ -20351,6 +20498,7 @@
       root.removeEventListener("focusin", onFocusIn);
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keyup", onKeyUp);
       document.removeEventListener("click", onDocumentClick);
       window.removeEventListener("resize", handleViewportResize);
     });

@@ -1,6 +1,8 @@
 const dns = require("node:dns").promises;
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const http = require("node:http");
+const https = require("node:https");
 const net = require("node:net");
 const path = require("node:path");
 const zlib = require("node:zlib");
@@ -773,6 +775,8 @@ function decorateToolCalls(toolCallsInput, policiesInput, customToolsInput) {
     let risk;
     let commandPreview = "";
     let custom = false;
+    let argumentsValid = true;
+    let argumentsError = "";
     if (customDefinition) {
       custom = true;
       const mappedPolicy = normalizeToolPolicy(policyMap[key], "ask");
@@ -792,7 +796,10 @@ function decorateToolCalls(toolCallsInput, policiesInput, customToolsInput) {
             customDefinition,
             parsedArguments
           ).command.slice(0, 1200);
-        } catch {}
+        } catch (error) {
+          argumentsValid = false;
+          argumentsError = error instanceof Error ? error.message : String(error);
+        }
       }
     } else {
       policy = definition
@@ -814,6 +821,8 @@ function decorateToolCalls(toolCallsInput, policiesInput, customToolsInput) {
       ...(custom ? {
         custom: true,
         commandPreview,
+        argumentsValid,
+        argumentsError,
         customToolId: customDefinition.id,
         approvalRequired: policy !== "excluded"
       } : {})
@@ -826,6 +835,7 @@ function decorateToolCalls(toolCallsInput, policiesInput, customToolsInput) {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_KNOWLEDGE_BYTES = 1_048_576;
 const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1_048_576;
+const MAX_TOOL_CALLS = 64;
 const SUPPORTED_KNOWLEDGE_EXTENSIONS = new Set([
   ".txt",
   ".md",
@@ -1204,6 +1214,9 @@ function resolveRuntimeOptions(defaults, options = {}) {
   }
   return {
     fetchImpl,
+    pinDns: options.pinDns === undefined
+      ? defaults.pinDns
+      : Boolean(options.pinDns),
     lookupImpl: options.lookupImpl || defaults.lookupImpl,
     fsImpl: options.fsImpl || defaults.fsImpl,
     timeoutMs: Number.isFinite(Number(options.timeoutMs))
@@ -1267,7 +1280,7 @@ async function readResponseTextLimited(response, maxBytes) {
   return text;
 }
 
-function validateModelHop(rawUrl, initialLoopback) {
+function validateModelHop(rawUrl, initialLoopback, isRedirect = false) {
   let parsed;
   try {
     parsed = new URL(String(rawUrl || "").trim());
@@ -1284,8 +1297,11 @@ function validateModelHop(rawUrl, initialLoopback) {
   if (parsed.protocol === "http:" && !loopback) {
     throw createError("AI_INVALID_REDIRECT", "模型服务重定向不能降级为不安全 HTTP");
   }
-  if (!initialLoopback && loopback) {
-    throw createError("AI_INVALID_REDIRECT", "远程模型服务不能重定向到本机地址");
+  if (isRedirect && !initialLoopback && (loopback || isPrivateAddress(parsed.hostname))) {
+    throw createError(
+      "AI_INVALID_REDIRECT",
+      "远程模型服务不能重定向到本机、私有或保留地址"
+    );
   }
   parsed.hash = "";
   return parsed;
@@ -1329,7 +1345,7 @@ async function requestJson({
   timeout.unref?.();
   const removeUserSignal = combineSignals(signal, controller);
 
-  const initial = validateModelHop(url, isLoopbackHost(new URL(url).hostname));
+  const initial = validateModelHop(url, isLoopbackHost(new URL(url).hostname), false);
   const initialOrigin = initial.origin;
   const initialLoopback = isLoopbackHost(initial.hostname);
   const maxRedirects = 3;
@@ -1368,7 +1384,8 @@ async function requestJson({
         }
         current = validateModelHop(
           new URL(location, current).toString(),
-          initialLoopback
+          initialLoopback,
+          true
         );
         if (status === 303) method = "GET";
         continue;
@@ -1477,7 +1494,7 @@ async function requestEventStream({
   }, timeoutMs);
   timeout.unref?.();
   const removeUserSignal = combineSignals(signal, controller);
-  const initial = validateModelHop(url, isLoopbackHost(new URL(url).hostname));
+  const initial = validateModelHop(url, isLoopbackHost(new URL(url).hostname), false);
   const initialOrigin = initial.origin;
   const initialLoopback = isLoopbackHost(initial.hostname);
   const maxRedirects = 3;
@@ -1509,9 +1526,25 @@ async function requestEventStream({
     const reasoningDelta = reasonText(delta);
     if (Array.isArray(delta.tool_calls)) {
       for (const part of delta.tool_calls) {
-        const index = Number.isInteger(Number(part?.index))
-          ? Number(part.index)
-          : state.toolCalls.length;
+        const rawIndex = part?.index;
+        let index;
+        if (rawIndex === undefined || rawIndex === null) {
+          index = state.toolCalls.length;
+        } else {
+          const numericIndex = typeof rawIndex === "number"
+            ? rawIndex
+            : (typeof rawIndex === "string" && rawIndex.trim() !== ""
+              ? Number(rawIndex)
+              : Number.NaN);
+          if (!Number.isInteger(numericIndex) || numericIndex < 0 ||
+              numericIndex >= MAX_TOOL_CALLS) {
+            throw createError(
+              "AI_RESPONSE_ERROR",
+              `模型服务返回了无效的工具调用索引: ${String(rawIndex)}`
+            );
+          }
+          index = numericIndex;
+        }
         if (!state.toolCalls[index]) {
           state.toolCalls[index] = {
             id: "",
@@ -1601,7 +1634,11 @@ async function requestEventStream({
         if (!location) {
           throw createError("AI_INVALID_REDIRECT", "模型服务重定向缺少目标地址");
         }
-        current = validateModelHop(new URL(location, current).toString(), initialLoopback);
+        current = validateModelHop(
+          new URL(location, current).toString(),
+          initialLoopback,
+          true
+        );
         continue;
       }
       if (!response.ok) {
@@ -1829,7 +1866,7 @@ async function resolveAddresses(hostname, lookupImpl) {
   }).filter(Boolean);
 }
 
-async function assertSafeRemoteKnowledgeUrl(rawUrl, options = {}) {
+async function resolveSafeRemoteKnowledgeTarget(rawUrl, options = {}) {
   let parsed;
   try {
     parsed = new URL(String(rawUrl || "").trim());
@@ -1847,7 +1884,7 @@ async function assertSafeRemoteKnowledgeUrl(rawUrl, options = {}) {
   }
 
   if (options.allowPrivateKnowledgeHosts) {
-    return parsed;
+    return { parsed, addresses: [] };
   }
 
   const host = normalizeHostname(parsed.hostname);
@@ -1859,7 +1896,7 @@ async function assertSafeRemoteKnowledgeUrl(rawUrl, options = {}) {
     if (isPrivateAddress(host)) {
       throw createError("PRIVATE_HOST_REJECTED", "默认禁止访问私有或保留地址");
     }
-    return parsed;
+    return { parsed, addresses: [host] };
   }
 
   let addresses;
@@ -1874,7 +1911,80 @@ async function assertSafeRemoteKnowledgeUrl(rawUrl, options = {}) {
   if (addresses.some((address) => isPrivateAddress(address))) {
     throw createError("PRIVATE_HOST_REJECTED", "知识源主机解析到私有或保留地址");
   }
-  return parsed;
+  return { parsed, addresses };
+}
+
+async function assertSafeRemoteKnowledgeUrl(rawUrl, options = {}) {
+  const target = await resolveSafeRemoteKnowledgeTarget(rawUrl, options);
+  return target.parsed;
+}
+
+function pinnedHttpGet(parsed, addresses, signal, headers) {
+  return new Promise((resolve, reject) => {
+    const transport = parsed.protocol === "https:" ? https : http;
+    const defaultPort = parsed.protocol === "https:" ? 443 : 80;
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      callback(value);
+    };
+    const request = transport.request({
+      protocol: parsed.protocol,
+      hostname: parsed.hostname,
+      port: parsed.port || defaultPort,
+      path: `${parsed.pathname}${parsed.search}`,
+      method: "GET",
+      headers: { ...headers, Host: parsed.host },
+      servername: parsed.protocol === "https:" ? parsed.hostname : undefined,
+      signal,
+      lookup: (hostname, options, callback) => {
+        const requestedFamily = options && typeof options === "object"
+          ? Number(options.family)
+          : 0;
+        const candidates = requestedFamily
+          ? addresses.filter((address) => net.isIP(address) === requestedFamily)
+          : addresses;
+        const address = candidates[0] || addresses[0];
+        const family = net.isIP(address) || 4;
+        if (options && typeof options === "object" && options.all) {
+          callback(null, [{ address, family }]);
+        } else {
+          callback(null, address, family);
+        }
+      }
+    }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      response.on("error", (error) => finish(reject, error));
+      response.on("end", () => {
+        const buffer = Buffer.concat(chunks);
+        finish(resolve, {
+          status: Number(response.statusCode || 0),
+          ok: Number(response.statusCode || 0) >= 200 &&
+            Number(response.statusCode || 0) < 300,
+          headers: {
+            get(name) {
+              const value = response.headers[String(name || "").toLowerCase()];
+              return Array.isArray(value) ? value.join(", ") : (value ?? null);
+            }
+          },
+          body: {
+            cancel: async () => {
+              response.destroy();
+            }
+          },
+          arrayBuffer: async () => buffer.buffer.slice(
+            buffer.byteOffset,
+            buffer.byteOffset + buffer.byteLength
+          ),
+          text: async () => buffer.toString("utf8")
+        });
+      });
+    });
+    request.on("error", (error) => finish(reject, error));
+    request.end();
+  });
 }
 
 function extensionFromName(value) {
@@ -2390,7 +2500,8 @@ async function fetchKnowledgeText(initialUrl, runtime, options = {}) {
     : 3;
 
   for (let redirect = 0; redirect <= maxRedirects; redirect += 1) {
-    const parsed = await assertSafeRemoteKnowledgeUrl(currentUrl, runtime);
+    const target = await resolveSafeRemoteKnowledgeTarget(currentUrl, runtime);
+    const parsed = target.parsed;
     const controller = new AbortController();
     let timedOut = false;
     const timeout = setTimeout(() => {
@@ -2401,15 +2512,20 @@ async function fetchKnowledgeText(initialUrl, runtime, options = {}) {
     const removeSignal = combineSignals(options.signal, controller);
 
     try {
-      const response = await runtime.fetchImpl(parsed.toString(), {
-        method: "GET",
-        redirect: "manual",
-        signal: controller.signal,
-        headers: {
-          Accept: "text/plain, text/markdown, application/json, application/yaml, application/pdf, */*;q=0.1",
-          "User-Agent": "OrbitDesk/1.0"
-        }
-      });
+      const headers = {
+        Accept: "text/plain, text/markdown, application/json, application/yaml, application/pdf, */*;q=0.1",
+        "User-Agent": "OrbitDesk/1.0"
+      };
+      const response = runtime.pinDns &&
+          !runtime.allowPrivateKnowledgeHosts &&
+          target.addresses.length
+        ? await pinnedHttpGet(parsed, target.addresses, controller.signal, headers)
+        : await runtime.fetchImpl(parsed.toString(), {
+            method: "GET",
+            redirect: "manual",
+            signal: controller.signal,
+            headers
+          });
       const status = Number(response.status || 0);
       if ([301, 302, 303, 307, 308].includes(status)) {
         if (typeof response.body?.cancel === "function") {
@@ -2911,6 +3027,7 @@ function createAiBackend(options = {}) {
         ? globalThis.fetch.bind(globalThis)
         : null
     ),
+    pinDns: options.pinDns !== undefined ? Boolean(options.pinDns) : !options.fetchImpl,
     lookupImpl: options.lookupImpl || null,
     fsImpl: options.fsImpl || fs.promises,
     timeoutMs: Number.isFinite(Number(options.timeoutMs))

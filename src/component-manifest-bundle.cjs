@@ -31,15 +31,40 @@ function compareComponentVersions(left, right) {
   return 0;
 }
 
-function readManifestJson(manifestPath, maxBytes = MAX_MANIFEST_BYTES) {
-  const stats = fs.lstatSync(manifestPath);
-  if (stats.isSymbolicLink() || !stats.isFile() || stats.size <= 0 ||
-      stats.size > maxBytes) {
-    throw new Error(
-      `文件必须是不超过 ${Math.round(maxBytes / 1024)} KB 的普通文件`
-    );
+function readBoundedText(filePath, maxBytes) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let fd;
+  try {
+    fd = fs.openSync(filePath, flags);
+  } catch (error) {
+    if (error && (error.code === "ELOOP" || error.code === "EMLINK")) {
+      throw new Error("文件不能是符号链接，且必须是不超过限制的普通文件");
+    }
+    throw error;
   }
-  return JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  try {
+    const stats = fs.fstatSync(fd);
+    if (!stats.isFile() || stats.size <= 0 || stats.size > maxBytes) {
+      throw new Error(
+        `文件必须是不超过 ${Math.round(maxBytes / 1024)} KB 的普通文件`
+      );
+    }
+    const buffer = Buffer.alloc(stats.size);
+    let offset = 0;
+    while (offset < stats.size) {
+      const read = fs.readSync(fd, buffer, offset, stats.size - offset, offset);
+      if (read <= 0) break;
+      offset += read;
+    }
+    if (offset !== stats.size) throw new Error("文件读取不完整");
+    return buffer.toString("utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function readManifestJson(manifestPath, maxBytes = MAX_MANIFEST_BYTES) {
+  return JSON.parse(readBoundedText(manifestPath, maxBytes));
 }
 
 function normalizedManifestHash(normalized) {
@@ -110,7 +135,7 @@ function buildImportedComponentBundle(selectedPaths, options = {}) {
     let signatureRaw = null;
     let signatureKind = "none";
     try {
-      sourceRaw = fs.readFileSync(resolvedPath, "utf8");
+      sourceRaw = readBoundedText(resolvedPath, MAX_MANIFEST_BYTES);
       const parsedSource = JSON.parse(sourceRaw);
       const hasInlineSignature = parsedSource?.signature !== undefined &&
         parsedSource?.signature !== null;
@@ -127,7 +152,7 @@ function buildImportedComponentBundle(selectedPaths, options = {}) {
           const signaturePath = `${resolvedPath}${suffix}`;
           if (!fs.existsSync(signaturePath)) continue;
           try {
-            signatureRaw = fs.readFileSync(signaturePath, "utf8");
+            signatureRaw = readBoundedText(signaturePath, MAX_SIDECAR_BYTES);
           } catch {
             signatureRaw = null;
           }

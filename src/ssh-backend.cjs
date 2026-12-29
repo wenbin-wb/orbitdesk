@@ -705,7 +705,7 @@ function buildSshArguments(machine, knownHostsFile, options = {}) {
     "-T",
     "-a",
     "-x",
-    "-o", "StrictHostKeyChecking=accept-new",
+    "-o", `StrictHostKeyChecking=${options.strictHostKey === true ? "yes" : "accept-new"}`,
     "-o", `UserKnownHostsFile=${knownHostsFile}`,
     "-o", "GlobalKnownHostsFile=/dev/null",
     "-o", "HashKnownHosts=no",
@@ -764,7 +764,7 @@ function buildSftpArguments(machine, knownHostsFile, batchFile, options = {}) {
     "-P", String(normalized.port),
     "-o", `UserKnownHostsFile=${knownHostsFile}`,
     "-o", "GlobalKnownHostsFile=/dev/null",
-    "-o", "StrictHostKeyChecking=accept-new",
+    "-o", `StrictHostKeyChecking=${options.strictHostKey === true ? "yes" : "accept-new"}`,
     "-o", "HashKnownHosts=no",
     "-o", "ControlMaster=no",
     "-o", "ControlPath=none",
@@ -1411,7 +1411,50 @@ function createSshBackend(options = {}) {
       Object.assign(error, result);
       throw error;
     }
-    return result;
+    return {
+      ...result,
+      pinned: pinVerifiedHostKey(normalized, result)
+    };
+  }
+
+  function knownHostToken(host, port) {
+    return Number(port) === 22 ? host : `[${host}]:${port}`;
+  }
+
+  function pinVerifiedHostKey(normalized, trust) {
+    if (!trust?.ok) return false;
+    const expected = trust.fingerprint || normalized.hostKeyFingerprint || "";
+    const keys = Array.isArray(trust.keys) ? trust.keys : [];
+    const matched = keys.find((entry) => entry.fingerprint === expected) ||
+      keys[0] || null;
+    const token = knownHostToken(normalized.host, normalized.port);
+    if (matched?.publicKey) {
+      try {
+        prepareKnownHosts();
+        const existing = fs.readFileSync(knownHostsFile, "utf8");
+        const kept = existing
+          .split("\n")
+          .filter((line) => {
+            const trimmed = line.trim();
+            if (!trimmed) return false;
+            return !trimmed.startsWith(`${token} `);
+          });
+        kept.push(`${token} ${matched.publicKey}`);
+        writePrivateFile(knownHostsFile, `${kept.join("\n")}\n`, 0o600);
+      } catch {}
+    }
+    try {
+      const known = readKnownHostsFingerprints(
+        knownHostsFile,
+        normalized.host,
+        normalized.port
+      );
+      return Boolean(
+        known?.fingerprint && (!expected || known.fingerprint === expected)
+      );
+    } catch {
+      return false;
+    }
   }
 
   function attachHostFingerprint(result, normalized, trust = null) {
@@ -1521,13 +1564,15 @@ function createSshBackend(options = {}) {
     return withMachineContext(machine, async ({
       identityFile,
       usePassphrase,
-      env
+      env,
+      hostTrust
     }) => {
       const { args } = buildSshArguments(machine, knownHostsFile, {
         identityFile,
         usePassphrase,
         connectTimeoutSeconds,
-        allowForwarding: true
+        allowForwarding: true,
+        strictHostKey: hostTrust?.pinned === true
       });
       const forwardArgs = [
         "-N",
@@ -1762,12 +1807,14 @@ function createSshBackend(options = {}) {
     return withMachineContext(machine, async ({
       identityFile,
       usePassphrase,
-      env
+      env,
+      hostTrust
     }) => {
       const { args } = buildSshArguments(machine, knownHostsFile, {
         identityFile,
         usePassphrase,
-        connectTimeoutSeconds
+        connectTimeoutSeconds,
+        strictHostKey: hostTrust?.pinned === true
       });
       args.push(remoteCommand);
       return runSubprocess({
@@ -2106,6 +2153,7 @@ function createSshBackend(options = {}) {
             usePassphrase: false,
             connectTimeoutSeconds: transferOptions.connectTimeoutSeconds ??
               DEFAULT_CONNECT_TIMEOUT_SECONDS,
+            strictHostKey: trust.pinned === true,
             ...rateOptions
           }
         ).args;
@@ -2184,7 +2232,8 @@ function createSshBackend(options = {}) {
     return withMachineContext(machine, async ({
       identityFile,
       usePassphrase,
-      env
+      env,
+      hostTrust
     }) => {
       const providedDirectory = Boolean(transferOptions.directory);
       const batchDirectory = transferOptions.directory || createTempWorkspace();
@@ -2198,6 +2247,7 @@ function createSshBackend(options = {}) {
           identityFile,
           usePassphrase,
           connectTimeoutSeconds: transferOptions.connectTimeoutSeconds ?? DEFAULT_CONNECT_TIMEOUT_SECONDS,
+          strictHostKey: hostTrust?.pinned === true,
           ...rateOptions
         });
         return {
@@ -2207,7 +2257,8 @@ function createSshBackend(options = {}) {
             env,
             cwd: options.cwd || os.homedir(),
             timeoutMs,
-            maxOutputBytes: transferOptions.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES
+            maxOutputBytes: transferOptions.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+            signal: transferOptions.signal
           }, options.runtime)),
           batchFile,
           args
@@ -2686,7 +2737,7 @@ function createSshBackend(options = {}) {
         path: path.posix.join(target, entry.name)
       })),
       raw: result.stdout,
-      error: result.ok ? "" : result.stderr.trim(),
+      error: result.ok ? "" : transferErrorMessage(result, machine, "读取远程目录失败"),
       timedOut: result.timedOut,
       durationMs: result.durationMs
     };
@@ -3200,16 +3251,24 @@ function createSshBackend(options = {}) {
         machine,
         "重命名远程临时分片失败"
       );
-      const removedTarget = await runSftp(
+      const backupPath = path.posix.join(
+        path.posix.dirname(target),
+        `.${path.posix.basename(target)}.orbitdesk-backup-${crypto.randomBytes(8).toString("hex")}`
+      );
+      const backupRename = await runSftp(
         machine,
-        buildSafeSftpBatch([{ verb: "rm", path: target }]),
+        buildSafeSftpBatch([{
+          verb: "rename",
+          from: target,
+          to: backupPath
+        }]),
         transferOptions
       );
-      durationMs += Number(removedTarget.durationMs) || 0;
-      timedOut = timedOut || Boolean(removedTarget.timedOut);
-      if (!removedTarget.ok) {
+      durationMs += Number(backupRename.durationMs) || 0;
+      timedOut = timedOut || Boolean(backupRename.timedOut);
+      if (!backupRename.ok) {
         return failure(
-          `重命名远程临时分片失败: ${firstError}；删除目标失败: ${transferErrorMessage(removedTarget, machine, "无法删除现有目标")}`,
+          `重命名远程临时分片失败: ${firstError}；备份现有目标失败: ${transferErrorMessage(backupRename, machine, "无法备份现有目标")}`,
           verifiedPart.size
         );
       }
@@ -3225,11 +3284,32 @@ function createSshBackend(options = {}) {
       durationMs += Number(secondRename.durationMs) || 0;
       timedOut = timedOut || Boolean(secondRename.timedOut);
       if (!secondRename.ok) {
+        const restoreRename = await runSftp(
+          machine,
+          buildSafeSftpBatch([{
+            verb: "rename",
+            from: backupPath,
+            to: target
+          }]),
+          transferOptions
+        );
+        durationMs += Number(restoreRename.durationMs) || 0;
+        timedOut = timedOut || Boolean(restoreRename.timedOut);
+        const restoreNote = restoreRename.ok
+          ? "已恢复原目标文件"
+          : `恢复原目标文件失败: ${transferErrorMessage(restoreRename, machine, "无法恢复原目标")}`;
         return failure(
-          `重命名远程临时分片失败: ${firstError}；覆盖目标失败: ${transferErrorMessage(secondRename, machine, "无法覆盖远程目标")}`,
+          `重命名远程临时分片失败: ${firstError}；覆盖目标失败: ${transferErrorMessage(secondRename, machine, "无法覆盖远程目标")}；${restoreNote}`,
           verifiedPart.size
         );
       }
+      const cleanupBackup = await runSftp(
+        machine,
+        buildSafeSftpBatch([{ verb: "rm", path: backupPath }]),
+        transferOptions
+      );
+      durationMs += Number(cleanupBackup.durationMs) || 0;
+      timedOut = timedOut || Boolean(cleanupBackup.timedOut);
     }
 
     return {
@@ -3514,6 +3594,18 @@ function createSshBackend(options = {}) {
       16 * 1024 * 1024,
       "读取上限"
     );
+    const precheck = await statRemotePath(machine, remotePath, readOptions);
+    if (precheck.ok && precheck.exists && precheck.type === "file" &&
+        precheck.size > maxBytes) {
+      return {
+        ok: false,
+        remotePath: validateRemotePath(remotePath, "远程路径"),
+        bytes: 0,
+        error: `远程文件超过读取上限 (${maxBytes} 字节)`,
+        timedOut: Boolean(precheck.timedOut),
+        durationMs: Number(precheck.durationMs) || 0
+      };
+    }
     if (targetPath) {
       const result = await downloadFile(machine, remotePath, targetPath, readOptions);
       if (!result.ok) return result;
@@ -3558,7 +3650,7 @@ function createSshBackend(options = {}) {
     return {
       ok: result.ok,
       path: target,
-      error: result.ok ? "" : result.stderr.trim(),
+      error: result.ok ? "" : transferErrorMessage(result, machine, "创建远程目录失败"),
       timedOut: result.timedOut,
       durationMs: result.durationMs
     };
@@ -3577,7 +3669,7 @@ function createSshBackend(options = {}) {
       ok: result.ok,
       from,
       to,
-      error: result.ok ? "" : result.stderr.trim(),
+      error: result.ok ? "" : transferErrorMessage(result, machine, "重命名远程路径失败"),
       timedOut: result.timedOut,
       durationMs: result.durationMs
     };
@@ -3662,7 +3754,7 @@ function createSshBackend(options = {}) {
     return {
       ok: result.ok,
       path: target,
-      error: result.ok ? "" : result.stderr.trim(),
+      error: result.ok ? "" : transferErrorMessage(result, machine, "删除远程路径失败"),
       timedOut: result.timedOut,
       durationMs: result.durationMs
     };

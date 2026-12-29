@@ -167,6 +167,10 @@
       clearInterval(state.pollTimer);
       state.pollTimer = null;
     }
+    if (state.visibilityHandler) {
+      document.removeEventListener?.("visibilitychange", state.visibilityHandler);
+      state.visibilityHandler = null;
+    }
   }
 
   function hasStartingTunnel() {
@@ -179,7 +183,14 @@
 
   function startPolling() {
     stopPolling();
+    state.visibilityHandler = () => {
+      if (document.hidden) return;
+      if (!state.machine || state.busyId || state.loading || state.refreshing) return;
+      void refresh({ silent: true });
+    };
+    document.addEventListener?.("visibilitychange", state.visibilityHandler);
     state.pollTimer = setInterval(() => {
+      if (document.hidden) return;
       if (!state.machine || state.busyId || state.loading || state.refreshing) return;
       void refresh({ silent: true });
     }, 2000);
@@ -240,7 +251,7 @@
     </article>`;
   }
 
-  function render() {
+  function renderShell() {
     const root = state.root;
     if (!root || !state.machine) return;
     const machine = state.machine;
@@ -257,7 +268,7 @@
             <p>${escapeHtml(target)}</p>
           </div>
         </div>
-        <div class="port-forward-summary">
+        <div class="port-forward-summary" data-port-forward-summary>
           <span><strong>${state.tunnels.length}</strong> ${t("条映射", "forwards")}</span>
           <span class="is-running"><strong>${runningCount}</strong> ${t("运行中", "running")}</span>
           ${failedCount ? `<span class="is-error"><strong>${failedCount}</strong> ${t("失败", "failed")}</span>` : ""}
@@ -292,12 +303,13 @@
         </div>
       </form>
 
-      ${state.error ? `<div class="port-forward-error" role="alert">${icon("warning", 15)}<span>${escapeHtml(state.error)}</span></div>` : ""}
+      <div class="port-forward-error" role="alert" data-port-forward-error ${state.error ? "" : "hidden"}>${state.error ? `${icon("warning", 15)}<span>${escapeHtml(state.error)}</span>` : ""}</div>
       <section class="port-forward-list" aria-label="${escapeHtml(t("端口映射列表", "Port forwards"))}">
         <div class="port-forward-list-head">
           <span>${t("已保存的映射", "Saved forwards")}</span>
           <button class="btn btn-ghost btn-sm" type="button" data-tunnel-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh", 13)} ${state.loading ? t("同步中…", "Syncing…") : t("刷新", "Refresh")}</button>
         </div>
+        <div class="port-forward-rows" data-port-forward-rows>
         ${state.loading && !state.tunnels.length
           ? `<div class="port-forward-empty">${icon("refresh", 24)}<span>${t("正在读取端口映射…", "Loading port forwards…")}</span></div>`
           : state.tunnels.length
@@ -307,9 +319,85 @@
                 <strong>${t("还没有端口映射", "No port forwards yet")}</strong>
                 <span>${t("添加一条映射后，即可从本机访问服务器内网服务。", "Add a forward to reach intranet services from this Mac.")}</span>
               </div>`}
+        </div>
       </section>
       <p class="port-forward-note">${icon("shield", 13)} ${t("映射仅监听 127.0.0.1，不对局域网或公网暴露；停止本地服务或退出应用会关闭全部转发。", "Forwards bind to 127.0.0.1 only. Stopping the local service or quitting the app closes every forward.")}</p>
     </div>`;
+  }
+
+  function summaryMarkup() {
+    const runningCount = state.tunnels.filter(isRunning).length;
+    const failedCount = state.tunnels.filter((tunnel) =>
+      tunnelRuntimeStatus(tunnel) === "error"
+    ).length;
+    return `<span><strong>${state.tunnels.length}</strong> ${t("条映射", "forwards")}</span>
+      <span class="is-running"><strong>${runningCount}</strong> ${t("运行中", "running")}</span>
+      ${failedCount ? `<span class="is-error"><strong>${failedCount}</strong> ${t("失败", "failed")}</span>` : ""}`;
+  }
+
+  function rowsMarkup() {
+    if (state.loading && !state.tunnels.length) {
+      return `<div class="port-forward-empty">${icon("refresh", 24)}<span>${t("正在读取端口映射…", "Loading port forwards…")}</span></div>`;
+    }
+    if (state.tunnels.length) {
+      return state.tunnels.map(renderRow).join("");
+    }
+    return `<div class="port-forward-empty">
+      ${icon("arrowUpRight", 28)}
+      <strong>${t("还没有端口映射", "No port forwards yet")}</strong>
+      <span>${t("添加一条映射后，即可从本机访问服务器内网服务。", "Add a forward to reach intranet services from this Mac.")}</span>
+    </div>`;
+  }
+
+  function syncFormValues(shell) {
+    for (const input of shell.querySelectorAll("[data-port-forward-form] [name]")) {
+      if (!Object.prototype.hasOwnProperty.call(state.form, input.name)) continue;
+      const nextValue = String(state.form[input.name] ?? "");
+      if (input.value !== nextValue) input.value = nextValue;
+    }
+  }
+
+  function updateShell() {
+    const shell = state.root?.querySelector(".port-forward-shell");
+    if (!shell) return;
+    const summary = shell.querySelector("[data-port-forward-summary]");
+    if (summary) summary.innerHTML = summaryMarkup();
+    const errorNode = shell.querySelector("[data-port-forward-error]");
+    if (errorNode) {
+      errorNode.hidden = !state.error;
+      errorNode.innerHTML = state.error
+        ? `${icon("warning", 15)}<span>${escapeHtml(state.error)}</span>`
+        : "";
+    }
+    const refreshButton = shell.querySelector('[data-tunnel-action="refresh"]');
+    if (refreshButton) {
+      refreshButton.disabled = Boolean(state.loading);
+      refreshButton.innerHTML = `${icon("refresh", 13)} ${state.loading ? t("同步中…", "Syncing…") : t("刷新", "Refresh")}`;
+    }
+    const createButton = shell.querySelector(".port-forward-create");
+    if (createButton) {
+      const interactionBusy = isInteractionBusy();
+      createButton.disabled = interactionBusy;
+      createButton.innerHTML = `${icon("plus", 14)} ${state.busyId === "create" ? t("正在建立…", "Connecting…") : interactionBusy ? t("处理中…", "Working…") : t("创建并启动", "Create & start")}`;
+    }
+    const rows = shell.querySelector("[data-port-forward-rows]");
+    if (rows) rows.innerHTML = rowsMarkup();
+    syncFormValues(shell);
+  }
+
+  function render() {
+    const root = state.root;
+    const machine = state.machine;
+    if (!root || !machine) return;
+    const contextKey = `${machine.id || ""}|${machine.ip || ""}|${machine.port || 22}|${machine.userName || machine.user || ""}`;
+    const canQuery = typeof root.querySelector === "function";
+    if (!canQuery || state.shellKey !== contextKey ||
+        !root.querySelector(".port-forward-shell")) {
+      state.shellKey = contextKey;
+      renderShell();
+    } else {
+      updateShell();
+    }
   }
 
   async function refresh(options = {}) {
@@ -498,6 +586,9 @@
       render();
       return;
     }
+    if (action !== "refresh" && action !== "delete-cancel" && isInteractionBusy()) {
+      return;
+    }
     const tunnel = state.tunnels.find((item) => String(item.id) === String(button.dataset.id));
     if (action === "copy" && tunnel) {
       try {
@@ -560,6 +651,7 @@
     state.requestSeq += 1;
     state.root = root;
     state.machine = machine;
+    state.shellKey = "";
     state.hooks = hooks;
     state.tunnels = [];
     state.active = new Set();
@@ -596,6 +688,7 @@
     state.runtime = new Map();
     state.refreshing = false;
     state.root = null;
+    state.shellKey = "";
     state.hooks = null;
     state.busyId = "";
     state.error = "";

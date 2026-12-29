@@ -10,6 +10,15 @@ function createChatStreamResponse(options = {}) {
   const knowledgeUsed = Boolean(options.knowledgeUsed);
   const model = String(options.model || "");
   const temperature = options.temperature;
+  const temperatureNumber = typeof temperature === "number" ||
+      (typeof temperature === "string" && temperature.trim() !== "")
+    ? Number(temperature)
+    : Number.NaN;
+  const hasTemperature = temperature !== null &&
+    temperature !== undefined &&
+    temperature !== "" &&
+    typeof temperature !== "boolean" &&
+    Number.isFinite(temperatureNumber);
   const tools = Array.isArray(options.tools) ? options.tools : undefined;
   const toolPolicies = options.toolPolicies || options.agentTools || options.toolMetadata;
   const customTools = Array.isArray(options.customTools)
@@ -55,11 +64,12 @@ function createChatStreamResponse(options = {}) {
         }
         const streamOptions = {
           model,
-          ...(Number.isFinite(Number(temperature))
-            ? { temperature: Number(temperature) }
+          ...(hasTemperature
+            ? { temperature: temperatureNumber }
             : {}),
           signal: controller.signal,
           onDelta: (delta) => {
+            if (controller.signal.aborted) return;
             if (delta?.content || delta?.reasoning) {
               send({
                 type: "delta",

@@ -1004,6 +1004,20 @@
     return new RegExp(source, flags);
   }
 
+  function regexSafetyIssue(query) {
+    const source = String(query || "");
+    if (source.length > 500) {
+      return "正则表达式过长，请缩短后重试";
+    }
+    if (/\((?:[^()\\]|\\.)*[+*?{][^()]*\)\s*[+*?{]/.test(source)) {
+      return "正则表达式包含嵌套量词，可能造成严重卡顿，请简化后重试";
+    }
+    if (/(\.\*){2,}|(\.\+){2,}/.test(source)) {
+      return "正则表达式包含重复通配量词，请简化后重试";
+    }
+    return "";
+  }
+
   function findTextMatchesAdvanced(textInput, queryInput, options = {}) {
     const text = String(textInput ?? "");
     const query = String(queryInput ?? "");
@@ -1048,14 +1062,38 @@
         rangeEnd
       };
     }
+    if (options.regex) {
+      const safetyIssue = regexSafetyIssue(query);
+      if (safetyIssue) {
+        return {
+          ok: false,
+          error: safetyIssue,
+          query,
+          matches: [],
+          rangeStart,
+          rangeEnd
+        };
+      }
+    }
     const slice = text.slice(rangeStart, rangeEnd);
     const lineStarts = buildLineStarts(text);
     const matches = [];
     let match;
     let guard = 0;
+    const deadline = Date.now() + 2500;
     while ((match = regex.exec(slice)) !== null) {
       guard += 1;
       if (guard > 1_000_000) break;
+      if ((guard & 2047) === 0 && Date.now() > deadline) {
+        return {
+          ok: false,
+          error: "搜索耗时过长，已中止；请简化搜索条件",
+          query,
+          matches: [],
+          rangeStart,
+          rangeEnd
+        };
+      }
       if (!match[0]) {
         if (regex.lastIndex >= slice.length) break;
         regex.lastIndex += 1;
@@ -1089,14 +1127,24 @@
     if (!query) {
       return { ok: true, text, count: 0, changed: false, error: "" };
     }
-    const found = findTextMatchesAdvanced(text, query, options);
-    if (!found.ok) {
-      return { ok: false, text, count: 0, changed: false, error: found.error };
+    if (options.regex) {
+      const safetyIssue = regexSafetyIssue(query);
+      if (safetyIssue) {
+        return { ok: false, text, count: 0, changed: false, error: safetyIssue };
+      }
     }
-    if (!found.matches.length) {
-      return { ok: true, text, count: 0, changed: false, error: "" };
+    let rangeStart = 0;
+    let rangeEnd = text.length;
+    if (options.selectionOnly) {
+      const selectionStart = clampInt(options.selectionStart, 0, text.length, 0);
+      const selectionEnd = clampInt(options.selectionEnd, 0, text.length, 0);
+      rangeStart = Math.min(selectionStart, selectionEnd);
+      rangeEnd = Math.max(selectionStart, selectionEnd);
+      if (rangeStart === rangeEnd) {
+        return { ok: true, text, count: 0, changed: false, error: "" };
+      }
     }
-    const slice = text.slice(found.rangeStart, found.rangeEnd);
+    const slice = text.slice(rangeStart, rangeEnd);
     let regex;
     try {
       regex = compileSearchRegex(query, options);
@@ -1109,15 +1157,44 @@
         error: `正则表达式无效：${error?.message || String(error)}`
       };
     }
-    const replaced = options.regex
-      ? slice.replace(regex, replacement)
-      : slice.replace(regex, () => replacement);
-    const output = `${text.slice(0, found.rangeStart)}${replaced}${text.slice(found.rangeEnd)}`;
+    let count = 0;
+    const replaced = slice.replace(regex, (...args) => {
+      count += 1;
+      if (!options.regex) return replacement;
+      const last = args[args.length - 1];
+      const hasGroups = typeof last === "object" && last !== null;
+      const offset = Number(args[args.length - (hasGroups ? 3 : 2)]);
+      const fullText = String(args[args.length - (hasGroups ? 2 : 1)]);
+      const captures = args.slice(1, args.length - (hasGroups ? 3 : 2));
+      const named = hasGroups ? last : undefined;
+      const match = String(args[0]);
+      return String(replacement).replace(
+        /\$(\$|&|`|'|<([^>]+)>|\d{1,2})/g,
+        (token, kind, groupName) => {
+          if (kind === "$") return "$";
+          if (kind === "&") return match;
+          if (kind === "`") return fullText.slice(0, offset);
+          if (kind === "'") return fullText.slice(offset + match.length);
+          if (groupName !== undefined) {
+            const value = named?.[groupName];
+            return value === undefined ? "" : String(value);
+          }
+          const index = Number(kind);
+          if (index === 0) return match;
+          const value = captures[index - 1];
+          return value === undefined ? "" : String(value);
+        }
+      );
+    });
+    if (!count) {
+      return { ok: true, text, count: 0, changed: false, error: "" };
+    }
+    const output = `${text.slice(0, rangeStart)}${replaced}${text.slice(rangeEnd)}`;
     const changed = output !== text;
     return {
       ok: true,
       text: output,
-      count: found.matches.length,
+      count,
       changed,
       error: ""
     };

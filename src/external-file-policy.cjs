@@ -4,6 +4,26 @@ const path = require("node:path");
 
 const EXTERNAL_FILE_LIMIT_BYTES = 64 * 1024 * 1024;
 const EXTERNAL_CACHE_NAME = "external-file-cache";
+const HIGH_RISK_EXECUTABLE_EXTENSIONS = new Set([
+  ".app",
+  ".bat",
+  ".cmd",
+  ".com",
+  ".command",
+  ".desktop",
+  ".exe",
+  ".msi",
+  ".pif",
+  ".ps1",
+  ".scr",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".vbs",
+  ".vbe",
+  ".wsf",
+  ".wsh"
+]);
 
 function externalFileError(code, message) {
   const error = new Error(message);
@@ -34,6 +54,11 @@ function safeLocalName(name) {
     return `file-${cleaned}`;
   }
   return cleaned;
+}
+
+function isHighRiskExecutablePath(filePath) {
+  const extension = path.extname(String(filePath || "")).toLowerCase();
+  return HIGH_RISK_EXECUTABLE_EXTENSIONS.has(extension);
 }
 
 function externalCacheRoot(userDataDirectory, create = false) {
@@ -229,9 +254,11 @@ function verifySessionLocalFile(session) {
 module.exports = {
   EXTERNAL_FILE_LIMIT_BYTES,
   EXTERNAL_CACHE_NAME,
+  HIGH_RISK_EXECUTABLE_EXTENSIONS,
   externalFileError,
   safeFileLeaf,
   safeLocalName,
+  isHighRiskExecutablePath,
   externalCacheRoot,
   ensureExternalCacheDirectory,
   isInsideOrEqual,

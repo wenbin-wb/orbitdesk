@@ -475,9 +475,11 @@ test("LV create and extend validate confirmation, avoid duplicate submit, and po
     confirm: { checked: true }
   });
   const first = host.listeners.get("submit")(create.event);
+  await flush();
   assert.equal(actionCalls, 1);
   assert.equal(win.data.systemCenter.lvmBusy, "lvCreate");
   await host.listeners.get("submit")(create.event);
+  await flush();
   assert.equal(actionCalls, 1);
   const createCall = calls.find(
     (call) => call.route === "/node/system/lvmAction" && call.payload.action === "lvCreate"

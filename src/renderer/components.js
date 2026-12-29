@@ -60,8 +60,11 @@
     revocations: [],
     revocationsOpen: false,
     revocationError: "",
+    revocationDraft: { target: "", reason: "" },
     selected: new Set(),
     toast: null,
+    confirm: null,
+    rootElement: null,
     language: "zh-CN"
   };
 
@@ -88,6 +91,47 @@
 
   function bridge() {
     return window.orbit?.components || null;
+  }
+
+  function activeRoot() {
+    if (state.rootElement && state.rootElement.isConnected !== false) {
+      return state.rootElement;
+    }
+    return document.getElementById("components-center");
+  }
+
+  async function askConfirm(message, title = "") {
+    if (typeof state.confirm === "function") {
+      try {
+        return Boolean(await state.confirm({
+          title: title || text("请确认", "Confirm"),
+          message,
+          confirmLabel: text("确定", "Confirm"),
+          danger: true
+        }));
+      } catch {
+        return false;
+      }
+    }
+    if (typeof window.confirm === "function") {
+      return Boolean(window.confirm(message));
+    }
+    return true;
+  }
+
+  function focusRevocationField(field) {
+    const run = () => {
+      const root = activeRoot();
+      const selector = `[data-revocation-field='${field}']`;
+      const input = root?.querySelector?.(selector) ||
+        document.querySelector?.(selector);
+      input?.focus?.();
+    };
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(run);
+    } else {
+      setTimeout(run, 0);
+    }
   }
 
   function keyName(key) {
@@ -273,11 +317,11 @@
           <form class="component-revocation-form" data-component-form data-revocation-form>
             <label>
               <span>${text("签名公钥 keyId 或清单 SHA-256", "Signing key ID or manifest SHA-256")}</span>
-              <input type="text" name="revocation-target" data-revocation-field="target" maxlength="128" autocomplete="off" spellcheck="false" placeholder="ed25519:… / ${"a".repeat(16)}…" ${describedBy} required ${state.busy ? "disabled" : ""}>
+              <input type="text" name="revocation-target" data-revocation-field="target" value="${escapeHtml(state.revocationDraft.target)}" maxlength="128" autocomplete="off" spellcheck="false" placeholder="ed25519:… / ${"a".repeat(16)}…" ${describedBy} required ${state.busy ? "disabled" : ""}>
             </label>
             <label class="component-revocation-reason-field">
               <span>${text("吊销原因", "Revocation reason")}</span>
-              <input type="text" name="revocation-reason" data-revocation-field="reason" maxlength="240" autocomplete="off" placeholder="${escapeHtml(text("例如：密钥疑似泄露、清单哈希已撤回", "e.g. suspected key leak or withdrawn manifest hash"))}" ${describedBy} required ${state.busy ? "disabled" : ""}>
+              <input type="text" name="revocation-reason" data-revocation-field="reason" value="${escapeHtml(state.revocationDraft.reason)}" maxlength="240" autocomplete="off" placeholder="${escapeHtml(text("例如：密钥疑似泄露、清单哈希已撤回", "e.g. suspected key leak or withdrawn manifest hash"))}" ${describedBy} required ${state.busy ? "disabled" : ""}>
             </label>
             <button class="btn btn-danger btn-sm" type="submit" data-component-action="add-revocation" data-component-submit ${state.busy ? "disabled" : ""}>${icon("shield", 12)} ${text("添加吊销", "Add revocation")}</button>
           </form>`
@@ -442,7 +486,7 @@
   }
 
   function render() {
-    const root = document.getElementById("components-center");
+    const root = activeRoot();
     if (!root) return;
     root.innerHTML = `<section class="components-center">
       <div class="components-header">
@@ -654,14 +698,17 @@
       const reason = String(
         reasonInput?.value || formData?.get?.("revocation-reason") || ""
       ).trim();
+      state.revocationDraft = { target, reason };
       if (!target) {
         state.revocationError = text("请输入要吊销的 keyId 或清单 SHA-256", "Enter a key ID or manifest SHA-256 to revoke");
         render();
+        focusRevocationField("target");
         return;
       }
       if (!reason) {
         state.revocationError = text("请填写吊销原因", "Enter a revocation reason");
         render();
+        focusRevocationField("reason");
         return;
       }
       const isKeyId = /^ed25519:[0-9a-f]{16}$/i.test(target);
@@ -672,6 +719,7 @@
           "Enter an ed25519 key ID or a 64-character hexadecimal manifest SHA-256"
         );
         render();
+        focusRevocationField("target");
         return;
       }
       const payload = isKeyId
@@ -699,9 +747,7 @@
             ]
             : state.revocations);
         state.revocationsOpen = true;
-        for (const input of [targetInput, reasonInput]) {
-          if (input) input.value = "";
-        }
+        state.revocationDraft = { target: "", reason: "" };
         notify(
           result.added === false
             ? text("该吊销记录已存在", "This revocation already exists")
@@ -721,11 +767,13 @@
       const target = String(source.dataset.revocationValue || "").trim();
       const isKeyId = source.dataset.revocationType === "key";
       if (!target) return;
-      if (typeof window.confirm === "function" &&
-          !window.confirm(text(
-            `撤销对 ${target} 的吊销？恢复后，匹配该${isKeyId ? "公钥" : "清单哈希"}的签名可再次通过校验。`,
-            `Remove the revocation for ${target}? Matching ${isKeyId ? "key" : "manifest hash"} signatures can be accepted again after recovery.`
-          ))) {
+      if (!(await askConfirm(
+        text(
+          `撤销对 ${target} 的吊销？恢复后，匹配该${isKeyId ? "公钥" : "清单哈希"}的签名可再次通过校验。`,
+          `Remove the revocation for ${target}? Matching ${isKeyId ? "key" : "manifest hash"} signatures can be accepted again after recovery.`
+        ),
+        text("移除吊销记录", "Remove revocation")
+      ))) {
         return;
       }
       state.busy = true;
@@ -755,11 +803,13 @@
     }
     if (action === "remove-trusted-key") {
       if (!key || typeof api.removeTrustedKey !== "function") return;
-      if (typeof window.confirm === "function" &&
-          !window.confirm(text(
-            `移除受信任公钥 ${key}？之后引用该密钥的签名清单将被拒绝。`,
-            `Remove trusted public key ${key}? Manifests signed with it will be rejected.`
-          ))) {
+      if (!(await askConfirm(
+        text(
+          `移除受信任公钥 ${key}？之后引用该密钥的签名清单将被拒绝。`,
+          `Remove trusted public key ${key}? Manifests signed with it will be rejected.`
+        ),
+        text("移除受信任公钥", "Remove trusted public key")
+      ))) {
         return;
       }
       state.busy = true;
@@ -861,6 +911,13 @@
       return installSelected();
     }
     if (action === "rollback") {
+      if (!(await askConfirm(
+        text(
+          `确定将组件 ${key} 回滚到上一个备份？当前版本会被替换。`,
+          `Roll back component ${key} to the previous backup? The current version will be replaced.`
+        ),
+        text("回滚组件", "Roll back component")
+      ))) return;
       state.busy = true;
       state.error = "";
       render();
@@ -880,6 +937,13 @@
       return;
     }
     if (action === "remove") {
+      if (!(await askConfirm(
+        text(
+          `确定卸载组件 ${key}？之后可从离线清单重新安装。`,
+          `Remove component ${key}? It can be reinstalled from an offline manifest later.`
+        ),
+        text("卸载组件", "Remove component")
+      ))) return;
       state.busy = true;
       state.error = "";
       render();
@@ -900,7 +964,7 @@
   }
 
   function bindRoot() {
-    const root = document.getElementById("components-center");
+    const root = activeRoot();
     if (!root || root.dataset.componentsBound === "1") return;
     root.dataset.componentsBound = "1";
     root.addEventListener("click", (event) => {
@@ -929,6 +993,12 @@
         render();
       }
     });
+    root.addEventListener("input", (event) => {
+      const field = event.target?.dataset?.revocationField;
+      if (field === "target" || field === "reason") {
+        state.revocationDraft[field] = String(event.target.value || "");
+      }
+    });
   }
 
   async function mount(rootElement, options = {}) {
@@ -942,6 +1012,8 @@
       ? rootElement
       : document.getElementById("components-center");
     if (!root) return;
+    state.rootElement = root;
+    state.confirm = typeof options.confirm === "function" ? options.confirm : null;
     if (!state.data) {
       state.error = "";
       render();
