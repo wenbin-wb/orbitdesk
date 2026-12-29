@@ -64,6 +64,12 @@ function createDeb() {
     path.join(projectRoot, "assets", "icon.png"),
     path.join(iconDir, "orbitdesk.png")
   );
+  const appDataDir = path.join(stage, "usr", "share", "metainfo");
+  fs.mkdirSync(appDataDir, { recursive: true });
+  fs.copyFileSync(
+    path.join(projectRoot, "assets", "orbitdesk.appdata.xml"),
+    path.join(appDataDir, "orbitdesk.appdata.xml")
+  );
   const debianDir = path.join(stage, "DEBIAN");
   fs.mkdirSync(debianDir, { recursive: true });
   const installedSizeKb = Math.ceil(
@@ -119,6 +125,12 @@ function createAppImage() {
   const shareApps = path.join(appImageDir, "usr", "share", "applications");
   fs.mkdirSync(shareApps, { recursive: true });
   fs.writeFileSync(path.join(shareApps, "orbitdesk.desktop"), desktopEntry);
+  const shareMeta = path.join(appImageDir, "usr", "share", "metainfo");
+  fs.mkdirSync(shareMeta, { recursive: true });
+  fs.copyFileSync(
+    path.join(projectRoot, "assets", "orbitdesk.appdata.xml"),
+    path.join(shareMeta, "orbitdesk.appdata.xml")
+  );
   const output = path.join(
     buildRoot,
     `OrbitDesk-${version}-linux-${arch}.AppImage`

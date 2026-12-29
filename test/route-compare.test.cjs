@@ -301,7 +301,8 @@ test("route compare snapshot helpers summarize results and diff key sets", () =>
       "default|10.0.0.1|eth0|100",
       "10.10.0.0/16|10.0.0.1|eth0|50"
     ],
-    vlanKeys: ["10|eth0|eth0.10", "20|eth1|eth1.20"]
+    vlanKeys: ["10|eth0|eth0.10", "20|eth1|eth1.20"],
+    truncated: false
   });
 
   const delta = routeCompare.compareComparisonKeys(

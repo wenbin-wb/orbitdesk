@@ -3132,6 +3132,26 @@ textarea:focus-visible {
   gap: 8px;
 }
 
+.about-update-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.about-update-row .form-hint {
+  margin: 0;
+}
+
+.about-update-row .form-hint.is-error {
+  color: var(--danger);
+}
+
+.about-update-row .form-hint.is-success {
+  color: var(--success);
+}
+
 .about-cell {
   padding: 10px;
   border: 1px solid rgba(148, 163, 184, 0.1);

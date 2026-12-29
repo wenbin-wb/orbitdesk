@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Build version (default: 1.0.0-dev.<run_number>)"
+        description: "Build version (default: 1.0.1-dev.<run_number>)"
         required: false
         type: string
   schedule:
@@ -60,13 +60,13 @@ jobs:
 
       - name: Build development package
         env:
-          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.0-dev.{0}', github.run_number) }}
+          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
         run: ${{ matrix.build }}
 
       - name: Build Linux native packages
         if: matrix.platform == 'linux'
         env:
-          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.0-dev.{0}', github.run_number) }}
+          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
           ORBITDESK_APPIMAGETOOL: ${{ runner.temp }}/appimagetool
         run: |
           curl -fsSL -o "$ORBITDESK_APPIMAGETOOL" \

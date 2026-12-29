@@ -19,6 +19,7 @@ const { createLocalService } = require("./local-service.cjs");
 const { createTerminalHost } = require("./terminal-host.cjs");
 const { createTunnelManager } = require("./tunnel-manager.cjs");
 const { createServerBrowserManager } = require("./server-browser.cjs");
+const { checkForUpdates } = require("./update-check.cjs");
 const {
   createExternalBrowserManager,
   removeProfileDirectory
@@ -1105,6 +1106,30 @@ function registerIpc() {
       platform: process.platform,
       arch: process.arch
     };
+  });
+
+  ipcMain.handle("orbit:updates:check", async (event) => {
+    if (!trustedSender(event)) {
+      return { ok: false, code: "UNAUTHORIZED", error: "unauthorized" };
+    }
+    return checkForUpdates({ currentVersion: app.getVersion() });
+  });
+
+  ipcMain.handle("orbit:open-external-url", async (event, rawUrl) => {
+    if (!trustedSender(event)) return { ok: false, error: "unauthorized" };
+    let parsed;
+    try {
+      parsed = new URL(String(rawUrl || ""));
+    } catch {
+      return { ok: false, error: "链接格式无效" };
+    }
+    if (parsed.protocol !== "https:" ||
+        parsed.hostname !== "github.com" ||
+        !parsed.pathname.startsWith("/wenbin-wb/orbitdesk")) {
+      return { ok: false, error: "仅允许打开项目的 GitHub 页面" };
+    }
+    await shell.openExternal(parsed.toString());
+    return { ok: true };
   });
 
   ipcMain.handle("orbit:service-status", (event) => {

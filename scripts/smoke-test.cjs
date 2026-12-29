@@ -255,6 +255,7 @@ async function main() {
     await evaluate(`(() => {
       if (window.__smokeConfirmObserver) return true;
       const clickConfirm = () => {
+        if (window.__smokeAutoConfirm === false) return;
         for (const button of document.querySelectorAll(
           '.od-confirm-overlay [data-od-desktop-confirm="ok"], .od-confirm-overlay [data-od-confirm="ok"]'
         )) {
@@ -2660,13 +2661,24 @@ async function main() {
       const textarea = document.querySelector('.od-editor-text');
       textarea.value = "unsaved draft";
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
-      window.confirm = () => false;
+      window.__smokeAutoConfirm = false;
       const pathInput = document.querySelector('.od-editor-path');
       pathInput.value = "/tmp/should-not-open";
       document.querySelector('[data-od-editor-open]').click();
       return true;
     })()`);
+    await waitFor("Boolean(document.querySelector('.od-confirm-overlay'))");
+    await evaluate(`(() => {
+      document.querySelector('.od-confirm-overlay [data-od-desktop-confirm="cancel"]')?.click();
+      window.__smokeAutoConfirm = true;
+      return true;
+    })()`);
+    await waitFor("!document.querySelector('.od-confirm-overlay')");
     await waitFor("document.querySelector('.od-editor-path')?.value === ''");
+    await evaluate(`(() => {
+      window.confirm = () => false;
+      return true;
+    })()`);
     await click('[data-od-exit]');
     await new Promise((resolve) => setTimeout(resolve, 250));
     await waitFor("Boolean(document.querySelector('#desktop-root.od-desktop'))");

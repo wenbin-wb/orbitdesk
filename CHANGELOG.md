@@ -1,11 +1,13 @@
 # Changelog
 
-本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，当前版本为 `1.0.0-dev.0` 开发版。
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，当前版本为 `1.0.0` 正式版。
 
-## [Unreleased]
+## [1.0.0] - 2026-12-29
 
 ### Added
 
+- 应用内检查更新：设置页“关于”可查询 GitHub 最新正式版本，展示版本状态并打开项目发布说明页面。
+- Linux AppStream 元数据与 `.deb` / AppImage 打包产物。
 - 跨平台运行与打包：统一解析 macOS / Linux / Windows 的 OpenSSH、SFTP、ssh-keyscan 与 Python 路径，新增 Windows/Linux 打包脚本与跨平台窗口控制。
 - 多节点工作区：节点自动探测、离线门控、主机密钥校验、跳板机、凭据隔离与本地加密保险库。
 - 终端工作台：xterm.js、独立 PTY、多标签、左右分屏、标签固定、Shell 集成（OSC 7/133）、命令历史、快捷命令、路径链接与命令输出抽屉。

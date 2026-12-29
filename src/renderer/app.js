@@ -119,6 +119,11 @@
       electron: "",
       platform: ""
     },
+    updateCheck: {
+      loading: false,
+      result: null,
+      error: ""
+    },
     service: {
       running: false,
       gmPort: 0,
@@ -752,7 +757,7 @@
             <div class="profile-name">${l("本地管理员", "Local operator")}</div>
             <div class="profile-role">${l("此设备上的工作区", "Workspace on this device")}</div>
           </div>
-          <span class="local-chip">LOCAL</span>
+          <span class="local-chip">${l("本地", "LOCAL")}</span>
         </div>
       </aside>
       <main class="main-shell">
@@ -765,7 +770,7 @@
           <div class="topbar-actions">
             <span class="status-pill status-pill-compact ${serviceClass}" title="${escapeHtml(serviceTitle)}">
               <span class="status-dot ${state.service.running ? "is-online" : "is-warning"}"></span>
-              ${state.service.running ? "LOCAL" : l("离线", "OFF")}
+              ${state.service.running ? l("本地", "LOCAL") : l("离线", "OFF")}
             </span>
             ${quickAction}
             ${windowControls}
@@ -3385,6 +3390,28 @@
       <div id="view-body">${renderAiBody()}</div>`;
   }
 
+  function renderUpdateCheckStatus() {
+    const check = state.updateCheck;
+    if (check.loading) {
+      return `<span class="form-hint" role="status">${l("正在连接 GitHub 检查最新正式版本…", "Checking GitHub for the latest stable release…")}</span>`;
+    }
+    if (check.error) {
+      return `<span class="form-hint is-error" role="status">${escapeHtml(check.error)}</span>`;
+    }
+    if (!check.result) {
+      return `<span class="form-hint">${l(`当前版本 ${state.appInfo.version || "1.0.0"}`, `Current version ${state.appInfo.version || "1.0.0"}`)}</span>`;
+    }
+    const result = check.result;
+    if (!result.ok) {
+      return `<span class="form-hint is-error" role="status">${escapeHtml(result.error || l("检查更新失败", "Update check failed"))}</span>`;
+    }
+    if (!result.hasUpdate) {
+      return `<span class="form-hint" role="status">${escapeHtml(result.message || l("当前已是最新版本", "You are on the latest version"))}</span>`;
+    }
+    return `<span class="form-hint is-success" role="status">${escapeHtml(l(`发现新版本 ${result.latestVersion}`, `New version ${result.latestVersion} available`))}</span>
+      ${result.htmlUrl ? `<button class="btn btn-ghost btn-sm" type="button" data-action="open-release-page" data-url="${attr(result.htmlUrl)}">${l("查看发布说明", "View release notes")}</button>` : ""}`;
+  }
+
   function renderSettingsView() {
     const service = state.service;
     const encrypted = Boolean(state.passwordStatus.encrypted || state.passwordStatus.hasPassword);
@@ -3576,6 +3603,10 @@
           <div class="about-cell"><span>${l("应用版本", "Version")}</span><strong>${escapeHtml(appInfo.version || "1.0.0")}</strong></div>
           <div class="about-cell"><span>Electron</span><strong>${escapeHtml(appInfo.electron || "—")}</strong></div>
           <div class="about-cell"><span>${l("平台", "Platform")}</span><strong>${escapeHtml(appInfo.platform || "—")}</strong></div>
+        </div>
+        <div class="about-update-row">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="check-updates" ${state.updateCheck.loading ? "disabled" : ""}>${icon("refresh", 13)} ${state.updateCheck.loading ? l("检查中…", "Checking…") : l("检查更新", "Check for updates")}</button>
+          ${renderUpdateCheckStatus()}
         </div>
         <p class="form-hint" style="margin:12px 0 0">${l("全部数据保存在本机独立目录；仅访问你配置的 SSH 节点与模型服务。", "All data stays in an isolated local directory. Only your configured SSH nodes and model services are contacted.")}</p>
       </section>
@@ -6229,6 +6260,43 @@
     }
     if (action === "confirm-modal") {
       await confirmCurrent(element);
+      return;
+    }
+    if (action === "check-updates") {
+      if (state.updateCheck.loading) return;
+      state.updateCheck = { loading: true, result: null, error: "" };
+      renderApp();
+      try {
+        const result = await Api.checkForUpdates();
+        state.updateCheck = {
+          loading: false,
+          result,
+          error: result?.ok ? "" : (result?.error || l("检查更新失败", "Update check failed"))
+        };
+        if (result?.ok && result.hasUpdate) {
+          toast(l(`发现新版本 ${result.latestVersion}`, `New version ${result.latestVersion} available`), "success");
+        } else if (result?.ok) {
+          toast(result.message || l("当前已是最新版本", "You are on the latest version"));
+        } else {
+          toast(state.updateCheck.error, "error");
+        }
+      } catch (error) {
+        state.updateCheck = {
+          loading: false,
+          result: null,
+          error: error?.message || l("检查更新失败", "Update check failed")
+        };
+        toast(state.updateCheck.error, "error");
+      }
+      renderApp();
+      return;
+    }
+    if (action === "open-release-page") {
+      const url = String(element.dataset.url || "");
+      const result = await Api.openExternalUrl(url);
+      if (result && result.ok === false) {
+        toast(result.error || l("无法打开链接", "Unable to open link"), "error");
+      }
       return;
     }
     if (action === "navigate") {

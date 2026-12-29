@@ -824,6 +824,8 @@
   height: 30px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.055);
   transition: background 100ms ease;
+  content-visibility: auto;
+  contain-intrinsic-size: 30px;
 }
 
 .tfiles-row:hover {

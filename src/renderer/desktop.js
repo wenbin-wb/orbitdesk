@@ -4076,7 +4076,7 @@
 
   function clampRect(rect) {
     const topbar = 52;
-    const dock = state.prefs.dockMode === "immersive" ? 12 : 84;
+    const dock = state.prefs.dockMode === "immersive" ? 12 : 100;
     const margin = 8;
     const maxWidth = Math.max(360, window.innerWidth - margin * 2);
     const maxHeight = Math.max(260, window.innerHeight - topbar - dock - margin);
@@ -6461,7 +6461,7 @@
 
   async function runShortcutCommand(shortcut) {
     if (!shortcut || shortcut.type !== "command") return;
-    if (!window.confirm(t(
+    if (!await odConfirm(t(
       `在节点「${state.machine?.name || "当前节点"}」执行快捷命令？\n\n${shortcut.target}`,
       `Run this shortcut command on “${state.machine?.name || "current node"}”?\n\n${shortcut.target}`
     ))) return;
@@ -8693,7 +8693,7 @@
         const select = win.body.querySelector("[data-od-shell-select]");
         const shell = String(select?.value || "").trim();
         if (!shell) return;
-        if (!window.confirm(t(`确定将登录 Shell 切换为 ${shell}？`, `Switch login shell to ${shell}?`))) return;
+        if (!await odConfirm(t(`确定将登录 Shell 切换为 ${shell}？`, `Switch login shell to ${shell}?`))) return;
         try {
           const result = await api().multiPost("/node/loginShell/switch", {
             id: machineId,
@@ -8740,7 +8740,7 @@
         return;
       }
       if (event.target.closest?.("[data-od-sudo-clear]")) {
-        if (!window.confirm(t("清除已保存的 sudo 凭据与认证状态缓存？", "Clear the saved sudo credential and authentication cache?"))) return;
+        if (!await odConfirm(t("清除已保存的 sudo 凭据与认证状态缓存？", "Clear the saved sudo credential and authentication cache?"))) return;
         try {
           await api().multiPost("/node/clearAuthCache", { id: machineId });
           if (!stillCurrent()) return;
@@ -8757,7 +8757,7 @@
         return;
       }
       if (event.target.closest?.("[data-od-pc-reboot]")) {
-        if (!window.confirm(t(
+        if (!await odConfirm(t(
           "确定要重启远程节点吗？当前会话会中断，未保存的远程操作可能受影响。",
           "Restart the remote node? Active sessions will disconnect and unsaved remote work may be affected."
         ))) return;
@@ -9240,7 +9240,7 @@
         renderRecycleBin(win);
         return;
       }
-      if (!window.confirm(t(
+      if (!await odConfirm(t(
         `按“最多保留 ${policy.maxItems} 项”裁剪当前节点回收站？最旧项目将被永久删除。`,
         `Trim this node's recycle bin to “max ${policy.maxItems} items”? Oldest items will be permanently deleted.`
       ))) return;
@@ -9324,7 +9324,7 @@
       if (!entries.length) return;
       const entryIds = entries.map((entry) => String(entry.id));
       const restore = action === "restore";
-      if (!restore && !window.confirm(t(`永久删除所选 ${entryIds.length} 项？此操作无法撤销。`, `Permanently delete ${entryIds.length} selected item(s)? This cannot be undone.`))) {
+      if (!restore && !await odConfirm(t(`永久删除所选 ${entryIds.length} 项？此操作无法撤销。`, `Permanently delete ${entryIds.length} selected item(s)? This cannot be undone.`))) {
         return;
       }
       win.data.pendingAction = restore ? "restoreBatch" : "purgeBatch";
@@ -9386,7 +9386,7 @@
       const days = [7, 30, 90].includes(Number(win.data.cleanupDays))
         ? Number(win.data.cleanupDays)
         : 30;
-      if (!window.confirm(t(`清理 ${days} 天前移入回收站的项目？此操作无法撤销。`, `Clean items moved to the recycle bin more than ${days} days ago? This cannot be undone.`))) {
+      if (!await odConfirm(t(`清理 ${days} 天前移入回收站的项目？此操作无法撤销。`, `Clean items moved to the recycle bin more than ${days} days ago? This cannot be undone.`))) {
         return;
       }
       win.data.pendingAction = "cleanup";
@@ -9425,7 +9425,7 @@
     };
     const runEmpty = async () => {
       if (win.data.pendingAction || win.data.loading) return;
-      if (!window.confirm(t("确定清空当前节点回收站？此操作无法撤销。", "Empty the current node's recycle bin? This cannot be undone."))) return;
+      if (!await odConfirm(t("确定清空当前节点回收站？此操作无法撤销。", "Empty the current node's recycle bin? This cannot be undone."))) return;
       win.data.pendingAction = "empty";
       win.data.pendingId = "";
       win.data.notice = null;
@@ -9484,7 +9484,7 @@
       }
       const purgeId = event.target.closest?.("[data-od-recycle-purge]")?.dataset.odRecyclePurge;
       if (purgeId) {
-        if (!window.confirm(t("永久删除后无法恢复，继续吗？", "Permanent deletion cannot be undone. Continue?"))) return;
+        if (!await odConfirm(t("永久删除后无法恢复，继续吗？", "Permanent deletion cannot be undone. Continue?"))) return;
         await runSingle("purge", purgeId);
         return;
       }
@@ -12283,7 +12283,7 @@
         const command = killButton.dataset.odProcessCommand || "";
         const signal = win.data.processState.signal || "TERM";
         if (!Number.isInteger(pid) || pid < 2) return;
-        if (!window.confirm(t(
+        if (!await odConfirm(t(
           `向进程 ${pid} 发送 ${signal} 信号？\n${command}`,
           `Send ${signal} to process ${pid}?\n${command}`
         ))) return;
@@ -14470,7 +14470,7 @@
         notify(t("请输入远程文件路径", "Enter a remote file path"), "warning");
         return;
       }
-      if (win.data.dirty && !window.confirm(t(
+      if (win.data.dirty && !await odConfirm(t(
         "当前文件有未保存的修改，打开其他文件将丢弃这些修改。继续吗？",
         "The current file has unsaved changes. Opening another file will discard them. Continue?"
       ))) {

@@ -16,7 +16,7 @@ def read_until(fd, pattern, timeout=15.0):
     regex = re.compile(pattern, re.IGNORECASE)
     closed = False
     while time.time() < deadline:
-        if regex.search(bytes(output)):
+        if regex.search(bytes(output[-16384:])):
             return bytes(output), True, False
         ready, _, _ = select.select([fd], [], [], 0.2)
         if ready:
@@ -29,7 +29,18 @@ def read_until(fd, pattern, timeout=15.0):
                 closed = True
                 break
             output.extend(chunk)
-    return bytes(output), bool(regex.search(bytes(output))), closed
+    return bytes(output), bool(regex.search(bytes(output[-16384:]))), closed
+
+
+def terminate_child(pid, sig=signal.SIGTERM):
+    try:
+        os.kill(pid, sig)
+    except Exception:
+        pass
+    try:
+        os.waitpid(pid, 0)
+    except Exception:
+        pass
 
 
 def emit(fd, data, secret):
@@ -62,10 +73,7 @@ def wait_for_exit(pid, fd, secret, timeout=20.0):
             break
     emit(sys.stdout.buffer.fileno(), bytes(output), secret)
     if status is None:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except Exception:
-            pass
+        terminate_child(pid, signal.SIGKILL)
         return 1, bytes(output)
     if os.WIFEXITED(status):
         return os.WEXITSTATUS(status), bytes(output)
@@ -110,10 +118,7 @@ def main():
     )
     emit(stdout_fd, output, secret)
     if not got_prompt:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except Exception:
-            pass
+        terminate_child(pid)
         return 1
     if re.search(rb"(?:password|passphrase).*?:", output, re.IGNORECASE):
         if not password:
@@ -122,10 +127,7 @@ def main():
         output, got_sftp, closed = read_until(fd, PROMPT_PATTERN, timeout=20.0)
         emit(stdout_fd, output, secret)
         if not got_sftp:
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except Exception:
-                pass
+            terminate_child(pid)
             return 1
 
     commands = [

@@ -164,7 +164,9 @@ function buildComparisonRows(snapshots, options, kind) {
     if (!snapshot || typeof snapshot !== "object") continue;
     const nodeId = typeof snapshot.nodeId === "string"
       ? snapshot.nodeId.trim()
-      : "";
+      : (typeof snapshot.nodeId === "number" && Number.isFinite(snapshot.nodeId)
+        ? String(snapshot.nodeId)
+        : "");
     if (!nodeId || nodeId.length > 128 || seenNodes.has(nodeId)) continue;
     seenNodes.add(nodeId);
     const ok = snapshot.ok !== false;
@@ -365,7 +367,12 @@ function comparisonKeySets(result) {
       .filter(Boolean))],
     vlanKeys: [...new Set(vlanRows
       .map((row) => String(row?.key || "").trim())
-      .filter(Boolean))]
+      .filter(Boolean))],
+    truncated: Boolean(
+      result?.truncated ||
+      result?.routes?.truncated ||
+      result?.vlans?.truncated
+    )
   };
 }
 

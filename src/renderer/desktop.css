@@ -1759,6 +1759,15 @@ body.is-icon-dragging {
   backdrop-filter: blur(10px);
 }
 
+.od-desktop:has(.od-window) .od-icons {
+  opacity: 0.86;
+}
+
+.od-desktop:has(.od-window) .od-icons:hover,
+.od-desktop:has(.od-window) .od-icons:focus-within {
+  opacity: 1;
+}
+
 .od-icon-label {
   max-width: 86px;
   overflow: hidden;
@@ -3475,7 +3484,7 @@ body.is-dock-dragging {
 .od-editor-text {
   flex: 1;
   min-height: 0;
-  padding: 13px 14px;
+  padding: 13px 14px 30px;
   border: 0;
   outline: none;
   resize: none;

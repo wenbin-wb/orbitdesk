@@ -2171,6 +2171,9 @@ function findZipEndOfCentralDirectory(bytes) {
 }
 
 function crc32Buffer(buffer) {
+  if (zlib && typeof zlib.crc32 === "function") {
+    return zlib.crc32(buffer) >>> 0;
+  }
   let crc = 0xffffffff;
   for (const byte of buffer) {
     crc ^= byte;

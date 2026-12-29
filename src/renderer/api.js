@@ -650,6 +650,26 @@
     return requireBridge().getAppInfo();
   }
 
+  async function checkForUpdates() {
+    const bridge = requireBridge();
+    if (typeof bridge.checkForUpdates !== "function") {
+      return {
+        ok: false,
+        code: "UPDATE_CHECK_UNAVAILABLE",
+        error: "当前环境不支持检查更新"
+      };
+    }
+    return bridge.checkForUpdates();
+  }
+
+  async function openExternalUrl(url) {
+    const bridge = requireBridge();
+    if (typeof bridge.openExternalUrl !== "function") {
+      return { ok: false, error: "当前环境不支持打开外部链接" };
+    }
+    return bridge.openExternalUrl(url);
+  }
+
   async function windowAction(action) {
     const bridge = requireBridge();
     if (action === "minimize") return bridge.minimize();
@@ -698,6 +718,8 @@
     externalBrowserInfo,
     listServerBrowsers,
     getAppInfo,
+    checkForUpdates,
+    openExternalUrl,
     windowAction
   };
 })();

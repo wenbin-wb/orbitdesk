@@ -43,6 +43,8 @@ lockZoomAndReload();
 
 contextBridge.exposeInMainWorld("orbit", {
   getAppInfo: () => ipcRenderer.invoke("orbit:app-info"),
+  checkForUpdates: () => ipcRenderer.invoke("orbit:updates:check"),
+  openExternalUrl: (url) => ipcRenderer.invoke("orbit:open-external-url", url),
   getServiceStatus: () => ipcRenderer.invoke("orbit:service-status"),
   startService: (port) => ipcRenderer.invoke("orbit:service-start", port),
   stopService: () => ipcRenderer.invoke("orbit:service-stop"),
