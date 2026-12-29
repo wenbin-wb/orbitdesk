@@ -298,7 +298,7 @@ function buildDmg() {
   run("/usr/bin/hdiutil", [
     "create",
     "-volname",
-    `OrbitDesk ${buildVersion}`,
+    `OrbitDesk ${buildVersion} ${requestedArch}`,
     "-srcfolder",
     dmgStage,
     "-ov",
