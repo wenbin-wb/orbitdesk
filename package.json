@@ -1,0 +1,41 @@
+{
+  "name": "orbitdesk",
+  "productName": "OrbitDesk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline-first SSH, SFTP and server operations workspace for macOS",
+  "license": "MIT",
+  "author": "wenbin-wb",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wenbin-wb/orbitdesk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wenbin-wb/orbitdesk/issues"
+  },
+  "homepage": "https://github.com/wenbin-wb/orbitdesk#readme",
+  "keywords": [
+    "electron",
+    "macos",
+    "ssh",
+    "sftp",
+    "terminal",
+    "server-management",
+    "devops",
+    "offline-first"
+  ],
+  "main": "src/main.cjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "electron": "44.11.5"
+  },
+  "scripts": {
+    "start": "electron .",
+    "start:isolated": "node scripts/run-isolated.cjs",
+    "test": "node --test test/*.test.cjs",
+    "build:app": "node scripts/build-app.cjs",
+    "smoke": "node scripts/smoke-test.cjs"
+  }
+}

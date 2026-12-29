@@ -1,0 +1,167 @@
+<div align="center">
+
+# 🛰️ OrbitDesk · 星轨工作台
+
+**离线优先的 macOS 服务器运维工作台**
+
+> 在一个原生桌面应用里管理 SSH 节点、交互终端、SFTP 文件、系统服务、Docker/Compose、网络、AI 助手与桌面环境。
+
+**Electron 44 · Node.js 22 · 原生 JavaScript/CSS · OpenSSH · SFTP · xterm.js · PDF.js**
+
+[![CI](https://github.com/wenbin-wb/orbitdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/wenbin-wb/orbitdesk/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/Node.js-22%2B-brightgreen.svg)](https://nodejs.org/)
+[![Electron](https://img.shields.io/badge/Electron-44-47848f.svg)](https://www.electronjs.org/)
+[![macOS](https://img.shields.io/badge/macOS-Desktop-111827.svg)](https://www.apple.com/macos/)
+
+[功能说明](docs/FEATURES.md) · [架构设计](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md)
+
+</div>
+
+---
+
+## 界面预览
+
+<div align="center">
+
+| 机群总览 | 终端与文件树 |
+|---|---|
+| ![机群总览](docs/screenshots/orbitdesk-fleet.png) | ![终端与文件树](docs/screenshots/orbitdesk-terminal.png) |
+
+| 桌面环境 | 文件工作台 |
+|---|---|
+| ![桌面环境](docs/screenshots/orbitdesk-desktop.png) | ![文件工作台](docs/screenshots/orbitdesk-file-workbench.png) |
+
+| 文本编辑器 | 桌面 AI 助手 |
+|---|---|
+| ![文本编辑器](docs/screenshots/orbitdesk-editor.png) | ![桌面 AI 助手](docs/screenshots/orbitdesk-desktop-ai.png) |
+
+</div>
+
+更多界面截图见 [`docs/screenshots/`](docs/screenshots/)。
+
+## 项目简介
+
+OrbitDesk 面向需要同时管理多台 Linux/macOS 服务器的开发者与运维人员。它不依赖云端控制台，节点连接、命令执行、文件传输、凭据保存与模型配置都在本机完成。
+
+核心设计原则：
+
+- **离线优先**：除用户显式配置的 SSH 节点与模型服务外，不连接第三方云服务。
+- **真实运维**：使用系统 OpenSSH 执行命令、PTY 终端与 SFTP 传输。
+- **本地安全**：控制面仅监听 `127.0.0.1`，凭据与业务数据在本机加密保存。
+- **可审计**：高危操作显式确认，AI 工具调用支持审批、拒绝与审计。
+- **桌面体验**：独立 Web 桌面环境、多窗口管理、Dock、启动器与系统中心。
+
+## 核心能力
+
+- **机群与节点**：自动探测、在线门控、密码/私钥/跳板机、主机密钥校验、本地加密保险库。
+- **终端**：xterm.js、独立 PTY、多标签、左右分屏、标签固定、Shell 集成（OSC 7/133）、命令历史、快捷命令、路径链接与命令输出抽屉。
+- **文件工作台**：SFTP、多文件传输、断点续传、限速、优先级调度、URL 下载、安全压缩解压、递归搜索筛选与导出、批量重命名、文件属性与回收站。
+- **预览**：文本、图片、PDF 页面级渲染与批注、Office 版式级预览、压缩包成员预览、音视频与二进制十六进制。
+- **文本编辑器**：语法高亮、查找替换、多编码、LF/CRLF、大纲、差异面板、三方合并、代码折叠、多光标、列选择与跨行矩形粘贴预览。
+- **桌面环境**：多节点桌面标签、窗口吸附/缩放/总览、启动器、Dock、壁纸、快捷方式分组与定时巡检、系统通知中心。
+- **系统中心**：CPU/内存/磁盘/GPU、存储与交换、LVM/LUKS、网络与诊断、VLAN/静态路由、时间与时区、日志、服务与端口、Docker/Compose、任务管理器。
+- **AI 工作台**：OpenAI-compatible 模型、流式对话、知识库、会话管理、工具审批、自定义工具与审计导出。
+- **服务器浏览器与端口转发**：内置代理浏览器、本机 Chrome 模式、SSH SOCKS 与本地端口转发。
+- **应用中心**：内置桌面应用管理、离线组件校验、Ed25519 签名信任与自定义快捷方式。
+- **外部应用回写**：WPS/Office/文本编辑/浏览器打开远程文件，支持本机修改检测、分块上传、断点续传与原子提交。
+
+完整能力说明见 [docs/FEATURES.md](docs/FEATURES.md)。
+
+## 技术栈
+
+- **桌面容器**：Electron `44.11.5`
+- **运行时**：Node.js `22+`
+- **界面**：原生 JavaScript、CSS、SVG 图标，无前端框架
+- **远程协议**：系统 OpenSSH、SFTP、PTY
+- **终端渲染**：xterm.js + xterm-addon-fit
+- **PDF 渲染**：pdfjs-dist `3.11.174`
+- **本地服务**：Node.js HTTP 控制面，仅绑定回环地址
+- **测试**：`node:test`
+
+架构细节见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+## 环境要求
+
+- macOS
+- Node.js 22+
+- 系统 OpenSSH（`/usr/bin/ssh`、`/usr/bin/sftp`）
+- `/usr/bin/python3`
+
+首次安装 `electron@44.11.5` 需要从 GitHub 下载运行时。若网络不可达，可通过 `ORBITDESK_ELECTRON_APP` 指向已有的 macOS Electron `.app`。
+
+## 快速开始
+
+```bash
+git clone https://github.com/wenbin-wb/orbitdesk.git
+cd orbitdesk
+npm ci
+npm start
+```
+
+## 开发与验证
+
+```bash
+npm test
+npm run build:app
+ORBITDESK_APP="$PWD/build/OrbitDesk.app" npm run smoke
+```
+
+- `npm test`：运行全部 Node 单元与静态接线测试。
+- `npm run build:app`：生成 `build/app.asar`、`build/OrbitDesk.app` 与 `build/OrbitDesk-1.0.0-x64.dmg`。
+- `npm run smoke`：以独立 profile 启动构建产物，经回环 CDP 验证版本、页面与交互。
+- `npm run start:isolated`：使用独立 HOME、独立 `userData` 并阻断公网运行构建产物。
+
+本地直接启动构建产物：
+
+```bash
+open "build/OrbitDesk.app"
+```
+
+本地构建使用 ad-hoc 签名；正式发布需要 Developer ID 签名与公证。
+
+## 数据目录
+
+应用配置与本地数据保存在独立 `userData`：
+
+- `config.json`：语言、端口、主题与窗口偏好。
+- `orbit-service/<hash>/orbit-data.json`：节点、命令、任务、AI 配置等业务数据。
+- `orbit-service/<hash>/orbit-secret.key`：未设置仓库密码时的本机数据密钥；设置密码后删除。
+- `orbit-service/<hash>/known-hosts`：应用隔离的 SSH 主机密钥。
+- `backups/`：恢复前自动创建的加密安全快照。
+- `backup-policy.json`：安全快照保留策略。
+- `orbit-service/<hash>/orbit-requests.log`：仅在 `ORBITDESK_DEBUG=1` 时写入的脱敏调试日志。
+- `external-browser-profiles/<hash>`：本机 Chrome 模式按节点隔离的 Profile。
+- `external-file-cache/<节点>/<会话>`：本机应用打开远程文件时的受控编辑缓存。
+
+## 安全
+
+- 本地控制面只监听 `127.0.0.1`，严格校验 Host、Origin 与会话令牌。
+- 仓库密码通过 `scrypt` 派生密钥，并以 AES-256-GCM 包装本地数据密钥。
+- 生产渲染器使用 `orbitdesk://renderer` 协议与严格 CSP，禁止内联脚本与 `unsafe-eval`。
+- SSH 主机密钥保存在隔离的 `known-hosts` 中。
+- 远程路径、归档条目、外部回写、组件清单与 AI 工具参数均执行边界校验。
+- 高危操作默认需要显式确认。
+
+安全漏洞请通过 [Security Advisory](https://github.com/wenbin-wb/orbitdesk/security/advisories/new) 私密报告，详见 [SECURITY.md](SECURITY.md)。
+
+## 文档
+
+- [功能说明](docs/FEATURES.md)
+- [架构设计](docs/ARCHITECTURE.md)
+- [路线图](docs/ROADMAP.md)
+- [更新日志](CHANGELOG.md)
+- [贡献指南](CONTRIBUTING.md)
+- [安全策略](SECURITY.md)
+- [行为准则](CODE_OF_CONDUCT.md)
+- [第三方组件声明](NOTICE.md)
+
+## 贡献
+
+欢迎提交 Issue 与 Pull Request。提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并确保 `npm test` 通过。
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE) 开源。
+
+第三方组件及其许可证见 [NOTICE.md](NOTICE.md)。

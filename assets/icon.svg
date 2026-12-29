@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="background" x1="140" y1="96" x2="884" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0A1730"/>
+      <stop offset="0.55" stop-color="#0D2D42"/>
+      <stop offset="1" stop-color="#123B3E"/>
+    </linearGradient>
+    <linearGradient id="orbitA" x1="174" y1="420" x2="850" y2="608" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2DD4BF"/>
+      <stop offset="0.52" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="orbitB" x1="240" y1="720" x2="790" y2="288" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F59E0B"/>
+      <stop offset="0.58" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#2DD4BF"/>
+    </linearGradient>
+    <radialGradient id="core" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(512 512) rotate(90) scale(138)">
+      <stop offset="0" stop-color="#FFF4CA"/>
+      <stop offset="0.38" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#EA580C"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(512 512) rotate(90) scale(382)">
+      <stop offset="0" stop-color="#38BDF8" stop-opacity=".26"/>
+      <stop offset="0.58" stop-color="#2DD4BF" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+  </defs>
+  <rect x="56" y="56" width="912" height="912" rx="228" fill="url(#background)"/>
+  <rect x="70" y="70" width="884" height="884" rx="214" fill="none" stroke="#D7FFF7" stroke-opacity=".16" stroke-width="8"/>
+  <circle cx="512" cy="512" r="388" fill="url(#halo)"/>
+  <g transform="rotate(-24 512 512)">
+    <ellipse cx="512" cy="512" rx="338" ry="152" fill="none" stroke="url(#orbitA)" stroke-width="38"/>
+    <ellipse cx="512" cy="512" rx="338" ry="152" fill="none" stroke="#ECFEFF" stroke-opacity=".24" stroke-width="9" stroke-dasharray="18 32"/>
+  </g>
+  <g transform="rotate(28 512 512)">
+    <ellipse cx="512" cy="512" rx="332" ry="144" fill="none" stroke="url(#orbitB)" stroke-width="34"/>
+  </g>
+  <circle cx="512" cy="512" r="153" fill="#F59E0B" fill-opacity=".2" filter="url(#shadow)"/>
+  <circle cx="512" cy="512" r="128" fill="url(#core)"/>
+  <ellipse cx="470" cy="458" rx="42" ry="27" transform="rotate(-32 470 458)" fill="#FFFBEB" fill-opacity=".62"/>
+  <circle cx="813" cy="413" r="27" fill="#67E8F9"/>
+  <circle cx="229" cy="633" r="21" fill="#FCD34D"/>
+  <circle cx="684" cy="218" r="14" fill="#E0F2FE"/>
+  <circle cx="294" cy="284" r="11" fill="#99F6E4"/>
+</svg>

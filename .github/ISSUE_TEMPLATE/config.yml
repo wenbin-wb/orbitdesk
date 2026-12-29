@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 文档与功能说明
+    url: https://github.com/wenbin-wb/orbitdesk/tree/main/docs
+    about: 提交问题前可先查看功能、架构与路线图文档。
+  - name: 安全漏洞私密报告
+    url: https://github.com/wenbin-wb/orbitdesk/security/advisories/new
+    about: 请勿在公开 Issue 中披露未修复的安全漏洞。
