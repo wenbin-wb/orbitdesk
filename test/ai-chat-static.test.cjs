@@ -1,0 +1,42 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+
+const root = path.join(__dirname, "..");
+const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
+
+test("workspace chat supports streaming, stop/regenerate, reasoning, tools and file context", () => {
+  const app = read("src/renderer/app.js");
+  const css = read("src/renderer/styles.css");
+  const backend = read("src/ai-backend.cjs");
+  assert.match(app, /Api\.gmStream\("\/api\/gmai\/chat_stream"/);
+  assert.match(app, /data-action="stop-chat"/);
+  assert.match(app, /data-action="regenerate-chat"/);
+  assert.match(app, /data-action="attach-chat-context"/);
+  assert.match(app, /data-action="remove-chat-attachment"/);
+  assert.match(app, /data-action="open-ai-audit"/);
+  assert.match(app, /data-ai-audit-search/);
+  assert.match(app, /data-action="export-ai-audit"/);
+  assert.match(app, /data-action="clear-ai-audit"/);
+  assert.match(app, /data-ai-context-compression/);
+  assert.match(app, /function attachChatContextFiles/);
+  assert.match(app, /function buildChatRequestMessages/);
+  assert.match(app, /function compressChatContext/);
+  assert.match(app, /function recordAiAudit/);
+  assert.match(app, /function stopChatGeneration/);
+  assert.match(app, /function regenerateChatMessage/);
+  assert.match(app, /assistant\.reasoning \+= String\(delta\.reasoning\)/);
+  assert.match(app, /assistant\.content \+= String\(delta\.content\)/);
+  assert.match(app, /result\?\.toolCalls/);
+  assert.match(app, /chatMessageContextBlock/);
+  assert.match(css, /\.ai-reasoning/);
+  assert.match(css, /\.ai-tool-calls/);
+  assert.match(css, /\.ai-stream-cursor/);
+  assert.match(css, /\.ai-chat-attachments/);
+  assert.match(css, /\.ai-audit-strip/);
+  assert.match(css, /\.ai-context-compression/);
+  assert.match(css, /\.ai-audit-row/);
+  assert.match(backend, /async function streamChat/);
+  assert.match(backend, /function extractReasoningText/);
+});

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src http: https: about:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    >
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OrbitDesk · 服务器浏览器</title>
+    <link rel="stylesheet" href="./browser-shell.css">
+    <script defer src="./icons.js"></script>
+    <script defer src="./browser-shell.js"></script>
+  </head>
+  <body data-platform="mac">
+    <div class="browser-window-shell">
+      <header class="browser-chrome">
+        <div class="browser-brand" aria-label="OrbitDesk 服务器浏览器">
+          <span class="browser-brand-icon" id="browser-brand-icon" aria-hidden="true"></span>
+          <span class="browser-brand-copy">
+            <strong>OrbitDesk</strong>
+            <small>服务器浏览器</small>
+          </span>
+        </div>
+        <div class="browser-nav-actions">
+          <button id="browser-back" class="browser-icon-btn" type="button" title="后退" aria-label="后退" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <button id="browser-forward" class="browser-icon-btn" type="button" title="前进" aria-label="前进" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+          <button id="browser-reload" class="browser-icon-btn" type="button" title="刷新" aria-label="刷新">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2 5.3M20 4v7h-7"/></svg>
+          </button>
+        </div>
+        <form id="browser-address-form" class="browser-address-form" autocomplete="off">
+          <span class="browser-address-lock" id="browser-address-lock" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5z"/></svg>
+          </span>
+          <input
+            id="browser-address"
+            class="browser-address-input"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="输入服务器内网地址或公网 URL，回车访问"
+            aria-label="地址栏"
+          >
+          <button class="browser-go-btn" type="submit">访问</button>
+        </form>
+        <button id="browser-copy-url" class="browser-tool-btn" type="button" title="复制当前地址" aria-label="复制当前地址" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9zM4 15V4h11"/></svg>
+        </button>
+        <button id="browser-open-external" class="browser-tool-btn browser-external-btn" type="button" title="用本机 Chrome 打开当前页面" aria-label="用本机 Chrome 打开当前页面" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg>
+          <span class="browser-external-label">本机 Chrome</span>
+        </button>
+        <div class="browser-route-badge" id="browser-route-badge" title="流量经 SSH 隧道转发">
+          <span class="browser-route-dot"></span>
+          <span id="browser-route-label">SSH 转发</span>
+        </div>
+        <div class="browser-window-controls" id="browser-window-controls" aria-label="窗口控制">
+          <button id="browser-minimize" type="button" aria-label="最小化">—</button>
+          <button id="browser-maximize" type="button" aria-label="最大化">□</button>
+          <button id="browser-close" class="is-close" type="button" aria-label="关闭">×</button>
+        </div>
+      </header>
+
+      <div class="browser-load-progress" id="browser-load-progress" aria-hidden="true"><span></span></div>
+      <div class="browser-tunnel-alert" id="browser-tunnel-alert" role="alert" hidden>
+        <div class="browser-tunnel-alert-copy">
+          <strong id="browser-tunnel-alert-title">SSH 隧道已断开</strong>
+          <span id="browser-tunnel-alert-desc">当前页面无法继续通过服务器网络访问，请关闭窗口后重新打开服务器浏览器。</span>
+        </div>
+        <button id="browser-tunnel-alert-close" type="button">关闭浏览器</button>
+      </div>
+
+      <main class="browser-viewport">
+        <div id="browser-webview-host" class="browser-webview-host"></div>
+
+        <section id="browser-start" class="browser-start" aria-labelledby="browser-start-title">
+          <div class="browser-start-art" aria-hidden="true">
+            <span class="browser-orbit browser-orbit-one"></span>
+            <span class="browser-orbit browser-orbit-two"></span>
+            <span class="browser-start-globe">
+              <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="23"/><path d="M9 32h46M32 9c9 9 9 37 0 46M32 9c-9 9-9 37 0 46M15 20h34M15 44h34"/></svg>
+            </span>
+          </div>
+          <span class="browser-start-eyebrow">ORBITDESK SERVER BROWSER</span>
+          <h1 id="browser-start-title">经服务器访问内网与公网</h1>
+          <p id="browser-start-desc">当前页面流量通过独立 SSH SOCKS5 隧道转发。可访问仅服务器可达的内网面板、路由器、Kubernetes 控制台或公网站点。</p>
+          <div class="browser-start-tips">
+            <span><kbd>⌘/Ctrl</kbd> + <kbd>L</kbd> 聚焦地址栏</span>
+            <span><kbd>⌘/Ctrl</kbd> + <kbd>R</kbd> 重新载入</span>
+            <span>只允许 <code>http://</code> 与 <code>https://</code></span>
+          </div>
+          <button id="browser-start-focus" class="browser-primary-btn" type="button">开始输入地址</button>
+        </section>
+
+        <section id="browser-error" class="browser-error" hidden aria-live="polite">
+          <div class="browser-error-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 9v5M12 18h.01M10.3 3.9L2.2 18a2 2 0 0 0 1.7 3h16.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+          </div>
+          <h2 id="browser-error-title">页面无法打开</h2>
+          <p id="browser-error-desc">请确认目标地址在服务器网络内可达，且 SSH 节点仍保持在线。</p>
+          <code id="browser-error-url"></code>
+          <div class="browser-error-actions">
+            <button id="browser-error-retry" class="browser-primary-btn" type="button">重试</button>
+            <button id="browser-error-edit" class="browser-secondary-btn" type="button">修改地址</button>
+          </div>
+        </section>
+      </main>
+
+      <footer class="browser-statusbar">
+        <span id="browser-status-text">等待输入地址</span>
+        <span class="browser-status-spacer"></span>
+        <span id="browser-page-title" class="browser-page-title"></span>
+        <span id="browser-proxy-detail" class="browser-proxy-detail"></span>
+      </footer>
+    </div>
+  </body>
+</html>
