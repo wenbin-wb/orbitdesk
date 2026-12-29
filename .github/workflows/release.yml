@@ -75,7 +75,7 @@ jobs:
   release:
     name: Build and publish cross-platform release
     needs: linux-packages
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
