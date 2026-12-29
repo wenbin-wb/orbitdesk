@@ -63,6 +63,11 @@ test("build scripts expose macOS, Windows, Linux and all-platform packaging", ()
   assert.match(packageApp, /platform === "linux"/);
   assert.match(buildApp, /process\.platform !== "darwin"/);
   assert.match(buildApp, /ORBITDESK_VERSION/);
+  assert.match(buildApp, /--arch=/);
+  assert.match(buildApp, /requestedArch/);
+  assert.match(buildApp, /OrbitDesk \$\{buildVersion\} \$\{requestedArch\}/);
+  assert.match(buildApp, /ElectronAsarIntegrity/);
+  assert.match(buildApp, /ORBITDESK_MAC_SIGN_IDENTITY/);
   assert.match(release, /package-app\.cjs --platform=win32/);
   assert.match(release, /npm run build:mac/);
   assert.match(release, /framework.*notarize|notarytool/i);
@@ -72,6 +77,9 @@ test("build scripts expose macOS, Windows, Linux and all-platform packaging", ()
   assert.match(release, /workflow_dispatch/);
   assert.match(release, /build\/OrbitDesk-\*\.zip/);
   assert.match(release, /build\/OrbitDesk-\*\.tar\.gz/);
+  assert.match(release, /build\/OrbitDesk-\*\.deb/);
+  assert.match(release, /build\/OrbitDesk-\*\.AppImage/);
+  assert.match(read("scripts/package-linux.cjs"), /dpkg-deb/);
   assert.match(devBuild, /workflow_dispatch/);
   assert.match(devBuild, /schedule/);
   assert.match(devBuild, /ORBITDESK_VERSION/);
