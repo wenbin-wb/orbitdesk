@@ -75,6 +75,7 @@ test("desktop environment exposes the expected apps and pure helpers", () => {
       "terminal",
       "sysmonitor",
       "editor",
+      "docker",
       "browser",
       "gmai",
       "settings",

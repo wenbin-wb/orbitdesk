@@ -36,6 +36,10 @@
 |---|---|
 | ![文本编辑器](docs/screenshots/orbitdesk-editor.png) | ![桌面 AI 助手](docs/screenshots/orbitdesk-desktop-ai.png) |
 
+| Docker 管理 | 启动器 |
+|---|---|
+| ![Docker 管理](docs/screenshots/orbitdesk-docker.png) | ![启动器](docs/screenshots/orbitdesk-launcher.png) |
+
 </div>
 
 更多界面截图见 [`docs/screenshots/`](docs/screenshots/)。

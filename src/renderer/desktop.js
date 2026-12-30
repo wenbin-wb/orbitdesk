@@ -225,6 +225,18 @@
       minSize: [560, 360]
     },
     {
+      id: "docker",
+      nameZh: "Docker",
+      nameEn: "Docker",
+      icon: "docker",
+      color: "#2496ed",
+      descriptionZh: "管理 Docker 容器、Compose 项目、日志、快照与计划任务",
+      descriptionEn: "Manage Docker containers, Compose projects, logs, snapshots and schedules",
+      singleton: true,
+      defaultSize: [1020, 690],
+      minSize: [680, 440]
+    },
+    {
       id: "browser",
       nameZh: "服务器浏览器",
       nameEn: "Server Browser",
@@ -281,7 +293,8 @@
     "terminal",
     "sysmonitor",
     "editor",
-    "browser"
+    "browser",
+    "docker"
   ]);
   const DESKTOP_ICONS = [
     { app: "computer", icon: "servers", zh: "此电脑", en: "This PC" },
@@ -291,6 +304,7 @@
     { app: "sysmonitor", icon: "cpu", zh: "任务管理器", en: "Task Manager" },
     { app: "editor", icon: "edit", zh: "文本编辑器", en: "Text Editor" },
     { app: "browser", icon: "globe", zh: "服务器浏览器", en: "Server Browser" },
+    { app: "docker", icon: "docker", zh: "Docker", en: "Docker" },
     { app: "gmai", icon: "sparkles", zh: "AI 助手", en: "AI Assistant" },
     { app: "settings", icon: "settings", zh: "系统设置", en: "System Settings" },
     { app: "store", icon: "package", zh: "应用中心", en: "App Center" }
@@ -302,6 +316,7 @@
     "sysmonitor",
     "editor",
     "browser",
+    "docker",
     "gmai",
     "recycle",
     "settings",
@@ -3311,6 +3326,16 @@
       ...SOLID_WALLPAPERS.map((item) => item.id),
       ...(customWallpaper ? ["custom"] : [])
     ];
+    const storedDockApps = Array.isArray(stored.dockApps)
+      ? normalizeDockApps(stored.dockApps)
+      : normalizeDockApps();
+    if (Array.isArray(stored.dockApps) &&
+        !stored.dockerAppMigrated &&
+        !storedDockApps.includes("docker")) {
+      const settingsIndex = storedDockApps.indexOf("settings");
+      if (settingsIndex >= 0) storedDockApps.splice(settingsIndex, 0, "docker");
+      else storedDockApps.push("docker");
+    }
     state.prefs = {
       wallpaper: wallpaperIds.includes(stored.wallpaper)
         ? stored.wallpaper
@@ -3328,7 +3353,8 @@
       terminalFontSize: Number.isFinite(Number(stored.terminalFontSize))
         ? Math.min(24, Math.max(9, Number(stored.terminalFontSize)))
         : 12.5,
-      dockApps: normalizeDockApps(stored.dockApps),
+      dockApps: storedDockApps,
+      dockerAppMigrated: true,
       recentApps: Array.isArray(stored.recentApps)
         ? [...new Set(stored.recentApps.map(String))]
             .filter((appId) => APP_MAP.has(appId))
@@ -4096,8 +4122,22 @@
   function defaultRect(app) {
     const [width, height] = app.defaultSize || [760, 520];
     const offset = (state.windows.size % 6) * 26;
+    let minX = 24;
+    if (state.prefs.showIcons !== false && state.root) {
+      const iconGroups = [...state.root.querySelectorAll(".od-icon-group")];
+      const iconsRight = iconGroups.reduce(
+        (right, group) => Math.max(right, group.getBoundingClientRect().right),
+        0
+      );
+      if (iconsRight > 0) {
+        minX = Math.min(
+          iconsRight + 14,
+          Math.max(24, window.innerWidth - Math.min(width, window.innerWidth - 16) - 8)
+        );
+      }
+    }
     return clampRect({
-      x: Math.max(24, (window.innerWidth - width) / 2 + offset - 40),
+      x: Math.max(minX, (window.innerWidth - width) / 2 + offset - 40),
       y: Math.max(68, (window.innerHeight - height) / 2 - 20 + offset - 20),
       w: width,
       h: height
@@ -8364,6 +8404,7 @@
     if (win.appId === "terminal") return mountTerminal(win, options);
     if (win.appId === "sysmonitor") return mountTaskManager(win, options);
     if (win.appId === "editor") return mountEditor(win, options);
+    if (win.appId === "docker") return mountDocker(win, options);
     if (win.appId === "settings") return mountSettings(win, options);
     if (win.appId === "store") return mountAppCenter(win, options);
     if (win.appId === "gmai") return mountAiAssistant(win, options);
@@ -10317,14 +10358,16 @@
           </div>
         </div>
         <div class="te-terminal-install-banner" data-od-terminal-install role="status" aria-live="polite" hidden></div>
-        <div class="od-terminal-host"></div>
+        <div class="od-terminal-body">
+          <div class="od-terminal-host"></div>
+          <div class="te-terminal-drawer" id="od-terminal-drawer-${attr(paneId)}" data-od-terminal-drawer role="dialog" aria-label="${attr(t("终端命令", "Terminal commands"))}" hidden></div>
+        </div>
         <div class="od-terminal-status">
           <span class="od-terminal-status-dot"></span><span class="od-terminal-status-text">${escapeHtml(t("正在连接…", "Connecting…"))}</span>
           <span class="od-terminal-integration" data-od-terminal-integration hidden></span>
           <span class="od-terminal-status-hint">${t("右键：有选区时复制，否则粘贴", "Right-click: copy selection or paste")}</span>
         </div>
         <div class="te-terminal-suggestion-popover" id="od-terminal-suggestions-${attr(paneId)}" data-od-terminal-suggestions role="listbox" hidden></div>
-        <div class="te-terminal-drawer" id="od-terminal-drawer-${attr(paneId)}" data-od-terminal-drawer role="dialog" aria-label="${attr(t("终端命令", "Terminal commands"))}" hidden></div>
       </div>`;
     const host = win.body.querySelector(".od-terminal-host");
     const statusText = win.body.querySelector(".od-terminal-status-text");
@@ -12545,12 +12588,12 @@
           </div>
           <aside class="od-editor-diff-slot" id="od-editor-diff-${attr(win.id)}" data-od-editor-diff aria-label="${attr(t("只读文本差异", "Read-only text diff"))}" hidden></aside>
           <aside class="od-editor-merge-slot" id="od-editor-merge-${attr(win.id)}" data-od-editor-merge aria-label="${attr(t("三方合并", "Three-way merge"))}" hidden></aside>
+          <aside class="te-editor-outline" id="od-editor-outline-${attr(win.id)}" data-od-editor-outline aria-label="${attr(t("文档大纲", "Document outline"))}" hidden></aside>
         </div>
         <div class="od-editor-status">
           <span data-od-editor-status></span>
           <span class="od-editor-meta"><span data-od-editor-cursor>L1 C1</span> · <span data-od-editor-encoding-label>UTF-8</span> · <span data-od-editor-newline-label>LF</span> · <span data-od-editor-linecount>1 ${t("行", "line")}</span></span>
         </div>
-        <aside class="te-editor-outline" id="od-editor-outline-${attr(win.id)}" data-od-editor-outline aria-label="${attr(t("文档大纲", "Document outline"))}" hidden></aside>
       </div>`;
     const pathInput = win.body.querySelector(".od-editor-path");
     const textarea = win.body.querySelector(".od-editor-text");
@@ -15211,6 +15254,78 @@
     });
   }
 
+  function createSystemPanelContext(win, extra = {}) {
+    const machine = state.machine || {};
+    return {
+      api: api(),
+      t,
+      icon,
+      notify,
+      machineId: String(win.machineId || state.machineId),
+      machine,
+      formatBytes,
+      formatDateTime,
+      escapeHtml,
+      attr,
+      confirm: (message) => odConfirm(message),
+      openContainerTerminal: (info) => openApp("terminal", {
+        newWindow: true,
+        containerId: String(info?.containerId || ""),
+        containerName: String(info?.containerName || info?.containerId || ""),
+        title: t(
+          `容器 ${String(info?.containerName || info?.containerId || "").slice(0, 32)}`,
+          `Container ${String(info?.containerName || info?.containerId || "").slice(0, 32)}`
+        )
+      }),
+      openContainerTerminals: (items) => {
+        const normalized = normalizeContainerTerminals(items);
+        if (!normalized.length) {
+          notify(
+            t("请选择至少一个有效容器", "Select at least one valid container"),
+            "warning"
+          );
+          return;
+        }
+        if (Array.isArray(items) && items.length > normalized.length) {
+          notify(
+            t("已忽略无效、重复或超额的容器，最多同时打开 12 个容器终端", "Invalid, duplicate or excess containers were skipped; up to 12 container terminals open at once"),
+            "warning"
+          );
+        }
+        openApp("terminal", {
+          newWindow: true,
+          containerTerminals: normalized,
+          title: t("容器终端", "Container terminals")
+        });
+      },
+      isCurrent: () =>
+        state.windows.get(win.id) === win &&
+        String(win.machineId || state.machineId) === String(state.machineId),
+      ...extra
+    };
+  }
+
+  function mountDocker(win) {
+    win.body.innerHTML = `<div class="od-docker-app"><div class="od-docker-host" data-od-system-panel="docker"></div></div>`;
+    const host = win.body.querySelector("[data-od-system-panel]");
+    if (!host || !window.OrbitDesktopSystem?.mountPanel) {
+      win.body.innerHTML = `<div class="od-app-error">${icon("warning", 26)}<strong>${escapeHtml(t("Docker 管理模块不可用", "Docker management module unavailable"))}</strong><span>${escapeHtml(t("请重新构建并启动 OrbitDesk。", "Rebuild and restart OrbitDesk."))}</span></div>`;
+      return;
+    }
+    const cleanup = window.OrbitDesktopSystem.mountPanel(
+      win,
+      host,
+      createSystemPanelContext(win, { tab: "services", dockerOnly: true })
+    );
+    win.data.systemPanelCleanup = cleanup;
+    win.cleanup.push(() => {
+      try {
+        cleanup?.();
+      } catch {}
+      win.data.systemPanelCleanup = null;
+    });
+  }
+
   function mountSettings(win, options = {}) {
     const settingsTabs = [
       { id: "desktop", icon: "palette", zh: "桌面与个性化", en: "Desktop" },
@@ -17370,6 +17485,11 @@
     const renderModels = () => {
       const provider = win.data.providers.find((item) => String(item.id) === String(win.data.providerId));
       const models = Array.isArray(provider?.models) ? provider.models : [];
+      modelSelect.disabled = !models.length;
+      if (!models.length) {
+        modelSelect.innerHTML = `<option value="">${t("未选择模型", "No model selected")}</option>`;
+        return;
+      }
       modelSelect.innerHTML = models.map((model) => {
         const id = String(model.model_id || model.id || model.value || "");
         const name = String(model.model_name || model.name || id);
@@ -17388,7 +17508,9 @@
         win.data.providers = providers.filter((item) => Number(item.enable) === 1);
         if (!win.data.providers.length) {
           providerSelect.innerHTML = `<option value="">${t("未启用模型", "No enabled model")}</option>`;
-          modelSelect.innerHTML = "";
+          providerSelect.disabled = true;
+          modelSelect.disabled = true;
+          modelSelect.innerHTML = `<option value="">${t("未选择模型", "No model selected")}</option>`;
           renderMessages();
           updateSessionToolbar();
           return;
@@ -17402,6 +17524,8 @@
           `<option value="${attr(provider.id)}">${escapeHtml(provider.name || provider.provider || provider.id)}</option>`
         ).join("");
         providerSelect.value = win.data.providerId;
+        providerSelect.disabled = false;
+        modelSelect.disabled = false;
         const models = Array.isArray(selectedProvider.models) ? selectedProvider.models : [];
         const storedModel = models.find((model) =>
           String(model.model_id || model.id || model.value || "") === String(win.data.model)
@@ -17419,7 +17543,9 @@
       } catch (error) {
         if (stillCurrent()) {
           providerSelect.innerHTML = `<option value="">${t("模型配置读取失败", "Unable to load models")}</option>`;
-          modelSelect.innerHTML = "";
+          providerSelect.disabled = true;
+          modelSelect.disabled = true;
+          modelSelect.innerHTML = `<option value="">${t("未选择模型", "No model selected")}</option>`;
           notify(error?.message || t("无法读取模型配置", "Unable to load models"), "error");
           renderMessages();
           updateSessionToolbar();

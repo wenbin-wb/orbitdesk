@@ -58,6 +58,7 @@
     power: '<path d="M12 3v9M6.7 6.7a8 8 0 1 0 10.6 0"/>',
     sliders: '<path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
     package: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4.5 7.5 7.5 4 7.5-4M12 11.5V21"/>',
+    docker: '<path d="M3 12h18v4a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4v-4Z"/><path d="M7 12V9h3v3M11 12V9h3v3M15 12V9h3v3M11 9V6h3v3"/><path d="M21 11c1 0 1.7.5 2 1.5"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     downloadCloud: '<path d="M7 18a5 5 0 0 1-.6-9.9A7 7 0 0 1 19.5 10 4 4 0 0 1 19 18H7Z"/><path d="M12 11v7M9 15l3 3 3-3"/>',
     bell: '<path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/>',

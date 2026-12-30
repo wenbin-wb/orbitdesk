@@ -268,6 +268,44 @@ async function main() {
       return true;
     })()`);
 
+    const screenshotDir = String(process.env.ORBITDESK_SMOKE_SCREENSHOTS || "").trim();
+    const capture = async (name) => {
+      if (!screenshotDir) return;
+      fs.mkdirSync(screenshotDir, { recursive: true });
+      const response = await send("Page.captureScreenshot", { format: "png" });
+      const data = response?.result?.data;
+      if (data) {
+        fs.writeFileSync(
+          path.join(screenshotDir, `${name}.png`),
+          Buffer.from(data, "base64")
+        );
+      }
+    };
+    const soloShot = async (name, selector) => {
+      if (!screenshotDir) return;
+      await evaluate(`((selector) => {
+        window.__smokeSoloHidden = [];
+        if (!selector) return true;
+        const target = document.querySelector(selector);
+        if (!target) return true;
+        for (const win of document.querySelectorAll(".od-window")) {
+          if (win === target) continue;
+          window.__smokeSoloHidden.push([win, win.style.visibility]);
+          win.style.visibility = "hidden";
+        }
+        target.style.visibility = "";
+        return true;
+      })(${JSON.stringify(selector || "")})`);
+      await capture(name);
+      await evaluate(`(() => {
+        for (const [win, value] of window.__smokeSoloHidden || []) {
+          win.style.visibility = value;
+        }
+        delete window.__smokeSoloHidden;
+        return true;
+      })()`);
+    };
+
     const waitFor = async (expression, timeoutMs = 10000) => {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
@@ -595,6 +633,7 @@ async function main() {
     await click('[data-action="navigate"][data-view="servers"]');
     await waitForText(/星轨测试节点/);
     await waitForText(/磁盘 · 2 盘/);
+    await capture("30-classic-fleet");
     await evaluate(`(() => {
       const trigger = document.querySelector('[data-disk-trigger]');
       trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
@@ -602,8 +641,11 @@ async function main() {
     })()`);
     await waitFor("Boolean(document.querySelector('#disk-tooltip') && !document.querySelector('#disk-tooltip').hidden)");
     assert.match(await evaluate("document.querySelector('#disk-tooltip').innerText"), /\/data/);
+    await capture("31-classic-disk-tooltip");
     await click('[data-action="show-disk-details"]');
     await waitFor("Boolean(document.querySelector('.disk-detail-list'))");
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    await capture("32-classic-disk-modal");
     assert.match(await text(), /\/data/);
     await click('[data-action="close-modal"]');
     await waitFor("document.querySelector('[data-action=\"open-desktop\"]')?.disabled === false");
@@ -611,6 +653,7 @@ async function main() {
     await waitFor("Boolean(document.querySelector('#desktop-root.od-desktop'))");
     await waitFor("document.querySelectorAll('[data-od-icon]').length >= 8");
     await waitFor("document.querySelectorAll('[data-od-dock-app]').length >= 6");
+    await capture("01-desktop");
     await evaluate(`(() => {
       const trigger = document.querySelector('[data-od-notification-open]');
       trigger.focus();
@@ -639,6 +682,7 @@ async function main() {
     await pressKey("Enter");
     await waitFor("Boolean(document.querySelector('.od-window[data-app-id=\"settings\"] .od-settings-app'))");
     await waitFor("document.activeElement?.classList.contains('od-window')");
+    await soloShot("02-desktop-settings-desktop", '.od-window[data-app-id="settings"]');
     await click('[data-od-wallpaper-choice="dusk"]');
     await waitFor("document.querySelector('#desktop-root')?.dataset.wallpaper === 'dusk'");
     await click('[data-od-pref-reduce-motion]');
@@ -651,6 +695,7 @@ async function main() {
     })()`);
     await waitFor("document.querySelector('[data-od-launcher]')?.hidden === false");
     await waitFor("document.activeElement?.matches('[data-od-launcher-input]')");
+    await capture("03-desktop-launcher");
     assert.match(await evaluate("document.querySelector('.od-launcher-footer')?.innerText || ''"), /选择/);
     assert.match(await evaluate("document.querySelector('.od-launcher-footer')?.innerText || ''"), /打开/);
     assert.match(await evaluate("document.querySelector('.od-launcher-footer')?.innerText || ''"), /关闭/);
@@ -715,6 +760,7 @@ async function main() {
     }
     await waitFor("Boolean(document.querySelector('.od-window[data-app-id=\"recycle\"] .od-recycle-app'))");
     await waitFor("Boolean(document.querySelector('.od-recycle-empty'))");
+    await soloShot("04-desktop-recycle", '.od-window[data-app-id="recycle"]');
     await waitFor("Boolean(document.querySelector('.od-window[data-app-id=\"editor\"] .od-editor-lines'))");
     const editorInitial = await evaluate(`(() => {
       const win = document.querySelector('.od-window[data-app-id="editor"]');
@@ -757,6 +803,7 @@ async function main() {
     })()`);
     await click('[data-od-editor-outline-toggle]');
     await waitFor("document.querySelector('[data-od-editor-outline]')?.hidden === false");
+    await soloShot("05-desktop-editor-outline", '.od-window[data-app-id="editor"]');
     await waitFor("document.querySelectorAll('[data-od-editor-outline] [data-od-editor-outline-line]').length === 2");
     const editorOutlineLabels = await evaluate(
       "[...document.querySelectorAll('[data-od-editor-outline] [data-od-editor-outline-line]')].map((item) => item.textContent.trim())"
@@ -768,6 +815,7 @@ async function main() {
     await click('[data-od-editor-find-toggle]');
     await waitFor("document.querySelector('[data-od-editor-find]')?.hidden === false");
     await waitFor("document.activeElement?.matches('[data-od-editor-find-query]')");
+    await soloShot("06-desktop-editor-find", '.od-window[data-app-id="editor"]');
     await setValue('[data-od-editor-regex]', true);
     await setValue('[data-od-editor-find-query]', "^#{1,2}\\s+.+$");
     await waitFor("document.querySelector('[data-od-editor-find-count]')?.textContent === '1 / 2'");
@@ -861,6 +909,7 @@ async function main() {
       return { ok: true, count: cards.length };
     })()`);
     assert.equal(appCenterLayout.ok, true, JSON.stringify(appCenterLayout));
+    await soloShot("07-desktop-app-center", '.od-window[data-app-id="store"]');
     await click('[data-od-app-pin="terminal"]');
     await waitFor("!document.querySelector('[data-od-dock-app=\"terminal\"]')");
     await click('[data-od-app-pin="terminal"]');
@@ -1286,6 +1335,7 @@ async function main() {
       await click('[data-od-dock-app="terminal"]');
       await waitFor("Boolean(document.querySelector('.od-window[data-app-id=\"terminal\"] .od-terminal-wrap'))");
       await waitFor("document.querySelectorAll('[data-od-terminal-tab]').length === 1");
+      await soloShot("08-desktop-terminal", '.od-window[data-app-id="terminal"]');
       await click('[data-od-terminal-tab-add]');
       await waitFor("document.querySelectorAll('[data-od-terminal-tab]').length === 2");
       await waitFor("document.querySelectorAll('.od-terminal-pane:not([hidden])').length === 1");
@@ -1307,6 +1357,7 @@ async function main() {
           document.querySelectorAll('[data-od-terminal-insert]').length === 2;
       })()`);
       await waitFor("document.activeElement?.matches('[data-od-terminal-drawer-search]')");
+      await soloShot("09-desktop-terminal-drawer", '.od-window[data-app-id="terminal"]');
       assert.match(
         await evaluate("document.querySelector('[data-od-terminal-drawer-list]')?.innerText || ''"),
         /uptime/
@@ -1488,11 +1539,13 @@ async function main() {
     try {
       await click('[data-od-dock-app="files"]');
       await waitFor("Boolean(document.querySelector('.od-window[data-app-id=\"files\"] [data-tf-row=\"/root/smoke-notes.txt\"]'))");
+      await soloShot("10-desktop-files", '.od-window[data-app-id="files"]');
       await click('[data-tf-row="/root/smoke-notes.txt"] [data-tf-input="select-row"]');
       await waitFor("Boolean(document.querySelector('.od-window[data-app-id=\"files\"] [data-tf-action=\"send-ai\"]'))");
       await click('.od-window[data-app-id="files"] [data-tf-action="send-ai"]');
       await waitFor("Boolean(document.querySelector('.od-window[data-app-id=\"gmai\"] .od-ai-app'))");
       await waitFor("document.querySelector('.od-window[data-app-id=\"gmai\"] [data-od-ai-context-bar]')?.hidden === false");
+      await soloShot("11-desktop-ai", '.od-window[data-app-id="gmai"]');
       const aiContextState = await evaluate(`(() => {
         const win = [...window.OrbitDesktop.state.windows.values()]
           .find((item) => item.appId === "gmai");
@@ -2503,12 +2556,14 @@ async function main() {
       return true;
     })()`);
     await waitForText(/诊断通过/);
+    await soloShot("12-settings-network", '.od-window[data-app-id="settings"]');
     await click('[data-od-settings-tab="overview"]');
     await waitForText(/系统概览/);
     await waitForText(/NVIDIA A10/);
     assert.match(await text(), /Load Average/);
     assert.match(await text(), /温度 62°C/);
     assert.match(await text(), /风扇 45%/);
+    await soloShot("13-settings-overview", '.od-window[data-app-id="settings"]');
     await click('[data-od-settings-tab="storage"]');
     await waitForText(/存储与交换/);
     await waitForText(/\/mnt\/data/);
@@ -2518,15 +2573,18 @@ async function main() {
     await waitForText(/crypt-root/);
     assert.match(await text(), /LVM/);
     assert.match(await text(), /LUKS/);
+    await soloShot("14-settings-storage", '.od-window[data-app-id="settings"]');
     await click('[data-od-settings-tab="network"]');
     await waitForText(/网络配置写入与回滚/);
     await waitForText(/Netplan/);
     await waitForText(/VLAN 接口/);
     await waitForText(/eth0\.10/);
+    await soloShot("15-settings-network-config", '.od-window[data-app-id="settings"]');
     await click('[data-od-settings-tab="time"]');
     await waitForText(/时间与时区/);
     await waitForText(/Asia\/Shanghai/);
     assert.match(await text(), /已同步/);
+    await soloShot("16-settings-time", '.od-window[data-app-id="settings"]');
     await click('[data-od-settings-tab="logs"]');
     await waitForText(/系统与登录日志/);
     await waitForText(/Failed password for root/);
@@ -2541,6 +2599,7 @@ async function main() {
     await waitForText(/Accepted publickey for root/);
     await click('[data-od-log-action="mask"]');
     await waitFor("document.querySelector('.od-log-rows')?.innerText.includes('[IP]')");
+    await soloShot("17-settings-logs", '.od-window[data-app-id="settings"]');
     await click('[data-od-settings-tab="services"]');
     await waitForText(/服务与端口/);
     await waitForText(/sshd\.service/);
@@ -2549,6 +2608,7 @@ async function main() {
     await waitForText(/orbit-stack/);
     assert.match(await text(), /构建/);
     assert.match(await text(), /重建/);
+    await soloShot("18-settings-services", '.od-window[data-app-id="settings"]');
     await evaluate(`(() => {
       window.__smokeComposeConfirm = window.confirm;
       window.confirm = () => true;
@@ -2581,12 +2641,14 @@ async function main() {
     await click('[data-od-container-logs="abc123"]');
     await waitFor("Boolean(document.querySelector('.od-sys-log-drawer'))");
     await waitForText(/listening on 8080/);
+    await soloShot("19-settings-container-logs", '.od-window[data-app-id="settings"]');
     await pressKey("Escape");
     await waitFor("!document.querySelector('.od-sys-log-drawer')");
     await waitFor("Boolean(document.querySelector('[data-od-container-inspect=\"abc123\"]'))");
     await click('[data-od-container-inspect="abc123"]');
     await waitFor("Boolean(document.querySelector('.od-container-detail-drawer'))");
     await waitForText(/172\.18\.0\.5/);
+    await soloShot("20-settings-container-detail", '.od-window[data-app-id="settings"]');
     await pressKey("Escape");
     await waitFor("!document.querySelector('.od-container-detail-drawer')");
     await evaluate(`(() => {
@@ -2627,12 +2689,24 @@ async function main() {
     await waitFor("Boolean(document.querySelector('[data-od-pref-option=\"windowDisplay\"]'))");
     await waitFor("Boolean(document.querySelector('[data-od-pref-notification-category=\"transfers\"]'))");
     await waitFor("Boolean(document.querySelector('[data-od-pref-mute-machine]'))");
+    await soloShot("21-settings-desktop-tab", '.od-window[data-app-id="settings"]');
+    await evaluate(`(() => {
+      window.OrbitDesktop.openApp("docker", { newWindow: true });
+      return true;
+    })()`);
+    await waitFor("Boolean(document.querySelector('.od-window[data-app-id=\"docker\"] .od-docker-only'))");
+    await waitForText(/Docker 管理/);
+    await soloShot("26-docker-app", '.od-window[data-app-id="docker"]');
+    await click('.od-window[data-app-id="docker"] [data-od-window-action="close"]');
+    await waitFor("!document.querySelector('.od-window[data-app-id=\"docker\"]')");
     await click('[data-od-launch-app="sysmonitor"]');
     await waitForText(/进程列表/);
     await waitFor("Boolean(document.querySelector('[data-od-process-info=\"101\"]'))");
+    await soloShot("22-task-manager", '.od-window[data-app-id="sysmonitor"]');
     await click('[data-od-process-info="101"]');
     await waitFor("Boolean(document.querySelector('.od-process-detail-card'))");
     await waitForText(/\/usr\/sbin\/sshd -D/);
+    await soloShot("23-task-manager-detail", '.od-window[data-app-id="sysmonitor"]');
     assert.match(await text(), /RSS/);
     await waitFor("Boolean(document.querySelector('[data-od-process-threads]'))");
     await waitForText(/sshd: worker/);
@@ -2655,6 +2729,7 @@ async function main() {
     await click('[data-od-window-overview]');
     await waitFor("Boolean(document.querySelector('.od-window-overview-panel'))");
     await waitFor("Boolean(document.querySelector('.od-wo-card-main'))");
+    await capture("24-window-overview");
     await click('.od-wo-card-main');
     await waitFor("document.querySelector('[data-od-window-overview-layer]')?.hidden === true");
     await evaluate(`(() => {
@@ -2691,6 +2766,8 @@ async function main() {
     await click('[data-action="open-port-forwards"]');
     await waitFor("Boolean(document.querySelector('#port-forward-root .port-forward-form'))");
     await waitForText(/新建本地端口映射/);
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    await capture("25-port-forwards-modal");
     await click('[data-action="close-modal"]');
     await waitFor("!document.querySelector('#port-forward-root')");
 
@@ -2706,35 +2783,45 @@ async function main() {
     await waitForText(/命令库还是空的/);
     await click('button[data-action="open-command-form"]');
     await waitFor('Boolean(document.querySelector(\'form[data-form="command-form"]\'))');
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    await capture("38-modal-command-form");
     await setField("form[data-form=\"command-form\"]", "name", "磁盘体检");
     await setField("form[data-form=\"command-form\"]", "content", "df -h");
     await setField("form[data-form=\"command-form\"]", "description", "查看根分区占用");
     await setField("form[data-form=\"command-form\"]", "tags", "巡检,磁盘");
     await click('button[form="command-form"]');
     await waitForText(/磁盘体检/);
+    await capture("33-classic-commands");
 
     await click('[data-action="navigate"][data-view="batch"]');
     await waitForText(/还没有批量任务/);
     await click('button[data-action="open-task-form"]');
     await waitFor('Boolean(document.querySelector(\'form[data-form="task-form"]\'))');
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    await capture("39-modal-task-form");
     await setField("form[data-form=\"task-form\"]", "name", "每日巡检");
     await setField("form[data-form=\"task-form\"]", "content", "uptime");
     await setField("form[data-form=\"task-form\"]", "concurrency", "2");
     await click('form[data-form="task-form"] input[name="machineIds"]');
     await click('button[form="task-form"]');
     await waitForText(/每日巡检/);
+    await capture("34-classic-batch");
     await click('button[data-action="view-task"]');
     await waitForText(/执行内容/);
+    await capture("35-classic-task-detail");
     await click('button[data-action="close-modal"]');
 
     await click('[data-action="navigate"][data-view="ai"]');
     await waitForText(/还没有模型配置/);
     await click('button[data-action="open-provider-form"]');
     await waitFor('Boolean(document.querySelector(\'form[data-form="provider-form"]\'))');
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    await capture("40-modal-provider-form");
     await setField("form[data-form=\"provider-form\"]", "name", "Local Demo Model");
     await setField("form[data-form=\"provider-form\"]", "api_key", "sk-smoke-secret-key");
     await click('button[form="provider-form"]');
     await waitForText(/Local Demo Model/);
+    await capture("36-classic-ai");
     const protectedData = fs.readFileSync(dataFile, "utf8");
     assert.equal(protectedData.includes("sk-smoke-secret-key"), false);
     assert.match(protectedData, /api_key_enc/);
@@ -2754,6 +2841,8 @@ async function main() {
     await click('[data-action="navigate"][data-view="settings"]');
     await waitForText(/工作区设置/);
     await waitFor("Boolean(document.querySelector('#components-center .components-header'))");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await capture("37-classic-settings");
     const componentStatus = await evaluate("window.orbit.components.getStatus()");
     assert.equal(componentStatus.ok, true);
     assert.equal(componentStatus.components.filter((item) => item.key).length, 7);

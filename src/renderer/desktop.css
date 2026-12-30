@@ -2467,6 +2467,17 @@ body.is-dock-dragging {
   overflow: hidden;
 }
 
+.od-terminal-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.od-terminal-body .od-terminal-host {
+  flex: 1;
+}
+
 .od-terminal-tabs {
   display: flex;
   align-items: center;
@@ -3459,6 +3470,7 @@ body.is-dock-dragging {
 }
 
 .od-editor-main {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;

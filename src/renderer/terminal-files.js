@@ -3375,7 +3375,7 @@
 
   function renderBreadcrumbs() {
     return breadcrumbSegments(state.currentPath).map((segment, index, list) => `
-      ${index > 0 ? `<span class="tfiles-crumb-sep">/</span>` : ""}
+      ${index > 1 ? `<span class="tfiles-crumb-sep">/</span>` : ""}
       <button type="button" class="tfiles-crumb ${index === list.length - 1 ? "is-current" : ""}" data-tf-action="crumb" data-path="${attr(segment.path)}" ${index === list.length - 1 ? 'aria-current="location"' : ""}>${escapeHtml(segment.label)}</button>
     `).join("");
   }

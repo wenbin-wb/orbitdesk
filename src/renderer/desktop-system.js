@@ -5783,6 +5783,7 @@
   }
 
   function mountServices(win, host, context) {
+    const dockerOnly = context.dockerOnly === true;
     const store = win.data.systemCenter || (win.data.systemCenter = {});
     store.serviceFilter = store.serviceFilter || "";
     store.serviceActionBusy = store.serviceActionBusy || "";
@@ -8826,13 +8827,27 @@
       const composeBatchBusy = Boolean(store.composeBatchBusy);
       const listeners = store.network?.data?.listeners || [];
       const visibleRunning = filteredRunning();
+      const runningContainerCount = containers.filter((item) => /^up\b/i.test(item.status || "")).length;
+      const summaryMarkup = dockerOnly
+        ? `<div class="od-sys-summary-grid od-docker-summary-grid">
+          <article><span>${icon("package", 14)} 容器总数</span><strong>${containers.length}</strong><small>${docker.available ? `${runningContainerCount} 个运行中` : (docker.error ? "Docker 不可访问" : "未安装或无权限")}</small></article>
+          <article><span>${icon("activity", 14)} 运行中容器</span><strong>${runningContainerCount}</strong><small>${docker.available ? "docker ps" : "Docker 不可用"}</small></article>
+          <article><span>${icon("layers", 14)} Compose 项目</span><strong>${composeProjects.length}</strong><small>${compose.available ? "Compose 可用" : "Compose 不可用"}</small></article>
+          <article><span>${icon("servers", 14)} 监听端口</span><strong>${listeners.length}</strong><small>TCP / UDP</small></article>
+        </div>`
+        : `<div class="od-sys-summary-grid">
+          <article><span>${icon("warning", 14)} 失败服务</span><strong>${failed.length}</strong><small>${failed.length ? "需要立即关注" : "全部正常"}</small></article>
+          <article><span>${icon("servers", 14)} 运行服务</span><strong>${running.length}</strong><small>${data.systemdAvailable ? "systemd" : "未检测到 systemd"}</small></article>
+          <article><span>${icon("package", 14)} Docker 容器</span><strong>${containers.length}</strong><small>${docker.available ? `Docker 可用${composeProjects.length ? ` · ${composeProjects.length} 个 Compose 项目` : ""}` : (docker.error ? "Docker 不可访问" : "未安装或无权限")}</small></article>
+          <article><span>${icon("activity", 14)} 监听端口</span><strong>${listeners.length}</strong><small>TCP / UDP</small></article>
+        </div>`;
 
-      host.innerHTML = `<div class="od-sys-panel od-services-panel">
+      host.innerHTML = `<div class="od-sys-panel od-services-panel${dockerOnly ? " od-docker-only" : ""}">
         <header class="od-sys-header">
           <div>
-            <span class="od-pane-eyebrow">SERVICES & PORTS</span>
-            <h3>服务与端口</h3>
-            <p>查看 systemd 运行/失败服务、Docker 容器与远程监听端口，快速定位“端口在哪、由哪个服务占用”。</p>
+            <span class="od-pane-eyebrow">${dockerOnly ? "DOCKER" : "SERVICES & PORTS"}</span>
+            <h3>${dockerOnly ? "Docker 管理" : "服务与端口"}</h3>
+            <p>${dockerOnly ? "管理容器、Compose 项目、日志、快照与计划任务，全部通过当前节点的 SSH 连接执行。" : "查看 systemd 运行/失败服务、Docker 容器与远程监听端口，快速定位“端口在哪、由哪个服务占用”。"}</p>
           </div>
           <div class="od-sys-header-actions">
             <button class="od-btn od-btn-secondary od-btn-sm ${entry.refreshing ? "is-busy" : ""}" type="button" data-od-sys-action="refresh-services" ${entry.refreshing ? "disabled" : ""}>${icon("refresh", 12)} ${entry.refreshing ? "刷新中…" : "刷新"}</button>
@@ -8846,12 +8861,7 @@
         ${store.composeBatchResult ? `<div class="od-sys-inline-success">${icon("check", 13)} ${escapeHtml(store.composeBatchResult)}</div>` : ""}
         ${store.containerBatchError ? `<div class="od-sys-inline-warning is-error">${icon("warning", 13)} ${escapeHtml(store.containerBatchError)}</div>` : ""}
         ${store.containerBatchResult ? `<div class="od-sys-inline-success">${icon("check", 13)} ${escapeHtml(store.containerBatchResult)}</div>` : ""}
-        <div class="od-sys-summary-grid">
-          <article><span>${icon("warning", 14)} 失败服务</span><strong>${failed.length}</strong><small>${failed.length ? "需要立即关注" : "全部正常"}</small></article>
-          <article><span>${icon("servers", 14)} 运行服务</span><strong>${running.length}</strong><small>${data.systemdAvailable ? "systemd" : "未检测到 systemd"}</small></article>
-          <article><span>${icon("package", 14)} Docker 容器</span><strong>${containers.length}</strong><small>${docker.available ? `Docker 可用${composeProjects.length ? ` · ${composeProjects.length} 个 Compose 项目` : ""}` : (docker.error ? "Docker 不可访问" : "未安装或无权限")}</small></article>
-          <article><span>${icon("activity", 14)} 监听端口</span><strong>${listeners.length}</strong><small>TCP / UDP</small></article>
-        </div>
+        ${summaryMarkup}
         ${failed.length ? `<section class="od-sys-section od-failed-services">
           <div class="od-sys-section-head"><div><strong>${icon("warning", 13)} 失败服务</strong><small>来自 systemctl --failed</small></div></div>
           <div class="od-sys-list">${failed.map((item) => `<div class="od-service-item is-error">
@@ -8861,7 +8871,7 @@
             ${serviceActionButtons(item, true)}
           </div>`).join("")}</div>
         </section>` : ""}
-        <section class="od-sys-section">
+        <section class="od-sys-section od-services-running">
           <div class="od-sys-section-head">
             <div><strong>运行中的系统服务</strong><small><span data-od-service-count>${visibleRunning.length} 个</span> · ${data.systemdAvailable ? "systemd" : "当前系统未使用 systemd"}</small></div>
             <label class="od-sys-search">${icon("search", 12)}<input type="search" data-od-service-filter value="${attr(store.serviceFilter || "")}" placeholder="筛选服务名或描述" autocomplete="off"></label>
@@ -8873,7 +8883,7 @@
               : `<tr><td colspan="5" class="od-sys-table-empty">没有匹配的运行服务</td></tr>`}</tbody>
           </table></div>
         </section>
-        <section class="od-sys-section">
+        <section class="od-sys-section od-docker-containers">
           <div class="od-sys-section-head"><div><strong>Docker 容器</strong><small>${docker.available ? `${containers.length} 个容器` : "docker ps"}</small></div></div>
           ${!docker.available
             ? `<div class="od-sys-empty">${icon("package", 22)}<strong>${escapeHtml(docker.error ? "Docker 当前不可访问" : "未检测到 Docker")}</strong><span>${escapeHtml(docker.error || "远端未安装 docker，或当前用户不在 docker 用户组中。")}</span></div>`
@@ -8906,7 +8916,7 @@
                 }).join("")}</div>`
               : `<div class="od-sys-empty">${icon("package", 22)}<strong>当前没有运行中的 Docker 容器</strong></div>`}
         </section>
-        <section class="od-sys-section">
+        <section class="od-sys-section od-compose-projects">
           <div class="od-sys-section-head"><div><strong>${icon("layers", 13)} Docker Compose 项目</strong><small>${compose.available ? `${composeProjects.length} 个项目` : "docker compose ls"}</small></div></div>
           ${!compose.available
             ? `<div class="od-sys-empty">${icon("layers", 22)}<strong>${escapeHtml(compose.error || "未检测到 Docker Compose")}</strong><span>远端未安装 Compose 插件或 docker-compose，或 Docker 当前不可访问。</span></div>`
@@ -8941,7 +8951,7 @@
             <small>${escapeHtml(t("本地持久化调度 · 启停 / 立即运行 / 历史", "Persisted locally · toggle / run now / history"))}</small>
           </div>
         </section>
-        <section class="od-sys-section">
+        <section class="od-sys-section od-listeners-section">
           <div class="od-sys-section-head"><div><strong>监听端口</strong><small>${listeners.length} 个监听项</small></div></div>
           ${listeners.length ? `<div class="od-sys-table-wrap"><table class="od-sys-table">
             <thead><tr><th>端口</th><th>协议</th><th>监听地址</th><th>进程</th></tr></thead>
