@@ -93,6 +93,9 @@ test("build scripts expose macOS, Windows, Linux and all-platform packaging", ()
   assert.match(release, /Clean up macOS signing material/);
   assert.match(release, /security delete-keychain build\.keychain/);
   assert.match(release, /actions\/download-artifact@v7/);
+  assert.match(release, /body_path: build\/RELEASE_NOTES\.md/);
+  assert.match(release, /generate_release_notes: false/);
+  assert.match(read("CHANGELOG.md"), /### Fixed/);
   assert.match(release, /build\/OrbitDesk-\*\.tar\.gz/);
   assert.match(release, /build\/OrbitDesk-\*\.deb/);
   assert.match(release, /build\/OrbitDesk-\*\.AppImage/);

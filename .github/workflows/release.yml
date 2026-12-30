@@ -178,11 +178,41 @@ jobs:
         run: |
           find build -maxdepth 1 -type f -name 'OrbitDesk-*' | sort | xargs shasum -a 256 > build/SHA256SUMS.txt
 
+      - name: Prepare release notes from changelog
+        env:
+          ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const version = String(process.env.ORBITDESK_VERSION || "").trim();
+          const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
+          const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const pattern = new RegExp(
+            `^## \\[${escaped}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))`,
+            "m"
+          );
+          const match = changelog.match(pattern);
+          if (!match) {
+            throw new Error(`CHANGELOG.md 未找到版本 ${version} 的条目`);
+          }
+          const body = [
+            `## OrbitDesk ${version}`,
+            "",
+            match[1].trim(),
+            "",
+            `**Full Changelog**: https://github.com/wenbin-wb/orbitdesk/compare/${version}...${version}`,
+            ""
+          ].join("\n");
+          fs.writeFileSync("build/RELEASE_NOTES.md", body);
+          NODE
+          test -s build/RELEASE_NOTES.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
-          generate_release_notes: true
+          body_path: build/RELEASE_NOTES.md
+          generate_release_notes: false
           files: |
             build/OrbitDesk-*.dmg
             build/OrbitDesk-*.zip

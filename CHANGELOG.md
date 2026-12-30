@@ -2,7 +2,7 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构，当前版本为 `1.0.0` 正式版。
 
-## [1.0.0] - 2026-12-29
+## [1.0.0] - 2026-12-30
 
 ### Added
 
@@ -20,6 +20,10 @@
 - 服务器浏览器与端口转发：内置代理浏览器、本机 Chrome 模式、SSH SOCKS 与本地端口转发。
 - 应用中心：内置桌面应用管理、离线组件校验、签名信任与自定义快捷方式。
 - 外部应用打开与回写：WPS/Office/文本编辑/浏览器打开、本机修改检测、分块上传、断点续传与原子提交。
+- Docker 独立桌面应用：容器启动/停止/重启、Compose 项目生命周期、日志与详情、快照回滚和计划任务。
+- 终端公共核心：工作台终端与桌面终端统一 xterm 配置、主题、文本提取、剪贴板与 Shell 集成会话控制。
+- 前端公共工具层 `OrbitUtils` 与后端 `src/shared/` 公共层：统一转义、字节/时间格式、远程路径、磁盘规范化、原子写入、`O_NOFOLLOW` 读取、路径边界与脱敏规则。
+- 发布截图回归：`npm run smoke` 支持 `ORBITDESK_SMOKE_SCREENSHOTS` 输出关键页面截图，并更新 README 预览图。
 
 ### Changed
 
@@ -30,6 +34,25 @@
 - 统一开源仓库结构，补充 README、功能文档、架构文档、路线图、贡献指南、安全策略、行为准则、第三方声明与 GitHub 工作流。
 - 应用中心卡片改为两行网格布局，操作按钮统一对齐并适配窄窗口。
 - 统一应用界面、文档与仓库元数据中的 OrbitDesk / Orbit AI 命名。
+- 发布产物命名明确区分平台：`windows-x64.zip`、`macos-arm64/x64.dmg|zip`、`linux-x64.tar.gz/.deb/.AppImage`。
+- 工作台与桌面终端统一 Shell 集成注入流程：先关闭回显并通过私有 OSC 标记确认，再隐藏注入脚本并自动恢复 `stty echo`。
+- GitHub Release 正文改为从 `CHANGELOG.md` 对应版本文本生成，不再只输出提交对比链接。
+
+### Fixed
+
+- 修复桌面终端自动安装 Shell 集成时整段脚本被回显到终端、出现大量“莫名其妙命令”的问题。
+- 修复 Windows 顶栏右侧空间不足导致“返回工作台”竖排裁切，以及「此电脑」/任务管理器超长 Docker 挂载路径穿透遮挡问题；容器虚拟挂载点默认折叠并可手动展开。
+- 修复 `desktop-system.js` 三处 `confirmAction` 在缺少确认回调时默认放行的问题，改为 fail-closed，并在异步确认后复检 busy 状态。
+- 修复文件工作台 `contextmenu` 监听泄漏、浮层菜单操作后未关闭、`resetMachine` 残留菜单的问题。
+- 修复桌面 Alt+Tab 反向切换重置会话、窗口缩放取消未恢复初始几何、平台判断来源不一致的问题。
+- 修复端口转发静默轮询重建列表导致焦点/删除确认态丢失，以及 busy 时错误拦截复制地址的问题。
+- 修复终端销毁后 toolbar 更新定时器未清理、`gmStream` 的 `timeoutMs: 0` 未真正禁用超时、编辑器 `$nn` 捕获组语义和分支重叠 ReDoS 检测遗漏。
+- 修复组件安装验包失败时误删旧有效缓存包的问题；缓存改为临时文件校验后原子替换。
+- 修复 `known_hosts` 非原子重写、逗号多主机/CRLF/多密钥类型匹配不完整，以及 Windows 下 `O_NOFOLLOW` 缺失时的符号链接预检。
+- 修复 Windows Store `WindowsApps\python.exe` 占位程序被误检出，以及 `terminal-host` 非 Windows 相对 Python 路径静默回退、direct SSH ready 定时器无法取消、resize 假成功等问题。
+- 修复更新检查相对重定向、不可信域名重定向、`htmlUrl` 仓库前缀校验和总超时；外部链接打开限制严格的仓库路径边界。
+- 修复组件清单读取 TOCTOU、`..foo` 路径边界误判、ISO 日期硬编码中文 locale 及 `formatBytes`/`normalizeDisks`/远程路径在多模块间行为不一致的问题。
+- 修复发布工作流 `inputs.tag` 的 shell 注入风险、硬编码 keychain 密码且无清理、AppImage 工具无校验、artifact action 主版本不一致。
 
 ### Security
 
@@ -40,3 +63,8 @@
 - 本地控制面仅监听回环地址，校验 Host/Origin/Token；渲染器启用严格 CSP 与受控协议。
 - 仓库密码使用 `scrypt` + AES-256-GCM；主机密钥、远程路径、归档条目、外部回写与组件清单均执行边界校验。
 - 高危操作默认需要显式确认，AI 工具调用支持审批、拒绝与审计。
+- 修复 `pinnedHttpGet` 无字节上限缓冲导致的内存风险：增加响应大小限制、Content-Length 预检、IPv6 地址规范化和地址族严格匹配；AI 模型重定向目标域名解析到私网/保留地址时拦截。
+- 流式工具调用遗漏 `index` 时同样执行最大数量上限；模型重定向与知识源下载继续禁止私网、回环及非安全协议。
+- 后端统一 `shellSingleQuote` 默认拒绝 NUL/CR/LF，多行远程脚本显式声明 `allowControlChars`；统一敏感信息占位符为 `[REDACTED]`。
+- 移除误入库的 `src/__pycache__/*.pyc`，`.gitignore`、打包 ignore 与 CI Python 语法检查同步补齐。
+- AppImage 启动项改用相对 `Exec=OrbitDesk %U`，发布工具 AppImage 下载增加 SHA-256 校验。
