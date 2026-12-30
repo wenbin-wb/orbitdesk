@@ -7336,7 +7336,7 @@
             : "");
       }).join("\n");
       const dependencyNote = t(
-        "依赖关系会由本地服务校验并按拓扑顺序执行；被依赖目标未成功时，依赖目标会跳过。",
+        "依赖关系会由应用后台服务校验并按拓扑顺序执行；被依赖目标未成功时，依赖目标会跳过。",
         "Dependencies are validated and executed in topological order by the local service; a dependent target is skipped when its dependency does not succeed."
       );
       const confirmMessage = editingId
@@ -7345,7 +7345,7 @@
             `Update Compose schedule “${label}”?\n\nTargets (declared order):\n${targetLines}\n\n${dependencyNote}\n\nAction: ${payload.action}\nInterval: every ${payload.intervalMinutes} minutes\nRetries: ${payload.maxRetries}\nFailure policy: ${policyLabel}`
           )
         : t(
-            `确定创建 Compose 计划任务“${label}”？\n\n编排目标（声明顺序）：\n${targetLines}\n\n${dependencyNote}\n\n动作：${payload.action}\n频率：每 ${payload.intervalMinutes} 分钟\n失败重试：${payload.maxRetries} 次\n失败策略：${policyLabel}\n\n计划由本地服务执行，仅对已确认在线的节点生效。`,
+            `确定创建 Compose 计划任务“${label}”？\n\n编排目标（声明顺序）：\n${targetLines}\n\n${dependencyNote}\n\n动作：${payload.action}\n频率：每 ${payload.intervalMinutes} 分钟\n失败重试：${payload.maxRetries} 次\n失败策略：${policyLabel}\n\n计划由应用后台服务执行，仅对已确认在线的节点生效。`,
             `Create Compose schedule “${label}”?\n\nTargets (declared order):\n${targetLines}\n\n${dependencyNote}\n\nAction: ${payload.action}\nInterval: every ${payload.intervalMinutes} minutes\nRetries: ${payload.maxRetries}\nFailure policy: ${policyLabel}\n\nThe local service runs the plan only on nodes confirmed online.`
           );
       if (!await confirmAction(confirmMessage)) return;
@@ -8848,7 +8848,7 @@
       const targetEditorMarkup = `<div class="od-compose-schedule-targets" data-od-compose-schedule-targets>
         <div class="od-compose-schedule-targets-head">
           <strong>${icon("layers", 12)} ${escapeHtml(t("编排目标（声明顺序，按依赖拓扑执行）", "Targets (declared order, executed in dependency order)"))}</strong>
-          <small>${escapeHtml(t("首个目标为计划锚点节点；可在每个目标下设置前置依赖，保存后由本地服务按拓扑顺序执行，最多 12 个。", "The first target anchors the plan; set prerequisite dependencies under each target and the local service executes them in topological order, up to 12."))}</small>
+          <small>${escapeHtml(t("首个目标为计划锚点节点；可在每个目标下设置前置依赖，保存后由应用后台服务按拓扑顺序执行，最多 12 个。", "The first target anchors the plan; set prerequisite dependencies under each target and the app service executes them in topological order, up to 12."))}</small>
         </div>
         <div class="od-compose-schedule-target is-primary">
           <span class="od-compose-schedule-target-index">1</span>
@@ -8890,7 +8890,7 @@
         }).join("")}
         <div class="od-compose-schedule-targets-actions">
           <button class="od-btn od-btn-secondary od-btn-sm" type="button" data-od-compose-schedule-target-add ${mutationBusy || formTargets.length >= 12 ? "disabled" : ""}>${icon("plus", 11)} ${escapeHtml(t("添加跨节点目标", "Add cross-node target"))}</button>
-          <small>${escapeHtml(t("跨节点项目名与配置文件路径按 Compose 约定填写，保存时由本地服务严格校验。", "Enter cross-node project names and Compose config paths; the local service validates them strictly when saving."))}</small>
+          <small>${escapeHtml(t("跨节点项目名与配置文件路径按 Compose 约定填写，保存时由应用后台服务严格校验。", "Enter cross-node project names and Compose config paths; the app service validates them strictly when saving."))}</small>
         </div>
       </div>`;
       const importSectionMarkup = drawer.importOpen
@@ -8956,7 +8956,7 @@
                 ${targetEditorMarkup}
                 <div class="od-sys-form-actions">
                   <button class="od-btn od-btn-primary od-btn-sm" type="submit" ${!projects.length || mutationBusy || drawer.loading ? "disabled" : ""}>${icon(editing ? "check" : "plus", 12)} ${escapeHtml(drawer.submitting ? t("保存中…", "Saving…") : editing ? t("保存修改", "Save changes") : t("创建计划", "Create schedule"))}</button>
-                  <span class="od-sys-note">${escapeHtml(t("所有目标的节点、项目、路径与动作均由本地服务严格校验；同一节点上的项目也只能按顺序执行。", "The local service validates every target's node, project, paths, and action; projects on the same node also run in order."))}</span>
+                  <span class="od-sys-note">${escapeHtml(t("所有目标的节点、项目、路径与动作均由应用后台服务严格校验；同一节点上的项目也只能按顺序执行。", "The app service validates every target's node, project, paths, and action; projects on the same node also run in order."))}</span>
                 </div>
               </form>
             </section>
@@ -9011,7 +9011,7 @@
               ${drawer.historyError && history.length ? `<div class="od-sys-inline-warning is-error">${icon("warning", 13)} ${escapeHtml(drawer.historyError)}</div>` : ""}
               ${drawer.historyLoading && history.length ? `<div class="od-compose-schedule-loading"><span class="tfiles-spinner is-small"></span> ${escapeHtml(t("正在刷新运行历史…", "Refreshing run history…"))}</div>` : ""}
             </section>
-            <p class="od-compose-schedule-note">${escapeHtml(t("计划由本地服务调度并持久化，不写入远端 cron。节点离线或尚未确认在线时会跳过并记录失败历史；同一项目操作互斥，失败时按配置有限重试。", "Schedules are persisted and dispatched by the local service without remote cron. Offline or unconfirmed nodes are skipped and logged as failures; project operations are mutex-protected and retry only within the configured limit."))}</p>
+            <p class="od-compose-schedule-note">${escapeHtml(t("计划由应用后台服务调度并持久化，不写入远端 cron。节点离线或尚未确认在线时会跳过并记录失败历史；同一项目操作互斥，失败时按配置有限重试。", "Schedules are persisted and dispatched by the app service without remote cron. Offline or unconfirmed nodes are skipped and logged as failures; project operations are mutex-protected and retry only within the configured limit."))}</p>
           </div>
         </aside>`;
     };

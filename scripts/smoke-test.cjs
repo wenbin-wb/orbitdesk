@@ -2867,11 +2867,11 @@ async function main() {
     await click('[data-action="toggle-auto-refresh"]');
     await waitFor("document.querySelector('[data-action=\"toggle-auto-refresh\"]')?.getAttribute('aria-checked') === 'true'");
     await click('[data-action="toggle-service"]');
-    await waitFor("Boolean(document.querySelector('[data-action=\"confirm-modal\"]')) || document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '启动本地服务'");
+    await waitFor("Boolean(document.querySelector('[data-action=\"confirm-modal\"]')) || document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '启动应用后台服务'");
     if (await evaluate("Boolean(document.querySelector('[data-action=\"confirm-modal\"]'))")) {
       await click('[data-action="confirm-modal"]');
     }
-    await waitFor("document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '启动本地服务'");
+    await waitFor("document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '启动应用后台服务'");
     const pausedState = await evaluate(`(() => {
       const toggle = document.querySelector('[data-action="toggle-auto-refresh"]');
       return {
@@ -2884,7 +2884,7 @@ async function main() {
     assert.equal(pausedState.checked, true);
     assert.equal(pausedState.paused, true);
     await click('[data-action="toggle-service"]');
-    await waitFor("document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '停止本地服务'");
+    await waitFor("document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '停止应用后台服务'");
     await waitFor("document.querySelector('[data-action=\"toggle-auto-refresh\"]')?.getAttribute('aria-checked') === 'true'");
     await click('[data-action="toggle-auto-refresh"]');
     await waitFor("document.querySelector('[data-action=\"toggle-auto-refresh\"]')?.getAttribute('aria-checked') === 'false'");
@@ -2914,11 +2914,11 @@ async function main() {
     assert.equal(vaultDisk.includes("sk-smoke-secret-key"), false);
 
     await click('[data-action="toggle-service"]');
-    await waitFor("Boolean(document.querySelector('[data-action=\"confirm-modal\"]')) || document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '启动本地服务'");
+    await waitFor("Boolean(document.querySelector('[data-action=\"confirm-modal\"]')) || document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '启动应用后台服务'");
     if (await evaluate("Boolean(document.querySelector('[data-action=\"confirm-modal\"]'))")) {
       await click('[data-action="confirm-modal"]');
     }
-    await waitFor("document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '启动本地服务'");
+    await waitFor("document.querySelector('[data-action=\"toggle-service\"]')?.getAttribute('aria-label') === '启动应用后台服务'");
     await click('[data-action="toggle-service"]');
     await waitForText(/工作区已锁定/);
     const lockedBusinessCall = await evaluate(`(async () => {

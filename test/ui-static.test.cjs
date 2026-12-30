@@ -35,7 +35,7 @@ test("settings general controls are wired to refresh, terminal fullscreen and so
   assert.match(appSource, /state\.modal\) return true/);
   assert.match(appSource, /document\.getElementById\("terminal-root"\)/);
   assert.match(appSource, /!shouldDeferBackgroundRender\(\)/);
-  assert.match(appSource, /本地服务已停止，自动刷新已暂停/);
+  assert.match(appSource, /应用后台服务已停止，自动刷新已暂停/);
   assert.match(appSource, /state\.service\.running \? "" : "disabled"/);
   assert.match(terminalSource, /function setFullscreen\(enabled\)/);
   assert.match(terminalSource, /setFullscreen,/);

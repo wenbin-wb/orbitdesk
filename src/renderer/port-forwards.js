@@ -346,7 +346,7 @@
               </div>`}
         </div>
       </section>
-      <p class="port-forward-note">${icon("shield", 13)} ${t("映射仅监听 127.0.0.1，不对局域网或公网暴露；停止本地服务或退出应用会关闭全部转发。", "Forwards bind to 127.0.0.1 only. Stopping the local service or quitting the app closes every forward.")}</p>
+      <p class="port-forward-note">${icon("shield", 13)} ${t("映射仅监听 127.0.0.1，不对局域网或公网暴露；停止应用后台服务或退出应用会关闭全部转发。", "Forwards bind to 127.0.0.1 only. Stopping the app service or quitting the app closes every forward.")}</p>
     </div>`;
   }
 

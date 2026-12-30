@@ -6379,7 +6379,7 @@
       commitExternalFile: (payload) => externalApiCall("commitExternalFile", payload),
       multiPost: (route, payload) => {
         if (typeof bridge?.multiPost !== "function") {
-          return Promise.reject(new Error(t("本地服务不可用", "Local service unavailable")));
+          return Promise.reject(new Error(t("应用后台服务不可用", "App service unavailable")));
         }
         return bridge.multiPost(route, payload);
       }

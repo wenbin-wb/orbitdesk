@@ -61,7 +61,7 @@
       icon: "sliders",
       zh: "应用设置",
       en: "App settings",
-      descZh: "本地服务工作区设置（不包含本机同步配置）",
+      descZh: "应用工作区设置（不包含本机同步配置）",
       descEn: "Workspace settings (excluding local sync config)"
     },
     {
@@ -373,6 +373,7 @@
   const modalRoot = document.getElementById("modal-root");
   const toastRoot = document.getElementById("toast-root");
   const diskTooltip = document.getElementById("disk-tooltip");
+  let settingsRequestSeq = 0;
   state.appInfo.version = document.body?.dataset.appVersion || state.appInfo.version;
 
   function l(zh, en) {
@@ -770,9 +771,9 @@
   function renderOfflinePanel() {
     return `<div class="panel">${emptyState(
       "servers",
-      l("本地服务尚未启动", "Local service is not running"),
-      l("启动仅监听 127.0.0.1 的本地数据服务后即可管理节点与任务。", "Start the loopback-only local service to manage nodes and jobs."),
-      `<button class="btn btn-primary" data-action="start-service-top">${icon("bolt", 16)} ${l("启动本地服务", "Start local service")}</button>`
+      l("应用后台服务尚未启动", "App service is not running"),
+      l("启动仅监听 127.0.0.1 的应用后台服务后即可管理节点与任务。", "Start the loopback-only app service to manage nodes and jobs."),
+      `<button class="btn btn-primary" data-action="start-service-top">${icon("bolt", 16)} ${l("启动应用后台服务", "Start app service")}</button>`
     )}</div>`;
   }
 
@@ -781,8 +782,8 @@
     return `<div class="service-banner">
       <div class="service-banner-icon">${icon("wifiOff", 19)}</div>
       <div class="service-banner-copy">
-        <div class="service-banner-title">${l("本地服务处于离线状态", "Local service is offline")}</div>
-        <div class="service-banner-desc">${l("OrbitDesk 当前不会访问公网，启动本地服务后所有功能恢复。", "OrbitDesk stays offline; start the local service to restore all modules.")}</div>
+        <div class="service-banner-title">${l("应用后台服务处于离线状态", "App service is offline")}</div>
+        <div class="service-banner-desc">${l("OrbitDesk 当前不会访问公网，启动应用后台服务后所有功能恢复。", "OrbitDesk stays offline; start the app service to restore all modules.")}</div>
       </div>
       <button class="btn btn-primary" data-action="start-service-top">${icon("play", 15)} ${l("启动服务", "Start")}</button>
     </div>`;
@@ -828,8 +829,8 @@
             : "";
 
     const serviceTitle = state.service.running
-      ? `${l("本地服务运行中", "Local service online")} · ${state.service.gmPort}`
-      : l("本地服务已停止", "Local service offline");
+      ? `${l("应用后台服务运行中", "App service online")} · ${state.service.gmPort}`
+      : l("应用后台服务已停止", "App service offline");
     const windowControls = state.appInfo.platform &&
       state.appInfo.platform !== "darwin"
       ? `<div class="window-controls" aria-label="${attr(l("窗口控制", "Window controls"))}">
@@ -852,7 +853,7 @@
         <div class="workspace-card">
           <div class="workspace-glyph">${icon("orbit", 18)}</div>
           <div class="workspace-meta">
-            <div class="workspace-title">${l("本地工作区", "Local workspace")}</div>
+            <div class="workspace-title">${l("当前工作区", "Current workspace")}</div>
             <div class="workspace-sub">${l("离线优先 · 独立数据目录", "Offline first · isolated data")}</div>
           </div>
         </div>
@@ -862,7 +863,7 @@
         <div class="service-mini">
           <div class="service-mini-head">
             <span class="status-dot ${state.service.running ? "is-online" : "is-warning"}"></span>
-            <span class="service-mini-title">${l("本地数据服务", "Local data service")}</span>
+            <span class="service-mini-title">${l("应用后台服务", "App service")}</span>
           </div>
           <div class="service-mini-meta">
             <span>${state.service.running ? `127.0.0.1:${state.service.gmPort}` : l("未监听", "not listening")}</span>
@@ -872,10 +873,10 @@
         <div class="profile-card">
           <div class="profile-avatar">OD</div>
           <div class="profile-copy">
-            <div class="profile-name">${l("本地管理员", "Local operator")}</div>
-            <div class="profile-role">${l("此设备上的工作区", "Workspace on this device")}</div>
+            <div class="profile-name">${l("本机工作区", "Local workspace")}</div>
+            <div class="profile-role">${l("数据仅保存在此设备", "Data stays on this device")}</div>
           </div>
-          <span class="local-chip">${l("本地", "LOCAL")}</span>
+          <span class="local-chip">${l("此设备", "DEVICE")}</span>
         </div>
       </aside>
       <main class="main-shell">
@@ -888,7 +889,7 @@
           <div class="topbar-actions">
             <span class="status-pill status-pill-compact ${serviceClass}" title="${escapeHtml(serviceTitle)}">
               <span class="status-dot ${state.service.running ? "is-online" : "is-warning"}"></span>
-              ${state.service.running ? l("本地", "LOCAL") : l("离线", "OFF")}
+              ${state.service.running ? l("服务在线", "Service online") : l("服务离线", "Service offline")}
             </span>
             ${quickAction}
             ${windowControls}
@@ -1580,7 +1581,7 @@
       },
       {
         icon: "orbit",
-        label: l("本地服务", "Local service"),
+        label: l("应用后台服务", "App service"),
         value: state.service.running ? l("运行", "Live") : l("停止", "Off"),
         note: state.service.running ? `:${state.service.gmPort}` : "",
         color: "var(--accent-3)"
@@ -1763,7 +1764,7 @@
       </section>
       <section class="template-group">
         <div class="template-group-head">
-          <div><strong>${icon("edit", 15)} ${l("我的命令", "My commands")}</strong><small>${l("自己新增并保存在本地工作区的命令和脚本", "Commands and scripts created and stored in your local workspace")}</small></div>
+          <div><strong>${icon("edit", 15)} ${l("我的命令", "My commands")}</strong><small>${l("自己新增并保存在本机工作区的命令和脚本", "Commands and scripts created and stored in your local workspace")}</small></div>
           <span class="chip">${commands.length} ${l("个", "items")}</span>
         </div>
         ${commands.length
@@ -3297,7 +3298,7 @@
       return `<div class="panel">${emptyState(
         "ai",
         l("暂无可用工具", "No tools available"),
-        l("本地服务尚未返回工具清单，请稍后刷新。", "The local service has not returned a tool inventory yet."),
+        l("应用后台服务尚未返回工具清单，请稍后刷新。", "The app service has not returned a tool inventory yet."),
         `<button class="btn btn-secondary" data-action="refresh-view">${icon("refresh", 14)} ${l("刷新工具", "Refresh tools")}</button>`
       )}</div>`;
     }
@@ -3888,7 +3889,7 @@
         <div class="github-sync-status-head">
           <div>
             <strong>${l("同步状态", "Sync status")}</strong>
-            <small>${l("状态来自本地服务，重启应用后仍会按周期自动同步（需工作区已解锁）", "Status comes from the local service; scheduled sync continues after restart while the workspace is unlocked")}</small>
+            <small>${l("状态来自应用后台服务，重启应用后仍会按周期自动同步（需工作区已解锁）", "Status comes from the app service; scheduled sync continues after restart while the workspace is unlocked")}</small>
           </div>
           ${running ? `<span class="status-badge is-warning">${l("正在同步", "Syncing")}</span>` : ""}
         </div>
@@ -3901,7 +3902,7 @@
           <div><span>${l("连接测试", "Connection test")}</span><strong>${escapeHtml(testText)}</strong></div>
         </div>
         ${sync.error || runtime.lastError ? `<div class="github-sync-alert">${icon("warning", 13)} <span>${escapeHtml(sync.error || runtime.lastError)}</span></div>` : ""}
-        ${disconnected ? `<div class="github-sync-alert is-warning">${icon("lock", 13)} <span>${locked ? l("工作区已锁定，解锁后才能进行云同步。", "Workspace is locked; unlock it to use cloud sync.") : l("本地服务未运行，无法进行云同步。", "The local service is stopped; cloud sync is unavailable.")}</span></div>` : ""}
+        ${disconnected ? `<div class="github-sync-alert is-warning">${icon("lock", 13)} <span>${locked ? l("工作区已锁定，解锁后才能进行云同步。", "Workspace is locked; unlock it to use cloud sync.") : l("应用后台服务未运行，无法进行云同步。", "The app service is stopped; cloud sync is unavailable.")}</span></div>` : ""}
       </div>
     </section>`;
   }
@@ -3934,14 +3935,14 @@
                   <button class="btn btn-danger btn-sm" data-action="open-remove-password">${icon("unlock", 13)} ${l("移除保护", "Remove")}</button>` : `<button class="btn btn-primary btn-sm" data-action="open-set-password">${icon("lock", 13)} ${l("设置密码", "Set password")}</button>`}
               </div>
             </div>
-          </div>` : `<div class="password-card"><div class="password-card-title">${icon("info", 15)} ${l("先启动本地服务", "Start the local service first")}</div><p class="password-card-desc">${l("启动服务后即可设置或修改仓库密码。", "Start the service to configure repository protection.")}</p></div>`}
+          </div>` : `<div class="password-card"><div class="password-card-title">${icon("info", 15)} ${l("先启动应用后台服务", "Start the app service first")}</div><p class="password-card-desc">${l("启动服务后即可设置或修改仓库密码。", "Start the service to configure repository protection.")}</p></div>`}
       </section>
       <section class="settings-card">
         <div class="settings-card-header">
           <div class="settings-title-wrap">
             <div class="settings-icon">${icon("orbit", 18)}</div>
             <div>
-              <h2 class="settings-title">${l("本地服务", "Local service")}</h2>
+              <h2 class="settings-title">${l("应用后台服务", "App service")}</h2>
               <p class="settings-description">${l("仅监听回环地址，不对外暴露端口", "Loopback only, never exposed externally")}</p>
             </div>
           </div>
@@ -3952,12 +3953,12 @@
             <div class="settings-row-title">${l("服务控制", "Service control")}</div>
             <div class="settings-row-desc">${service.running ? l(`主服务 ${service.gmPort} · 多节点 ${service.multiPort}`, `Service ${service.gmPort} · Multi ${service.multiPort}`) : l("停止状态下无法访问节点与任务数据", "Node and task data are unavailable while stopped")}</div>
           </div>
-          <button class="btn ${service.running ? "btn-danger" : "btn-primary"} btn-sm" data-action="toggle-service" aria-label="${service.running ? l("停止本地服务", "Stop local service") : l("启动本地服务", "Start local service")}" title="${service.running ? l("停止本地服务", "Stop local service") : l("启动本地服务", "Start local service")}">${icon("power", 13)}</button>
+          <button class="btn ${service.running ? "btn-danger" : "btn-primary"} btn-sm" data-action="toggle-service" aria-label="${service.running ? l("停止应用后台服务", "Stop app service") : l("启动应用后台服务", "Start app service")}" title="${service.running ? l("停止应用后台服务", "Stop app service") : l("启动应用后台服务", "Start app service")}">${icon("power", 13)}</button>
         </div>
         <form data-form="service-settings" class="settings-row">
           <div class="settings-row-copy">
             <div class="settings-row-title">${l("服务端口", "Service port")}</div>
-            <div class="settings-row-desc">${l("修改端口会重启本地服务，范围 1024–65535", "Changing the port restarts the local service (1024–65535)")}</div>
+            <div class="settings-row-desc">${l("修改端口会重启应用后台服务，范围 1024–65535", "Changing the port restarts the app service (1024–65535)")}</div>
           </div>
           <div class="inline-control">
             <input class="field port-input" type="number" name="port" min="1024" max="65535" value="${portValue}" aria-label="${l("端口", "Port")}">
@@ -4068,7 +4069,7 @@
               <div class="backup-panel-icon is-danger">${icon("upload", 18)}</div>
               <div>
                 <div class="settings-row-title">${l("从备份恢复", "Restore from backup")}</div>
-                <div class="settings-row-desc">${l("校验并解密备份后覆盖当前工作区，自动重启本地服务；写入前会为当前数据创建加密安全快照。", "Validates and decrypts the backup, replaces the current workspace and restarts the local service. A safety snapshot is created first.")}</div>
+                <div class="settings-row-desc">${l("校验并解密备份后覆盖当前工作区，自动重启应用后台服务；写入前会为当前数据创建加密安全快照。", "Validates and decrypts the backup, replaces the current workspace and restarts the app service. A safety snapshot is created first.")}</div>
               </div>
             </div>
             <button class="btn btn-secondary btn-sm" type="button" data-action="open-backup-import">${icon("upload", 13)} ${l("从备份恢复", "Restore backup")}</button>
@@ -4604,7 +4605,7 @@
       size: "md",
       icon: "wand",
       title: skill ? l("编辑技能", "Edit skill") : l("添加技能", "Add skill"),
-      subtitle: l("技能定义保存在本地工作区，不会联网下载。", "Skill definitions stay in the local workspace and never download online."),
+      subtitle: l("技能定义保存在本机工作区，不会联网下载。", "Skill definitions stay in the local workspace and never download online."),
       body: `<form data-form="skill-form" id="skill-form">
         <input type="hidden" name="id" value="${attr(skill?.id || "")}">
         <div class="form-grid">
@@ -5090,8 +5091,8 @@
     const subtitle = exporting
       ? l("使用独立口令加密当前工作区；口令遗失后无法解密备份。", "Encrypt the current workspace with an independent passphrase. A lost passphrase cannot be recovered.")
       : snapshot
-        ? l("输入创建该快照时使用的备份口令；恢复会停止并重启本地服务。", "Enter the backup passphrase used when this snapshot was created. Restore stops and restarts the local service.")
-        : l("输入备份口令并选择备份文件；恢复会停止并重启本地服务。", "Enter the backup passphrase and choose a backup file. Restore stops and restarts the local service.");
+        ? l("输入创建该快照时使用的备份口令；恢复会停止并重启应用后台服务。", "Enter the backup passphrase used when this snapshot was created. Restore stops and restarts the app service.")
+        : l("输入备份口令并选择备份文件；恢复会停止并重启应用后台服务。", "Enter the backup passphrase and choose a backup file. Restore stops and restarts the app service.");
     const body = exporting
       ? `<form data-form="backup-export" id="backup-export-form">
           <div class="form-grid">
@@ -5123,7 +5124,7 @@
                 <input class="field" type="password" name="password" minlength="8" maxlength="128" required autofocus autocomplete="off">
               </div>
               <div class="form-field is-wide">
-                <p class="danger-note">${l("恢复将停止本地服务、覆盖当前工作区并重新启动服务。当前数据会先自动生成新的加密安全快照。", "Restore stops the local service, replaces the workspace and restarts it. A new safety snapshot of the current data is created first.")}</p>
+                <p class="danger-note">${l("恢复将停止应用后台服务、覆盖当前工作区并重新启动服务。当前数据会先自动生成新的加密安全快照。", "Restore stops the app service, replaces the workspace and restarts it. A new safety snapshot of the current data is created first.")}</p>
               </div>
               <div class="form-field is-wide">
                 <label class="check-label backup-confirm-check"><input type="checkbox" name="confirmOverwrite" required> ${l("我确认用该安全快照覆盖当前工作区", "I understand this snapshot replaces the current workspace")}</label>
@@ -5138,7 +5139,7 @@
               <input class="field" type="password" name="password" minlength="8" maxlength="128" required autofocus autocomplete="off">
             </div>
             <div class="form-field is-wide">
-              <p class="danger-note">${l("恢复将停止本地服务、覆盖当前节点、凭据、命令、任务与 AI 配置，然后重新启动服务。当前数据会先自动生成加密安全快照；浏览器窗口与会话将被关闭。", "Restore stops the local service, replaces nodes, credentials, commands, tasks and AI configuration, then restarts it. A safety snapshot is created first; browser windows and sessions will be closed.")}</p>
+              <p class="danger-note">${l("恢复将停止应用后台服务、覆盖当前节点、凭据、命令、任务与 AI 配置，然后重新启动服务。当前数据会先自动生成加密安全快照；浏览器窗口与会话将被关闭。", "Restore stops the app service, replaces nodes, credentials, commands, tasks and AI configuration, then restarts it. A safety snapshot is created first; browser windows and sessions will be closed.")}</p>
             </div>
             <div class="form-field is-wide">
               <label class="check-label backup-confirm-check"><input type="checkbox" name="confirmOverwrite" required> ${l("我确认用所选备份覆盖当前工作区", "I understand this replaces the current workspace")}</label>
@@ -5712,7 +5713,10 @@
   }
 
   async function loadSettingsData() {
-    state.service = await Api.refreshStatus();
+    const requestSeq = ++settingsRequestSeq;
+    const service = await Api.refreshStatus();
+    if (requestSeq !== settingsRequestSeq) return;
+    state.service = service;
     if (!state.service.running) {
       state.passwordStatus = parsePasswordStatus(null);
       state.autoRefresh.running = false;
@@ -5724,6 +5728,7 @@
       Api.multiPost("/node/autoRefresh", {}).catch(() => ({ auto_refresh: false })),
       Api.gmPost("/api/github_sync/status", {}).catch(() => null)
     ]);
+    if (requestSeq !== settingsRequestSeq) return;
     state.passwordStatus = parsePasswordStatus(status);
     state.autoRefresh.enabled = Boolean(autoRefresh?.auto_refresh);
     if (state.autoRefresh.enabled) scheduleAutoRefresh();
@@ -5813,7 +5818,7 @@
 
   function autoRefreshStatusText() {
     if (!state.service.running) {
-      return l("本地服务已停止，自动刷新已暂停", "Paused while the local service is stopped");
+      return l("应用后台服务已停止，自动刷新已暂停", "Paused while the app service is stopped");
     }
     if (!state.autoRefresh.enabled) return l("自动刷新已关闭", "Auto refresh is off");
     if (state.autoRefresh.running) return l("正在检测节点", "Checking nodes");
@@ -5903,7 +5908,7 @@
 
   async function toggleAutoRefresh(trigger) {
     if (!state.service.running) {
-      toast(l("请先启动本地服务再开启自动刷新", "Start the local service before enabling refresh"), "info");
+      toast(l("请先启动应用后台服务再开启自动刷新", "Start the app service before enabling refresh"), "info");
       return;
     }
     if (trigger) trigger.disabled = true;
@@ -6046,7 +6051,7 @@
       : locked
         ? l("备份已恢复，请输入仓库密码解锁工作区", "Backup restored. Enter the repository password to unlock.")
         : l(
-          `备份已恢复并重启本地服务${snapshotName ? `；安全快照：${snapshotName}` : ""}${prunedCount ? `；已自动清理 ${prunedCount} 个旧快照` : ""}`,
+          `备份已恢复并重启应用后台服务${snapshotName ? `；安全快照：${snapshotName}` : ""}${prunedCount ? `；已自动清理 ${prunedCount} 个旧快照` : ""}`,
           `Backup restored and local service restarted${snapshotName ? `; safety snapshot: ${snapshotName}` : ""}${prunedCount ? `; pruned ${prunedCount} old snapshot(s)` : ""}`
         );
     toast(message, loadError ? "error" : "success");
@@ -6099,7 +6104,7 @@
     }
     if (!state.service.running) {
       renderApp();
-      toast(l("本地服务仍未启动", "Local service is still offline"), "warning");
+      toast(l("应用后台服务仍未启动", "The app service is still offline"), "warning");
       return;
     }
     try {
@@ -6165,7 +6170,7 @@
       await syncAutoRefreshPreference();
       await loadViewData(state.view);
       renderApp();
-      toast(l("本地服务已启动", "Local service started"));
+      toast(l("应用后台服务已启动", "App service started"));
     } catch (error) {
       toast(error.message, "error");
     } finally {
@@ -6183,7 +6188,7 @@
       state.loaded = {};
       state.locking = false;
       if (options.render !== false) renderApp();
-      toast(l("本地服务已停止", "Local service stopped"), "info");
+      toast(l("应用后台服务已停止", "App service stopped"), "info");
     } catch (error) {
       toast(error.message, "error");
       if (options.rethrow) throw error;
@@ -6196,7 +6201,7 @@
       const summary = await collectActiveWorkSummary();
       if (summary.total > 0) {
         openConfirm({
-          title: l("停止本地服务？", "Stop the local service?"),
+          title: l("停止应用后台服务？", "Stop the app service?"),
           message: l(
             "停止服务会立即关闭当前所有远程工作会话、浏览器和端口转发。",
             "Stopping the service closes every remote workspace session, server browser and port forward."
@@ -9404,6 +9409,7 @@
           locked: false,
           open: true
         };
+        settingsRequestSeq += 1;
         state.locking = false;
         state.unlockError = "";
         state.loading[state.view] = true;
@@ -9807,9 +9813,9 @@
           const summary = await collectActiveWorkSummary();
           if (summary.total > 0) {
             const confirmed = await requestConfirm({
-              title: l("更改本地服务端口？", "Change local service port?"),
+              title: l("更改应用后台服务端口？", "Change app service port?"),
               message: l(
-                `更改端口会重启本地服务，并关闭当前 ${activeWorkDetail(summary)}。是否继续？`,
+                `更改端口会重启应用后台服务，并关闭当前 ${activeWorkDetail(summary)}。是否继续？`,
                 `Changing the port restarts the local service and closes ${activeWorkDetail(summary)}. Continue?`
               ),
               detail: l("重启期间远程会话和传输会短暂中断。", "Remote sessions and transfers are interrupted while the service restarts."),
@@ -9829,12 +9835,12 @@
           throw error;
         }
         if (!state.service.running) {
-          throw new Error(l("本地服务启动失败", "Unable to start local service"));
+          throw new Error(l("应用后台服务启动失败", "Unable to start app service"));
         }
         await loadSettingsData();
         renderApp();
         const actualPort = Number(state.service.gmPort || requestedPort);
-        toast(l(`本地服务已在端口 ${actualPort} 运行`, `Local service is running on port ${actualPort}`));
+        toast(l(`应用后台服务已在端口 ${actualPort} 运行`, `App service is running on port ${actualPort}`));
       } else if (kind === "github-sync-settings") {
         state.githubSync.saving = true;
         state.githubSync.error = "";
@@ -9893,6 +9899,7 @@
             open: true
           };
         }
+        settingsRequestSeq += 1;
         closeModal();
         renderApp();
         toast(mode === "remove"

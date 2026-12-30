@@ -5406,7 +5406,7 @@
   async function inspectShortcutTarget(shortcut, machineId) {
     const client = api();
     if (!client?.multiPost) {
-      throw new Error(t("本地服务桥接不可用", "Local service bridge is unavailable"));
+      throw new Error(t("应用后台服务桥接不可用", "App service bridge is unavailable"));
     }
     if (shortcut.type === "folder") {
       const result = await client.multiPost("/node/files/list", {

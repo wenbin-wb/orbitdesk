@@ -86,7 +86,7 @@
 
   async function request(base, path, payload, method, options = {}) {
     if (!base) {
-      const error = new Error("本地服务尚未启动");
+      const error = new Error("应用后台服务尚未启动");
       error.code = "SERVICE_OFFLINE";
       throw error;
     }
@@ -191,7 +191,7 @@
   async function gmStream(path, payload = {}, options = {}) {
     const base = gmBase();
     if (!base) {
-      const error = new Error("本地服务尚未启动");
+      const error = new Error("应用后台服务尚未启动");
       error.code = "SERVICE_OFFLINE";
       throw error;
     }

@@ -727,7 +727,7 @@
         clearUploadTracking(session);
         throw resultError({
           code: "UPLOAD_PROTOCOL_ERROR",
-          error: t("本地服务返回了无效的上传状态", "Invalid upload state returned by the local service")
+          error: t("应用后台服务返回了无效的上传状态", "Invalid upload state returned by the app service")
         }, t("无法开始分块上传", "Unable to start chunked upload"));
       }
       session.uploadId = uploadId;
