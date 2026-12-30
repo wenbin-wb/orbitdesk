@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Build version (default: 1.0.1-dev.<run_number>)"
+        description: "Build version (default: 1.0.2-dev.<run_number>)"
         required: false
         type: string
   schedule:
@@ -85,27 +85,27 @@ jobs:
 
       - name: Build development package
         env:
-          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
+          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.2-dev.{0}', github.run_number) }}
         run: ${{ matrix.build }}
 
       - name: Build Windows installer
         if: matrix.platform == 'win32'
         shell: pwsh
         env:
-          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
+          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.2-dev.{0}', github.run_number) }}
         run: npm run build:win:installer
 
       - name: Build Windows MSI
         if: matrix.platform == 'win32'
         shell: pwsh
         env:
-          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
+          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.2-dev.{0}', github.run_number) }}
         run: npm run build:win:msi
 
       - name: Build Linux native packages
         if: matrix.platform == 'linux'
         env:
-          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
+          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.2-dev.{0}', github.run_number) }}
           ORBITDESK_APPIMAGETOOL: ${{ runner.temp }}/appimagetool
           APPIMAGETOOL_SHA256: e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03
         run: |

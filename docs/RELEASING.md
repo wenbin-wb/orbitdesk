@@ -6,7 +6,7 @@ OrbitDesk 使用 [Semantic Versioning](https://semver.org/lang/zh-CN/)：
 - 测试版：`1.0.0-beta.1`、`1.0.0-rc.1`……
 - 正式版：`1.0.0`、`1.0.1`、`1.1.0`……
 
-当前仓库版本为 `1.0.1-dev.0` 开发版。
+当前正式版本为 `1.0.1`，下一开发周期使用 `1.0.2-dev.<run_number>`。
 
 ## 开发构建
 
@@ -18,7 +18,7 @@ OrbitDesk 使用 [Semantic Versioning](https://semver.org/lang/zh-CN/)：
 开发构建会：
 
 1. 在 macOS、Windows、Linux 上分别安装依赖。
-2. 使用 `ORBITDESK_VERSION` 注入开发版本号（默认 `1.0.1-dev.<run_number>`）。
+2. 使用 `ORBITDESK_VERSION` 注入开发版本号（默认 `1.0.2-dev.<run_number>`）。
 3. macOS 同时构建 `arm64` 与 `x64` DMG（缺失架构的 Electron 运行时由 `@electron/get` 自动下载）；Linux 构建 tar.gz、`.deb` 与 AppImage；Windows 构建 zip。
 4. 上传为 GitHub Actions Artifact，保留 14 天。
 
