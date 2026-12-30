@@ -1300,16 +1300,17 @@
             <h3 class="server-name">${escapeHtml(machine.name || l("未命名节点", "Unnamed node"))}</h3>
             ${machine.isTop ? `<span class="chip chip-warning">${icon("pin", 10)} ${l("置顶", "Pinned")}</span>` : ""}
           </div>
-          <div class="server-address">
-            <span class="server-address-host">${escapeHtml(machineAddress(machine))}</span>
-            <span class="server-address-user" title="${attr(l(`SSH 用户：${userName}`, `SSH user: ${userName}`))}">${escapeHtml(userName)}</span>
-          </div>
         </div>
         <div class="server-head-actions">
           <button class="btn btn-ghost btn-icon btn-sm" data-action="pin-machine" data-id="${attr(machine.id)}" title="${l("置顶/取消置顶", "Pin or unpin")}" aria-label="${l("置顶/取消置顶", "Pin or unpin")}">${icon("pin", 15)}</button>
           <button class="btn btn-ghost btn-icon btn-sm" data-action="open-machine-form" data-id="${attr(machine.id)}" title="${l("编辑节点", "Edit node")}" aria-label="${l("编辑节点", "Edit node")}">${icon("edit", 15)}</button>
           <button class="btn btn-ghost btn-icon btn-sm" data-action="delete-machine" data-id="${attr(machine.id)}" title="${l("删除节点", "Delete node")}" aria-label="${l("删除节点", "Delete node")}">${icon("trash", 15)}</button>
         </div>
+      </div>
+      <div class="server-address">
+        <span class="server-address-host" title="${attr(machineAddress(machine))}">${escapeHtml(machineAddress(machine))}</span>
+        <span class="server-address-sep" aria-hidden="true">·</span>
+        <span class="server-address-user" title="${attr(l(`SSH 用户：${userName}`, `SSH user: ${userName}`))}">${escapeHtml(userName)}</span>
       </div>
       <div class="server-tags">
         <span class="chip ${machineStatusChipClass(machine)}" title="${attr(statusDetail)}"><span class="status-dot ${statusDot}" style="width:5px;height:5px;box-shadow:none"></span>${escapeHtml(statusBadge)}</span>
@@ -1325,10 +1326,10 @@
       </div>
       <div class="server-card-actions">
         <div class="server-launch-row" aria-label="${attr(l("远程工作入口", "Remote launch actions"))}">
-          <button class="btn btn-primary btn-sm" type="button" data-action="open-desktop" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("desktop", l("进入桌面环境：文件、终端、任务管理器与编辑器", "Open desktop environment: files, terminal, task manager and editor")))}">${icon("orbit", 14)} <span>${l("桌面模式", "Desktop")}</span></button>
-          <button class="btn btn-secondary btn-sm" type="button" data-action="open-terminal" data-id="${attr(machine.id)}" data-mode="terminal" ${remoteDisabled} title="${attr(remoteTitle("terminal", l("进入仅终端模式", "Open terminal only")))}">${icon("terminal", 14)} <span>${l("仅终端", "Terminal")}</span></button>
-          <button class="btn btn-secondary btn-sm" type="button" data-action="open-server-browser" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("browser", l("通过服务器 SSH 隧道打开内网与公网页面", "Open intranet and web pages through the server's SSH tunnel")))}">${icon("globe", 14)} <span>${l("浏览器", "Browser")}</span></button>
-          <button class="btn btn-secondary btn-sm" type="button" data-action="open-port-forwards" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("tunnel", l("配置服务器与本地端口映射", "Configure server-to-local port forwards")))}">${icon("arrowUpRight", 14)} <span>${l("端口映射", "Tunnel")}</span></button>
+          <button class="btn btn-primary btn-sm" type="button" data-action="open-desktop" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("desktop", l("进入桌面环境：文件、终端、任务管理器与编辑器", "Open desktop environment: files, terminal, task manager and editor")))}">${icon("orbit", 13)} <span>${l("桌面", "Desk")}</span></button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="open-terminal" data-id="${attr(machine.id)}" data-mode="terminal" ${remoteDisabled} title="${attr(remoteTitle("terminal", l("进入仅终端模式", "Open terminal only")))}">${icon("terminal", 13)} <span>${l("终端", "Terminal")}</span></button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="open-server-browser" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("browser", l("通过服务器 SSH 隧道打开内网与公网页面", "Open intranet and web pages through the server's SSH tunnel")))}">${icon("globe", 13)} <span>${l("浏览器", "Browser")}</span></button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="open-port-forwards" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("tunnel", l("配置服务器与本地端口映射", "Configure server-to-local port forwards")))}">${icon("arrowUpRight", 13)} <span>${l("映射", "Tunnel")}</span></button>
         </div>
         ${remoteReady ? "" : `<div class="server-launch-offline">${icon("warning", 12)}<span>${escapeHtml(machineRemoteBlockedMessage(machine))}</span><button class="btn btn-ghost btn-sm" type="button" data-action="test-machine" data-id="${attr(machine.id)}">${l("重新检测", "Recheck")}</button></div>`}
         <div class="server-utility-row" role="group" aria-label="${attr(l("快捷工具", "Quick tools"))}">

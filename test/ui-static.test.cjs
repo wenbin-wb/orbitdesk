@@ -114,8 +114,9 @@ test("fleet cards keep a clear action hierarchy without empty note rows", () => 
   assert.match(appSource, /class="server-utility-row"/);
   assert.match(appSource, /class="server-address-host"/);
   assert.match(appSource, /class="server-address-user"/);
+  assert.match(appSource, /class="server-address-sep"/);
   assert.doesNotMatch(appSource, /尚未添加备注/);
-  assert.match(stylesSource, /\.server-launch-row\s*\{[^}]*grid-template-columns:\s*repeat\(2/);
+  assert.match(stylesSource, /\.server-launch-row\s*\{[^}]*grid-template-columns:\s*repeat\(4/);
   assert.match(stylesSource, /\.server-utility-row\s*\{[^}]*grid-template-columns:\s*repeat\(3/);
   assert.match(stylesSource, /\.server-card-actions\s*\{[^}]*margin-top:\s*auto/);
 });

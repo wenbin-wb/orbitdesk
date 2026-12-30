@@ -1406,7 +1406,7 @@ textarea:focus-visible {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   padding: var(--card-pad);
   border: 1px solid var(--line);
@@ -1469,12 +1469,12 @@ textarea:focus-visible {
 
 .server-head {
   display: flex;
-  align-items: flex-start;
-  gap: 11px;
+  align-items: center;
+  gap: 10px;
 }
 
 .server-head .server-select {
-  margin-top: 13px;
+  margin-top: 0;
   margin-right: -2px;
 }
 
@@ -1529,30 +1529,39 @@ textarea:focus-visible {
 
 .server-address {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 3px 6px;
-  margin-top: 4px;
+  gap: 6px;
+  min-width: 0;
+  margin-top: -3px;
+  overflow: hidden;
   color: var(--muted);
   font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
   font-size: 11px;
   letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
-.server-address-host,
-.server-address-user {
+.server-address-host {
+  flex: 0 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.server-address-sep {
+  flex: 0 0 auto;
+  color: var(--dim);
 }
 
 .server-address-user {
-  padding: 1px 6px;
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  border-radius: 5px;
+  flex: 0 0 auto;
+  max-width: 65%;
+  overflow: hidden;
   color: var(--text-soft);
-  background: rgba(148, 163, 184, 0.08);
   font-weight: 620;
-  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .server-head-actions {
@@ -1892,19 +1901,19 @@ textarea:focus-visible {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
-  padding-top: 9px;
+  padding-top: 7px;
   border-top: 1px solid rgba(148, 163, 184, 0.1);
 }
 
 .server-utility-row .btn {
   min-width: 0;
-  min-height: 29px;
+  min-height: 27px;
   padding: 0 8px;
-  gap: 5px;
+  gap: 4px;
   justify-content: center;
   overflow: hidden;
   border-radius: 8px;
-  font-size: 11px;
+  font-size: 10.5px;
   white-space: nowrap;
 }
 
@@ -1919,19 +1928,19 @@ textarea:focus-visible {
 
 .server-launch-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .server-launch-row .btn {
   min-width: 0;
-  min-height: 34px;
-  padding: 0 12px;
+  min-height: 31px;
+  padding: 0 5px;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   overflow: hidden;
-  border-radius: 10px;
-  font-size: 12px;
+  border-radius: 9px;
+  font-size: 11px;
   font-weight: 620;
   white-space: nowrap;
 }
@@ -4135,6 +4144,12 @@ textarea.field {
 @media (max-width: 1240px) {
   .server-grid {
     grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  }
+
+  .server-launch-row .btn {
+    padding: 0 3px;
+    gap: 3px;
+    font-size: 10.5px;
   }
 
   .toolbar {
