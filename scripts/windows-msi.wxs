@@ -16,9 +16,6 @@
       AllowSameVersionUpgrades="yes"
       DowngradeErrorMessage="A newer version of OrbitDesk is already installed." />
     <MediaTemplate EmbedCab="yes" />
-    <Property Id="ARPNOMODIFY" Value="1" />
-    <Property Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" />
-
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
         <Directory Id="ProgramsFolder" Name="Programs">
