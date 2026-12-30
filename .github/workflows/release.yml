@@ -76,9 +76,65 @@ jobs:
             build/OrbitDesk-*.AppImage
           retention-days: 7
 
+  windows-packages:
+    name: Build Windows packages
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure NSIS
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe"
+          )
+          if (-not ($candidates | Where-Object { Test-Path $_ })) {
+            choco install nsis -y --no-progress
+          }
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+
+      - name: Build Windows application and installer
+        shell: pwsh
+        env:
+          ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          npm run build:win
+          npm run build:win:installer
+
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: orbitdesk-windows-packages
+          path: |
+            build/OrbitDesk-*.zip
+            build/OrbitDesk-*-setup.exe
+          retention-days: 7
+
   release:
     name: Build and publish cross-platform release
-    needs: linux-packages
+    needs: [linux-packages, windows-packages]
     runs-on: macos-15-intel
     timeout-minutes: 60
     env:
@@ -144,10 +200,8 @@ jobs:
         env:
           ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
 
-      - name: Build macOS and Windows archives
-        run: |
-          node scripts/package-app.cjs --platform=darwin --arch=x64
-          node scripts/package-app.cjs --platform=win32 --arch=x64
+      - name: Build macOS x64 archive
+        run: node scripts/package-app.cjs --platform=darwin --arch=x64
         env:
           ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
 
@@ -160,6 +214,12 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: orbitdesk-linux-packages
+          path: build
+
+      - name: Download Windows packages
+        uses: actions/download-artifact@v7
+        with:
+          name: orbitdesk-windows-packages
           path: build
 
       - name: Notarize macOS DMGs
@@ -219,6 +279,7 @@ jobs:
             build/OrbitDesk-*.tar.gz
             build/OrbitDesk-*.deb
             build/OrbitDesk-*.AppImage
+            build/OrbitDesk-*-setup.exe
             build/SHA256SUMS.txt
 
       - name: Clean up macOS signing material

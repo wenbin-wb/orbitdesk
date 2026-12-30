@@ -63,7 +63,7 @@ git push origin v1.0.0
 发布产物使用明确的平台命名，下载时不会混淆：
 
 - macOS：`OrbitDesk-<version>-macos-arm64.dmg`、`OrbitDesk-<version>-macos-x64.dmg` 及对应 zip。
-- Windows：`OrbitDesk-<version>-windows-x64.zip`，解压后的 `OrbitDesk-win32-x64/OrbitDesk.exe` 为启动程序。
+- Windows：`OrbitDesk-<version>-windows-x64-setup.exe`（NSIS 安装程序，支持当前用户安装、开始菜单/桌面快捷方式与卸载）以及免安装 `OrbitDesk-<version>-windows-x64.zip`（解压后的 `OrbitDesk-win32-x64/OrbitDesk.exe` 为启动程序）。
 - Linux：`OrbitDesk-<version>-linux-x64.tar.gz`、`.deb`、`.AppImage`。
 
 也可以在 Actions 中手动触发 Release 工作流，填写已存在的标签名（如 `v1.0.0`）。

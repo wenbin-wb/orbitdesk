@@ -30,6 +30,9 @@ const routeCompare = require("../src/route-compare.cjs");
 const routeSummary = require("../src/renderer/route-compare-summary.js");
 const utils = require("../src/renderer/utils.js");
 const shellIntegration = require("../src/renderer/terminal-shell-integration.js");
+const {
+  numericFileVersion
+} = require("../scripts/package-windows-installer.cjs");
 
 test("shared shell quoting rejects control characters and quotes safely", () => {
   assert.equal(shellSingleQuote("a'b"), "'a'\\''b'");
@@ -227,4 +230,11 @@ test("shared shell integration controller hides bootstrap echo and restores echo
   assert.match(sent[1], /stty echo 2>\/dev\/null/);
   assert.equal(controller.isInjected(), true);
   controller.dispose();
+});
+
+test("Windows installer file version handles release and prerelease versions", () => {
+  assert.equal(numericFileVersion("1.0.0"), "1.0.0.0");
+  assert.equal(numericFileVersion("v1.2.3"), "1.2.3.0");
+  assert.equal(numericFileVersion("1.0.1-dev.5"), "1.0.1.0");
+  assert.throws(() => numericFileVersion("invalid"), /Windows 文件版本/);
 });

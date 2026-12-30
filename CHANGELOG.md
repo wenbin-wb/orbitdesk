@@ -35,6 +35,7 @@
 - 应用中心卡片改为两行网格布局，操作按钮统一对齐并适配窄窗口。
 - 统一应用界面、文档与仓库元数据中的 OrbitDesk / Orbit AI 命名。
 - 发布产物命名明确区分平台：`windows-x64.zip`、`macos-arm64/x64.dmg|zip`、`linux-x64.tar.gz/.deb/.AppImage`。
+- Windows 新增 NSIS 安装程序 `windows-x64-setup.exe`，支持当前用户安装、开始菜单/桌面快捷方式与卸载，同时保留免安装 zip。
 - 工作台与桌面终端统一 Shell 集成注入流程：先关闭回显并通过私有 OSC 标记确认，再隐藏注入脚本并自动恢复 `stty echo`。
 - GitHub Release 正文改为从 `CHANGELOG.md` 对应版本文本生成，不再只输出提交对比链接。
 

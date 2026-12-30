@@ -38,7 +38,9 @@ jobs:
           - os: windows-latest
             platform: win32
             label: windows
-            artifact: build/OrbitDesk-*.zip
+            artifact: |
+              build/OrbitDesk-*.zip
+              build/OrbitDesk-*-setup.exe
             build: npm run build:app
     steps:
       - name: Checkout
@@ -61,10 +63,29 @@ jobs:
         if: matrix.platform == 'linux'
         run: sudo apt-get update && sudo apt-get install -y zip unzip
 
+      - name: Ensure NSIS
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe"
+          )
+          if (-not ($candidates | Where-Object { Test-Path $_ })) {
+            choco install nsis -y --no-progress
+          }
+
       - name: Build development package
         env:
           ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
         run: ${{ matrix.build }}
+
+      - name: Build Windows installer
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        env:
+          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
+        run: npm run build:win:installer
 
       - name: Build Linux native packages
         if: matrix.platform == 'linux'

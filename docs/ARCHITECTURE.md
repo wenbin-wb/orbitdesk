@@ -114,7 +114,7 @@ npm run smoke
 - `build/OrbitDesk.app`
 - `build/OrbitDesk-<version>-macos-<arch>.dmg`
 
-Windows/Linux 使用 `scripts/package-app.cjs` 与 `@electron/packager` 生成对应平台目录及 `windows-<arch>.zip`、`macos-<arch>.zip`、`linux-<arch>.tar.gz`。跨平台命令：
+Windows/Linux 使用 `scripts/package-app.cjs` 与 `@electron/packager` 生成对应平台目录及 `windows-<arch>.zip`、`macos-<arch>.zip`、`linux-<arch>.tar.gz`；Windows 额外通过 NSIS 生成 `windows-<arch>-setup.exe` 安装包。跨平台命令：
 
 ```bash
 npm run build:mac

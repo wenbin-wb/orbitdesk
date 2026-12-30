@@ -45,6 +45,7 @@
     "build:mac:x64": "node scripts/build-app.cjs --arch=x64",
     "build:mac:archives": "node scripts/package-app.cjs --platform=darwin --arch=arm64 && node scripts/package-app.cjs --platform=darwin --arch=x64",
     "build:win": "node scripts/package-app.cjs --platform=win32 --arch=x64",
+    "build:win:installer": "node scripts/package-windows-installer.cjs --arch=x64",
     "build:linux": "node scripts/package-app.cjs --platform=linux --arch=x64",
     "build:linux:packages": "node scripts/package-linux.cjs --arch=x64",
     "build:all": "node scripts/package-app.cjs --platform=all --arch=x64",
