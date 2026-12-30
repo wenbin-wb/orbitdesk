@@ -1062,6 +1062,16 @@
     return `${l("检测于", "Checked")} ${formatTime(machine.lastCheckedAt)}${latencyText}`;
   }
 
+  function machineStatusBadgeText(machine) {
+    const status = machineDisplayState(machine);
+    const label = machineStatusLabel(machine);
+    if (status !== "online") return label;
+    const latency = Number(machine.latencyMs);
+    return Number.isFinite(latency) && latency >= 0
+      ? `${label} · ${Math.round(latency)} ms`
+      : label;
+  }
+
   function metricTone(percent) {
     if (percent === null || percent === undefined) return "";
     return percent >= 85
@@ -1267,7 +1277,9 @@
     const group = groupName(machine.groupId);
     const userName = machine.userName || machine.user || "root";
     const system = machine.system || "Linux";
-    const note = machine.remark || machine.desc || l("尚未添加备注", "No note yet");
+    const note = String(machine.remark || machine.desc || "").trim();
+    const statusBadge = machineStatusBadgeText(machine);
+    const statusDetail = `${statusTitle} · ${machineStatusTime(machine)}`;
     const selected = state.filters.servers.selectedIds.includes(machine.id);
     const metricValue = (raw) => {
       const numeric = Number(raw);
@@ -1297,30 +1309,29 @@
         </div>
       </div>
       <div class="server-tags">
-        <span class="chip ${machineStatusChipClass(machine)}" title="${attr(statusTitle)}"><span class="status-dot ${statusDot}" style="width:5px;height:5px;box-shadow:none"></span>${statusLabel}</span>
+        <span class="chip ${machineStatusChipClass(machine)}" title="${attr(statusDetail)}"><span class="status-dot ${statusDot}" style="width:5px;height:5px;box-shadow:none"></span>${escapeHtml(statusBadge)}</span>
         <span class="chip">${icon("folder", 11)} ${escapeHtml(group)}</span>
         <span class="chip">${icon("cpu", 11)} ${escapeHtml(system)}</span>
         ${machine.proxyJump ? `<span class="chip" title="${attr(machine.proxyJump)}">${icon("arrowUpRight", 11)} ${l("跳板", "Jump")}</span>` : ""}
       </div>
-      <p class="server-note">${escapeHtml(note)}</p>
+      ${note ? `<p class="server-note" title="${attr(note)}">${escapeHtml(note)}</p>` : ""}
       <div class="metrics">
         ${renderMetric(`CPU · ${Number(machine.cpuCores || 1)} ${l("核", "cores")}`, "cpu", metricValue(machine.cpu))}
         ${renderMetric(l("内存", "Memory"), "memory", metricValue(machine.memory))}
         ${renderDiskMetric(machine, metricValue(machine.disk))}
       </div>
-      <div class="server-launch-row" aria-label="${attr(l("远程工作入口", "Remote launch actions"))}">
-        <button class="btn btn-primary btn-sm" type="button" data-action="open-desktop" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("desktop", l("进入桌面环境：文件、终端、任务管理器与编辑器", "Open desktop environment: files, terminal, task manager and editor")))}">${icon("orbit", 13)} <span>${l("桌面模式", "Desktop")}</span></button>
-        <button class="btn btn-secondary btn-sm" type="button" data-action="open-terminal" data-id="${attr(machine.id)}" data-mode="terminal" ${remoteDisabled} title="${attr(remoteTitle("terminal", l("进入仅终端模式", "Open terminal only")))}">${icon("terminal", 13)} <span>${l("仅终端", "Terminal")}</span></button>
-        <button class="btn btn-secondary btn-sm" type="button" data-action="open-server-browser" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("browser", l("通过服务器 SSH 隧道打开内网与公网页面", "Open intranet and web pages through the server's SSH tunnel")))}">${icon("globe", 13)} <span>${l("浏览器", "Browser")}</span></button>
-        <button class="btn btn-secondary btn-sm" type="button" data-action="open-port-forwards" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("tunnel", l("配置服务器与本地端口映射", "Configure server-to-local port forwards")))}">${icon("arrowUpRight", 13)} <span>${l("映射", "Tunnel")}</span></button>
-      </div>
-      ${remoteReady ? "" : `<div class="server-launch-offline">${icon("warning", 12)}<span>${escapeHtml(machineRemoteBlockedMessage(machine))}</span><button class="btn btn-ghost btn-sm" type="button" data-action="test-machine" data-id="${attr(machine.id)}">${l("重新检测", "Recheck")}</button></div>`}
-      <div class="server-actions">
-        <span class="chip" title="${attr(statusTitle)}">${icon("clock", 11)} ${escapeHtml(machineStatusTime(machine))}</span>
-        <div class="server-actions-group">
-          <button class="btn btn-ghost btn-sm" data-action="open-external-browser" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("chrome", l("用本机 Chrome / Chromium / Edge 打开（每节点独立 Profile，不自动下载浏览器）", "Open with local Chrome / Chromium / Edge (isolated per-node profile, no browser download)")))}">${icon("externalLink", 13)} ${l("Chrome", "Chrome")}</button>
-          <button class="btn btn-ghost btn-sm" data-action="open-remote-console" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("console", l("一次性命令与文件面板", "One-shot command and file console")))}">${icon("folder", 13)} ${l("命令", "Console")}</button>
-          <button class="btn btn-ghost btn-sm" data-action="test-machine" data-id="${attr(machine.id)}" title="${attr(l("测试连接", "Test link"))}" aria-label="${attr(l("测试连接", "Test link"))}">${icon("bolt", 13)} ${l("检测", "Test")}</button>
+      <div class="server-card-actions">
+        <div class="server-launch-row" aria-label="${attr(l("远程工作入口", "Remote launch actions"))}">
+          <button class="btn btn-primary btn-sm" type="button" data-action="open-desktop" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("desktop", l("进入桌面环境：文件、终端、任务管理器与编辑器", "Open desktop environment: files, terminal, task manager and editor")))}">${icon("orbit", 14)} <span>${l("桌面模式", "Desktop")}</span></button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="open-terminal" data-id="${attr(machine.id)}" data-mode="terminal" ${remoteDisabled} title="${attr(remoteTitle("terminal", l("进入仅终端模式", "Open terminal only")))}">${icon("terminal", 14)} <span>${l("仅终端", "Terminal")}</span></button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="open-server-browser" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("browser", l("通过服务器 SSH 隧道打开内网与公网页面", "Open intranet and web pages through the server's SSH tunnel")))}">${icon("globe", 14)} <span>${l("浏览器", "Browser")}</span></button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="open-port-forwards" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("tunnel", l("配置服务器与本地端口映射", "Configure server-to-local port forwards")))}">${icon("arrowUpRight", 14)} <span>${l("端口映射", "Tunnel")}</span></button>
+        </div>
+        ${remoteReady ? "" : `<div class="server-launch-offline">${icon("warning", 12)}<span>${escapeHtml(machineRemoteBlockedMessage(machine))}</span><button class="btn btn-ghost btn-sm" type="button" data-action="test-machine" data-id="${attr(machine.id)}">${l("重新检测", "Recheck")}</button></div>`}
+        <div class="server-utility-row" role="group" aria-label="${attr(l("快捷工具", "Quick tools"))}">
+          <button class="btn btn-ghost btn-sm" type="button" data-action="open-external-browser" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("chrome", l("用本机 Chrome / Chromium / Edge 打开（每节点独立 Profile，不自动下载浏览器）", "Open with local Chrome / Chromium / Edge (isolated per-node profile, no browser download)")))}">${icon("externalLink", 13)} <span>Chrome</span></button>
+          <button class="btn btn-ghost btn-sm" type="button" data-action="open-remote-console" data-id="${attr(machine.id)}" ${remoteDisabled} title="${attr(remoteTitle("console", l("一次性命令与文件面板", "One-shot command and file console")))}">${icon("folder", 13)} <span>${l("命令", "Console")}</span></button>
+          <button class="btn btn-ghost btn-sm" type="button" data-action="test-machine" data-id="${attr(machine.id)}" title="${attr(statusDetail)}" aria-label="${attr(l("测试连接", "Test link"))}">${icon("bolt", 13)} <span>${l("检测", "Test")}</span></button>
         </div>
       </div>
     </article>`;

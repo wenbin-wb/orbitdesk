@@ -1397,28 +1397,25 @@ textarea:focus-visible {
 
 .server-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
   align-items: stretch;
-}
-
-.server-actions {
-  margin-top: auto;
 }
 
 .server-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
   padding: var(--card-pad);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: 15px;
   background:
-    linear-gradient(155deg, rgba(255, 255, 255, 0.022), transparent 46%),
+    radial-gradient(circle at 100% 0%, rgba(45, 212, 191, 0.06), transparent 34%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.028), transparent 46%),
     var(--panel);
-  box-shadow: 0 10px 24px rgba(0, 6, 16, 0.2);
+  box-shadow: 0 12px 30px rgba(0, 6, 16, 0.24);
   overflow: hidden;
   transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
@@ -1436,7 +1433,7 @@ textarea:focus-visible {
 .server-card:hover {
   transform: translateY(-1px);
   border-color: rgba(45, 212, 191, 0.26);
-  box-shadow: 0 18px 42px rgba(0, 6, 16, 0.34);
+  box-shadow: 0 20px 46px rgba(0, 6, 16, 0.36);
 }
 
 .server-card.is-selected {
@@ -1477,8 +1474,8 @@ textarea:focus-visible {
 }
 
 .server-head .server-select {
-  margin-top: 14px;
-  margin-right: -3px;
+  margin-top: 13px;
+  margin-right: -2px;
 }
 
 .server-card:has(.server-select) .server-head {
@@ -1489,13 +1486,14 @@ textarea:focus-visible {
   position: relative;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   flex: 0 0 auto;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: 14px;
   color: var(--accent);
-  background: linear-gradient(145deg, rgba(45, 212, 191, 0.13), rgba(56, 189, 248, 0.06));
+  background: linear-gradient(145deg, rgba(45, 212, 191, 0.16), rgba(56, 189, 248, 0.07));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .server-avatar .status-dot {
@@ -1522,24 +1520,35 @@ textarea:focus-visible {
   margin: 0;
   overflow: hidden;
   color: #f4fbff;
-  font-size: 14px;
-  font-weight: 680;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .server-address {
-  margin-top: 3px;
+  margin-top: 4px;
   color: var(--muted);
   font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .server-head-actions {
   display: flex;
-  gap: 3px;
+  gap: 1px;
   flex: 0 0 auto;
+  opacity: 0.78;
+  transition: opacity 140ms ease;
+}
+
+.server-card:hover .server-head-actions,
+.server-head-actions:focus-within {
+  opacity: 1;
 }
 
 .server-tags {
@@ -1549,11 +1558,17 @@ textarea:focus-visible {
 }
 
 .server-note {
-  min-height: 18px;
   margin: 0;
+  padding: 7px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  border-radius: 0 8px 8px 0;
   color: var(--text-soft);
-  font-size: 11px;
-  line-height: 1.6;
+  background: rgba(45, 212, 191, 0.045);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .metrics {
@@ -1563,10 +1578,10 @@ textarea:focus-visible {
 }
 
 .metric {
-  padding: 9px 10px;
-  border: 1px solid rgba(148, 163, 184, 0.11);
-  border-radius: 11px;
-  background: rgba(7, 18, 33, 0.42);
+  padding: 10px 11px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: 12px;
+  background: rgba(7, 18, 33, 0.48);
 }
 
 .metric-head {
@@ -1575,20 +1590,21 @@ textarea:focus-visible {
   justify-content: space-between;
   gap: 5px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 10.5px;
 }
 
 .metric-value {
-  margin-top: 5px;
+  margin-top: 6px;
   font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
-  font-size: 11px;
-  font-weight: 650;
-  color: var(--text-soft);
+  font-size: 14px;
+  font-weight: 680;
+  line-height: 1.1;
+  color: var(--text);
 }
 
 .metric-bar {
-  height: 4px;
-  margin-top: 7px;
+  height: 5px;
+  margin-top: 8px;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.12);
   overflow: hidden;
@@ -1848,27 +1864,58 @@ textarea:focus-visible {
   font: 9.5px/1.5 var(--font-mono);
 }
 
-.server-actions {
+.server-card-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 2px;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.server-utility-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.server-utility-row .btn {
+  min-width: 0;
+  min-height: 29px;
+  padding: 0 8px;
+  gap: 5px;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.server-utility-row .btn .icon {
+  flex: 0 0 auto;
+}
+
+.server-utility-row .btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .server-launch-row {
   display: grid;
-  grid-template-columns: 1.25fr 1fr 1fr 0.85fr;
-  gap: 6px;
-  margin-top: 1px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .server-launch-row .btn {
   min-width: 0;
-  padding-inline: 6px;
-  gap: 4px;
+  min-height: 34px;
+  padding: 0 12px;
+  justify-content: center;
+  gap: 6px;
   overflow: hidden;
-  font-size: 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 620;
   white-space: nowrap;
 }
 
@@ -1885,7 +1932,7 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 0;
   padding: 6px 8px;
   border: 1px solid rgba(251, 191, 36, 0.2);
   border-radius: 8px;
@@ -4062,11 +4109,6 @@ textarea.field {
     padding-inline: 6px;
   }
 
-  .server-actions {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
   .server-actions-group {
     width: 100%;
     justify-content: flex-start;
@@ -4076,10 +4118,6 @@ textarea.field {
 @media (max-width: 1240px) {
   .server-grid {
     grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  }
-
-  .server-launch-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .toolbar {
