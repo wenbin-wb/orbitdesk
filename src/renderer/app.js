@@ -1391,7 +1391,7 @@
       if (!Number.isFinite(numeric)) return null;
       return status === "online" ? Math.max(0, numeric) : null;
     };
-    return `<article class="server-card ${machine.isTop ? "is-pinned" : ""} ${selected ? "is-selected" : ""}">
+    return `<article class="server-card ${machine.isTop ? "is-pinned" : ""} ${selected ? "is-selected" : ""}" data-machine-id="${attr(machine.id)}">
       <div class="server-head">
         <label class="server-select" title="${l("选择节点", "Select node")}">
           <input type="checkbox" data-action="select-machine" data-id="${attr(machine.id)}" ${selected ? "checked" : ""} aria-label="${l("选择节点", "Select node")} ${attr(machine.name)}">
@@ -1554,39 +1554,7 @@
 
   function renderServersView() {
     if (!state.service.running) return renderOfflinePanel();
-    const online = state.data.machines.filter(
-      (machine) => machineDisplayState(machine) === "online"
-    ).length;
-    const cards = [
-      {
-        icon: "servers",
-        label: l("节点总数", "Total nodes"),
-        value: state.data.machines.length,
-        note: l("台", "nodes"),
-        color: "var(--accent)"
-      },
-      {
-        icon: "bolt",
-        label: l("在线节点", "Online"),
-        value: online,
-        note: `/ ${state.data.machines.length}`,
-        color: "var(--success)"
-      },
-      {
-        icon: "folder",
-        label: l("节点分组", "Groups"),
-        value: state.data.groups.length,
-        note: l("个", "groups"),
-        color: "var(--accent-2)"
-      },
-      {
-        icon: "orbit",
-        label: l("应用后台服务", "App service"),
-        value: state.service.running ? l("运行", "Live") : l("停止", "Off"),
-        note: state.service.running ? `:${state.service.gmPort}` : "",
-        color: "var(--accent-3)"
-      }
-    ];
+    const cards = serverStatCards();
     const groupOptions = [
       `<option value="all" ${state.filters.servers.groupId === "all" ? "selected" : ""}>${l("全部分组", "All groups")}</option>`,
       ...state.data.groups.map((group) => `<option value="${attr(group.id)}" ${state.filters.servers.groupId === group.id ? "selected" : ""}>${escapeHtml(group.name)}</option>`)
@@ -5399,10 +5367,91 @@
     });
   }
 
+  function serverStatCards() {
+    const online = state.data.machines.filter(
+      (machine) => machineDisplayState(machine) === "online"
+    ).length;
+    return [
+      {
+        icon: "servers",
+        label: l("节点总数", "Total nodes"),
+        value: state.data.machines.length,
+        note: l("台", "nodes"),
+        color: "var(--accent)"
+      },
+      {
+        icon: "bolt",
+        label: l("在线节点", "Online"),
+        value: online,
+        note: `/ ${state.data.machines.length}`,
+        color: "var(--success)"
+      },
+      {
+        icon: "folder",
+        label: l("节点分组", "Groups"),
+        value: state.data.groups.length,
+        note: l("个", "groups"),
+        color: "var(--accent-2)"
+      },
+      {
+        icon: "orbit",
+        label: l("应用后台服务", "App service"),
+        value: state.service.running ? l("运行", "Live") : l("停止", "Off"),
+        note: state.service.running ? `:${state.service.gmPort}` : "",
+        color: "var(--accent-3)"
+      }
+    ];
+  }
+
+  function patchFleetBody() {
+    const holder = document.getElementById("view-body");
+    if (!holder) return;
+    const machines = filteredMachines();
+    const grid = holder.querySelector(".server-grid");
+    if (state.filters.servers.layout !== "list" && grid && machines.length) {
+      const existing = [...grid.children].filter((element) =>
+        element.matches?.(".server-card")
+      );
+      if (existing.length === machines.length &&
+          existing.every((element, index) =>
+            element.dataset.machineId === String(machines[index].id)
+          )) {
+        const template = document.createElement("template");
+        template.innerHTML = machines.map(renderMachineCard).join("");
+        const nextCards = [...template.content.children];
+        machines.forEach((machine, index) => {
+          const current = existing[index];
+          const next = nextCards[index];
+          const nextHtml = next.innerHTML;
+          if (current.__orbitCardHtml !== nextHtml) {
+            current.innerHTML = nextHtml;
+            current.__orbitCardHtml = nextHtml;
+          }
+          if (current.className !== next.className) current.className = next.className;
+        });
+        return;
+      }
+    }
+    const nextHtml = renderServersBody();
+    if (holder.__orbitHtml !== nextHtml) {
+      holder.innerHTML = nextHtml;
+      holder.__orbitHtml = nextHtml;
+    }
+  }
+
   function renderFleetIfSafe() {
     if (state.view !== "servers" || !state.booted) return;
     if (shouldDeferBackgroundRender()) return;
-    renderApp();
+    const statsGrid = appRoot.querySelector(".view > .stats-grid");
+    if (statsGrid) {
+      const nextStatsHtml = renderStatCards(serverStatCards());
+      if (statsGrid.__orbitHtml !== nextStatsHtml) {
+        statsGrid.outerHTML = nextStatsHtml;
+        const refreshed = appRoot.querySelector(".view > .stats-grid");
+        if (refreshed) refreshed.__orbitHtml = nextStatsHtml;
+      }
+    }
+    patchFleetBody();
   }
 
   function resetFleetProbeState() {
@@ -5885,11 +5934,6 @@
     syncAutoRefreshSwitch();
     try {
       await probeMachineStatuses(ids, { silent: true, background: true });
-      if (generation === state.fleetStatus.generation &&
-          state.view === "servers" &&
-          !shouldDeferBackgroundRender()) {
-        renderApp();
-      }
     } catch {
       // Silent background refresh; the manual refresh control surfaces errors.
     } finally {

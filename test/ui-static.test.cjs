@@ -34,7 +34,7 @@ test("settings general controls are wired to refresh, terminal fullscreen and so
   assert.match(appSource, /function shouldDeferBackgroundRender\(\)/);
   assert.match(appSource, /state\.modal\) return true/);
   assert.match(appSource, /document\.getElementById\("terminal-root"\)/);
-  assert.match(appSource, /!shouldDeferBackgroundRender\(\)/);
+  assert.match(appSource, /function renderFleetIfSafe\(\) \{[\s\S]{0,180}shouldDeferBackgroundRender\(\)/);
   assert.match(appSource, /应用后台服务已停止，自动刷新已暂停/);
   assert.match(appSource, /state\.service\.running \? "" : "disabled"/);
   assert.match(terminalSource, /function setFullscreen\(enabled\)/);
@@ -112,6 +112,9 @@ test("fleet disk metrics expose hover and click details for multiple mounts", ()
 test("fleet cards keep a clear action hierarchy without empty note rows", () => {
   assert.match(appSource, /class="server-card-actions"/);
   assert.match(appSource, /class="server-utility-row"/);
+  assert.match(appSource, /data-machine-id="\$\{attr\(machine\.id\)\}"/);
+  assert.match(appSource, /function patchFleetBody\(/);
+  assert.match(appSource, /function serverStatCards\(/);
   assert.match(appSource, /class="server-address-host"/);
   assert.match(appSource, /class="server-address-user"/);
   assert.match(appSource, /class="server-address-sep"/);
@@ -119,6 +122,16 @@ test("fleet cards keep a clear action hierarchy without empty note rows", () => 
   assert.match(stylesSource, /\.server-launch-row\s*\{[^}]*grid-template-columns:\s*repeat\(4/);
   assert.match(stylesSource, /\.server-utility-row\s*\{[^}]*grid-template-columns:\s*repeat\(3/);
   assert.match(stylesSource, /\.server-card-actions\s*\{[^}]*margin-top:\s*auto/);
+  const fleetRefreshBlock = appSource.match(
+    /function renderFleetIfSafe\(\) \{[\s\S]*?\n  \}/
+  )?.[0] || "";
+  assert.ok(fleetRefreshBlock.includes("patchFleetBody()"));
+  assert.equal(fleetRefreshBlock.includes("renderApp()"), false);
+  const autoRefreshBlock = appSource.match(
+    /async function runAutoRefreshTick\(\) \{[\s\S]*?\n  \}/
+  )?.[0] || "";
+  assert.ok(autoRefreshBlock.length > 0);
+  assert.equal(autoRefreshBlock.includes("renderApp()"), false);
 });
 
 test("GitHub cloud sync settings expose modes, interval, scopes and actions", () => {
