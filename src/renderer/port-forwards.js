@@ -1,6 +1,7 @@
 (function () {
   "use strict";
 
+  const Utils = window.OrbitUtils || {};
   const state = {
     machine: null,
     tunnels: [],
@@ -14,6 +15,7 @@
     generation: 0,
     requestSeq: 0,
     pollTimer: null,
+    poller: null,
     hooks: null,
     root: null,
     form: {
@@ -25,6 +27,7 @@
   };
 
   function escapeHtml(value) {
+    if (typeof Utils.escapeHtml === "function") return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -34,6 +37,12 @@
   }
 
   function t(zh, en) {
+    if (typeof Utils.t === "function") {
+      return Utils.t(zh, en, {
+        translate: state.hooks?.translate,
+        lang: document.documentElement?.lang
+      });
+    }
     if (typeof state.hooks?.translate === "function") {
       return state.hooks.translate(zh, en);
     }
@@ -163,6 +172,12 @@
   }
 
   function stopPolling() {
+    if (state.poller) {
+      state.poller.stop();
+      state.poller = null;
+      state.pollTimer = null;
+      return;
+    }
     if (state.pollTimer) {
       clearInterval(state.pollTimer);
       state.pollTimer = null;
@@ -183,6 +198,16 @@
 
   function startPolling() {
     stopPolling();
+    if (typeof Utils.createVisibilityPoller === "function") {
+      state.poller = Utils.createVisibilityPoller(
+        () => refresh({ silent: true }),
+        2000,
+        () => Boolean(state.machine) && !state.busyId && !state.loading && !state.refreshing
+      );
+      state.pollTimer = state.poller;
+      state.poller.start();
+      return;
+    }
     state.visibilityHandler = () => {
       if (document.hidden) return;
       if (!state.machine || state.busyId || state.loading || state.refreshing) return;
@@ -241,7 +266,7 @@
         </div>
       </div>
       <div class="tunnel-row-actions">
-        <button class="btn btn-ghost btn-sm" type="button" data-tunnel-action="copy" data-id="${escapeHtml(tunnel.id)}" ${controlsDisabled ? "disabled" : ""}>${icon("copy", 13)} ${t("复制本地地址", "Copy local")}</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-tunnel-action="copy" data-id="${escapeHtml(tunnel.id)}">${icon("copy", 13)} ${t("复制本地地址", "Copy local")}</button>
         <button class="btn ${running ? "btn-secondary" : "btn-primary"} btn-sm" type="button" data-tunnel-action="${running ? "stop" : "start"}" data-id="${escapeHtml(tunnel.id)}" ${controlsDisabled ? "disabled" : ""}>${busy ? t("处理中…", "Working…") : running ? `${icon("power", 13)} ${t("停止", "Stop")}` : `${icon("play", 13)} ${t("启动", "Start")}`}</button>
         ${confirming
           ? `<button class="btn btn-danger btn-sm" type="button" data-tunnel-action="delete-confirm" data-id="${escapeHtml(tunnel.id)}" ${controlsDisabled ? "disabled" : ""}>${t("确认删除", "Confirm")}</button>
@@ -357,7 +382,7 @@
     }
   }
 
-  function updateShell() {
+  function updateShell(options = {}) {
     const shell = state.root?.querySelector(".port-forward-shell");
     if (!shell) return;
     const summary = shell.querySelector("[data-port-forward-summary]");
@@ -381,11 +406,17 @@
       createButton.innerHTML = `${icon("plus", 14)} ${state.busyId === "create" ? t("正在建立…", "Connecting…") : interactionBusy ? t("处理中…", "Working…") : t("创建并启动", "Create & start")}`;
     }
     const rows = shell.querySelector("[data-port-forward-rows]");
-    if (rows) rows.innerHTML = rowsMarkup();
+    if (rows) {
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      const rowFocused = Boolean(active && rows.contains?.(active));
+      const preserveRows = options.preserveRows === true &&
+        (rowFocused || Boolean(state.confirmDeleteId) || isInteractionBusy());
+      if (!preserveRows) rows.innerHTML = rowsMarkup();
+    }
     syncFormValues(shell);
   }
 
-  function render() {
+  function render(options = {}) {
     const root = state.root;
     const machine = state.machine;
     if (!root || !machine) return;
@@ -396,7 +427,7 @@
       state.shellKey = contextKey;
       renderShell();
     } else {
-      updateShell();
+      updateShell(options);
     }
   }
 
@@ -458,7 +489,7 @@
       if (!isCurrentRequest()) return;
       state.refreshing = false;
       if (!silent) state.loading = false;
-      if (needsRender) render();
+      if (needsRender) render({ preserveRows: silent });
     }
   }
 
@@ -586,15 +617,19 @@
       render();
       return;
     }
-    if (action !== "refresh" && action !== "delete-cancel" && isInteractionBusy()) {
+    if (action !== "refresh" && action !== "delete-cancel" && action !== "copy" &&
+        isInteractionBusy()) {
       return;
     }
     const tunnel = state.tunnels.find((item) => String(item.id) === String(button.dataset.id));
     if (action === "copy" && tunnel) {
-      try {
-        await navigator.clipboard.writeText(`127.0.0.1:${tunnel.localPort}`);
+      const text = `127.0.0.1:${tunnel.localPort}`;
+      const copied = typeof Utils.copyText === "function"
+        ? await Utils.copyText(text)
+        : await navigator.clipboard.writeText(text).then(() => true, () => false);
+      if (copied) {
         toast(t("本地地址已复制", "Local address copied"), "success");
-      } catch {
+      } else {
         toast(t("无法访问剪贴板", "Clipboard unavailable"), "error");
       }
       return;
@@ -604,7 +639,7 @@
       render();
       return;
     }
-    if (!tunnel || isInteractionBusy()) return;
+    if (!tunnel) return;
     state.busyId = tunnel.id;
     state.error = "";
     render();

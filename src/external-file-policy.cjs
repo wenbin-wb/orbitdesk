@@ -1,6 +1,8 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { isPathInside } = require("./shared/path-safe.cjs");
+const { sha256FileNoFollow } = require("./shared/fs-safe.cjs");
 
 const EXTERNAL_FILE_LIMIT_BYTES = 64 * 1024 * 1024;
 const EXTERNAL_CACHE_NAME = "external-file-cache";
@@ -111,8 +113,7 @@ function ensureExternalCacheDirectory(userDataDirectory, machineId, sessionId) {
     throw externalFileError("EXTERNAL_CACHE_INVALID", "外部文件缓存标识无效");
   }
   const directory = path.join(root, machine, session);
-  const relative = path.relative(root, directory);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+  if (!isPathInside(root, directory, { allowEqual: false })) {
     throw externalFileError("EXTERNAL_CACHE_INVALID", "外部文件缓存路径越界");
   }
   const machineDir = path.join(root, machine);
@@ -139,36 +140,27 @@ function ensureCacheDirectory(directory) {
 }
 
 function isInsideOrEqual(root, candidate) {
-  const base = path.resolve(root);
-  const target = path.resolve(candidate);
-  return target === base || target.startsWith(`${base}${path.sep}`);
+  return isPathInside(root, candidate, { allowEqual: true });
 }
 
 function sha256File(filePath) {
-  const digest = crypto.createHash("sha256");
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-  const fd = fs.openSync(filePath, flags);
   try {
-    const stats = fs.fstatSync(fd);
-    if (!stats.isFile() || stats.size > EXTERNAL_FILE_LIMIT_BYTES) {
-      throw externalFileError(
-        stats.size > EXTERNAL_FILE_LIMIT_BYTES
-          ? "EXTERNAL_FILE_TOO_LARGE"
-          : "EXTERNAL_FILE_TYPE",
-        stats.size > EXTERNAL_FILE_LIMIT_BYTES
-          ? "本地文件超过 64 MB 安全上限"
-          : "只能读取普通本地文件"
-      );
+    return sha256FileNoFollow(filePath, {
+      allowEmpty: true,
+      maxBytes: EXTERNAL_FILE_LIMIT_BYTES
+    });
+  } catch (error) {
+    if (error?.code === "FILE_TOO_LARGE") {
+      throw externalFileError("EXTERNAL_FILE_TOO_LARGE", "本地文件超过 64 MB 安全上限");
     }
-    const buffer = Buffer.allocUnsafe(1024 * 1024);
-    let count = 0;
-    while ((count = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
-      digest.update(buffer.subarray(0, count));
+    if (error?.code === "NOT_REGULAR_FILE") {
+      throw externalFileError("EXTERNAL_FILE_TYPE", "只能读取普通本地文件");
     }
-  } finally {
-    fs.closeSync(fd);
+    if (error?.code === "SYMLINK_REJECTED" || error?.code === "ELOOP") {
+      throw externalFileError("EXTERNAL_FILE_TYPE", "不能读取符号链接文件");
+    }
+    throw error;
   }
-  return digest.digest("hex");
 }
 
 function readRegularFileBuffer(filePath, limit = EXTERNAL_FILE_LIMIT_BYTES) {

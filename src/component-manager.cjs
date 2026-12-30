@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { resolveRuntimeTools } = require("./platform.cjs");
+const { sha256FileNoFollow } = require("./shared/fs-safe.cjs");
 const runtimeTools = resolveRuntimeTools();
 
 const RESOURCE_KEYS = [
@@ -563,20 +564,14 @@ function verifyManifestSignature(input, trustedKeys, revocationOptions = {}) {
 }
 
 function sha256(filePath) {
-  const hash = crypto.createHash("sha256");
-  const fd = fs.openSync(filePath, "r");
   try {
-    const buffer = Buffer.allocUnsafe(1024 * 1024);
-    let bytesRead = 0;
-    while ((bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
-      hash.update(buffer.subarray(0, bytesRead));
+    return sha256FileNoFollow(filePath, { allowEmpty: true });
+  } catch (error) {
+    if (error?.code === "SYMLINK_REJECTED" || error?.code === "ELOOP") {
+      throw componentError("SYMLINK_REJECTED", "资源包不能是符号链接");
     }
-  } finally {
-    try {
-      fs.closeSync(fd);
-    } catch {}
+    throw componentError("INVALID_ARCHIVE", "无法读取资源包");
   }
-  return hash.digest("hex");
 }
 
 function privateFile(filePath, content, mode = 0o600) {
@@ -778,6 +773,18 @@ function copyPrivateDirectory(source, destination) {
 
 function copyPrivateArchiveNoFollow(source, destination) {
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  if (!fs.constants.O_NOFOLLOW) {
+    try {
+      if (fs.lstatSync(source).isSymbolicLink()) {
+        throw componentError("SYMLINK_REJECTED", "资源包不能是符号链接");
+      }
+    } catch (error) {
+      if (error?.code === "SYMLINK_REJECTED") throw error;
+      if (error?.code !== "ENOENT") {
+        throw componentError("INVALID_ARCHIVE", "无法读取资源包");
+      }
+    }
+  }
   let inputFd;
   try {
     inputFd = fs.openSync(source, flags);
@@ -1510,16 +1517,21 @@ function createComponentManager(options = {}) {
           throw componentError("INVALID_PATH", "资源包路径越出授权目录");
         }
         const localArchive = path.join(packagesDirectory, `${component.key}.zip`);
-        copyPrivateArchiveNoFollow(archivePath, localArchive);
+        const temporaryArchive = path.join(
+          packagesDirectory,
+          `${component.key}.${transactionId}.zip.tmp`
+        );
         let verified;
         try {
+          copyPrivateArchiveNoFollow(archivePath, temporaryArchive);
           verified = verifyArchive(
-            localArchive,
+            temporaryArchive,
             component.sha256,
             component.target
           );
+          fs.renameSync(temporaryArchive, localArchive);
         } catch (error) {
-          fs.rmSync(localArchive, { force: true });
+          fs.rmSync(temporaryArchive, { force: true });
           throw error;
         }
         const extractDirectory = path.join(stage, component.key);

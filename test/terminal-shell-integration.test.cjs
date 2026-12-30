@@ -73,6 +73,14 @@ test("shell integration and terminal tab management are wired into the app", () 
     path.join(__dirname, "..", "src", "renderer", "desktop.js"),
     "utf8"
   );
+  const terminal = fs.readFileSync(
+    path.join(__dirname, "..", "src", "renderer", "terminal.js"),
+    "utf8"
+  );
+  const shell = fs.readFileSync(
+    path.join(__dirname, "..", "src", "renderer", "terminal-shell-integration.js"),
+    "utf8"
+  );
   const main = fs.readFileSync(
     path.join(__dirname, "..", "src", "main.cjs"),
     "utf8"
@@ -85,12 +93,16 @@ test("shell integration and terminal tab management are wired into the app", () 
     path.join(__dirname, "..", "src", "renderer", "desktop.css"),
     "utf8"
   );
+  assert.match(index, /terminal-core\.js/);
   assert.match(index, /terminal-shell-integration\.js/);
   assert.match(main, /shellHint:\s*String\(machine\.loginShell/);
-  assert.match(desktop, /registerOscHandler/);
+  assert.match(shell, /function createSessionController/);
+  assert.match(desktop, /createSessionController/);
+  assert.match(terminal, /createSessionController/);
+  assert.match(desktop, /OrbitTerminalCore/);
+  assert.match(terminal, /OrbitTerminalCore/);
   assert.match(desktop, /data-od-terminal-shell-integration/);
   assert.match(desktop, /data-od-terminal-integration/);
-  assert.match(desktop, /scheduleShellIntegration/);
   assert.match(desktop, /data-od-terminal-tab-rename-input/);
   assert.match(desktop, /data-od-terminal-tab-item/);
   assert.match(desktop, /startRenamePane/);

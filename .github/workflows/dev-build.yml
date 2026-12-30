@@ -24,10 +24,12 @@ jobs:
         include:
           - os: macos-15-intel
             platform: darwin
+            label: macos
             artifact: build/OrbitDesk-*.dmg
             build: npm run build:mac
           - os: ubuntu-latest
             platform: linux
+            label: linux
             artifact: |
               build/OrbitDesk-*.tar.gz
               build/OrbitDesk-*.deb
@@ -35,6 +37,7 @@ jobs:
             build: npm run build:app
           - os: windows-latest
             platform: win32
+            label: windows
             artifact: build/OrbitDesk-*.zip
             build: npm run build:app
     steps:
@@ -68,15 +71,17 @@ jobs:
         env:
           ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
           ORBITDESK_APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+          APPIMAGETOOL_SHA256: e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03
         run: |
           curl -fsSL -o "$ORBITDESK_APPIMAGETOOL" \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          echo "$APPIMAGETOOL_SHA256  $ORBITDESK_APPIMAGETOOL" | sha256sum -c -
           chmod +x "$ORBITDESK_APPIMAGETOOL"
           npm run build:linux:packages
 
       - name: Upload development artifact
         uses: actions/upload-artifact@v7
         with:
-          name: OrbitDesk-${{ matrix.platform }}-${{ inputs.version || format('dev-{0}', github.run_number) }}
+          name: OrbitDesk-${{ matrix.label }}-${{ inputs.version || format('dev-{0}', github.run_number) }}
           path: ${{ matrix.artifact }}
           retention-days: 14

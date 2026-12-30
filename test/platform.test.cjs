@@ -64,6 +64,28 @@ test("resolveRuntimeTools uses py -3 when only the Windows launcher exists", () 
   assert.deepEqual(tools.pythonArgs, ["-3"]);
 });
 
+test("resolveRuntimeTools filters Microsoft Store Python placeholders on Windows", () => {
+  const fsImpl = fakeFs([
+    "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
+    "C:\\Windows\\System32\\OpenSSH\\sftp.exe",
+    "C:\\Windows\\System32\\OpenSSH\\ssh-keyscan.exe",
+    "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe",
+    "C:\\Python312\\python.exe"
+  ]);
+  const tools = resolveRuntimeTools({
+    platform: "win32",
+    env: {
+      SystemRoot: "C:\\Windows",
+      ProgramFiles: "C:\\Program Files",
+      LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local",
+      PATH: "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps;C:\\Python312",
+      PATHEXT: ".EXE"
+    },
+    fsImpl
+  });
+  assert.equal(tools.python, "C:\\Python312\\python.exe");
+});
+
 test("resolveRuntimeTools resolves POSIX tools and honors explicit overrides", () => {
   const fsImpl = fakeFs([
     "/usr/bin/ssh",

@@ -4,10 +4,34 @@ const { spawnSync } = require("node:child_process");
 
 const projectRoot = path.resolve(__dirname, "..");
 const buildRoot = path.join(projectRoot, "build");
-const packageVersion = JSON.parse(
+const packageJson = JSON.parse(
   fs.readFileSync(path.join(projectRoot, "package.json"), "utf8")
-).version;
-const version = String(process.env.ORBITDESK_VERSION || packageVersion).trim();
+);
+const version = String(process.env.ORBITDESK_VERSION || packageJson.version).trim();
+const PLATFORM_LABELS = {
+  darwin: "macos",
+  win32: "windows",
+  linux: "linux"
+};
+
+function resolveElectronVersion() {
+  try {
+    const installed = JSON.parse(
+      fs.readFileSync(
+        path.join(projectRoot, "node_modules", "electron", "package.json"),
+        "utf8"
+      )
+    ).version;
+    if (/^\d+\.\d+\.\d+(?:[-+].+)?$/.test(String(installed || ""))) {
+      return String(installed);
+    }
+  } catch {}
+  const declared = String(packageJson.devDependencies?.electron || "")
+    .trim()
+    .replace(/^[^\d]*/, "");
+  if (/^\d+\.\d+\.\d+(?:[-+].+)?$/.test(declared)) return declared;
+  throw new Error("无法确定 Electron 版本");
+}
 
 function argument(name, fallback) {
   const prefix = `--${name}=`;
@@ -33,23 +57,26 @@ function archiveApplication(appDirectory, platform, arch) {
     run("tar", ["-czf", archive, "-C", buildRoot, base]);
     return archive;
   }
-  const archive = path.join(buildRoot, `OrbitDesk-${version}-${platform}-${arch}.zip`);
+  const archivePath = path.join(
+    buildRoot,
+    `OrbitDesk-${version}-${PLATFORM_LABELS[platform] || platform}-${arch}.zip`
+  );
   if (platform === "win32" && process.platform === "win32") {
     const escapedDirectory = appDirectory.replace(/'/g, "''");
-    const escapedArchive = archive.replace(/'/g, "''");
+    const escapedArchive = archivePath.replace(/'/g, "''");
     run("powershell.exe", [
       "-NoProfile",
       "-Command",
       `Compress-Archive -Path '${escapedDirectory}' -DestinationPath '${escapedArchive}' -Force`
     ]);
-    return archive;
+    return archivePath;
   }
-  const result = spawnSync("zip", ["-qr", archive, base], {
+  const result = spawnSync("zip", ["-qr", archivePath, base], {
     cwd: buildRoot,
     stdio: "inherit"
   });
   if (result.status !== 0) return null;
-  return archive;
+  return archivePath;
 }
 
 async function main() {
@@ -74,7 +101,7 @@ async function main() {
       out: buildRoot,
       name: "OrbitDesk",
       appVersion: version,
-      electronVersion: "44.11.5",
+      electronVersion: resolveElectronVersion(),
       platform,
       arch,
       asar: true,
@@ -105,10 +132,21 @@ async function main() {
         /^\/test($|\/)/,
         /^\/\.github($|\/)/,
         /^\/\.runtime($|\/)/,
-        /^\/scripts($|\/)/
+        /^\/scripts($|\/)/,
+        /\/__pycache__($|\/)/,
+        /\.pyc$/
       ]
     });
     const application = appPaths[0];
+    if (!application) {
+      throw new Error(`未能生成 ${platform} ${arch} 应用目录`);
+    }
+    if (platform === "win32") {
+      const executable = path.join(application, "OrbitDesk.exe");
+      if (!fs.existsSync(executable)) {
+        throw new Error(`Windows 应用缺少可执行文件: ${executable}`);
+      }
+    }
     const archive = archiveApplication(application, platform, arch);
     results.push({
       platform,

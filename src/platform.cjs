@@ -93,7 +93,13 @@ function windowsPythonCandidates(env = {}, options = {}) {
   }
   const systemRoot = String(env.SystemRoot || env.WINDIR || "C:\\Windows");
   result.push(pathImpl.join(systemRoot, "py.exe"));
-  return result;
+  return result.filter((candidate) => !isWindowsStorePythonStub(candidate));
+}
+
+function isWindowsStorePythonStub(candidate) {
+  return /(?:^|[\\/])microsoft[\\/]windowsapps[\\/](?:python3?|pythonw)(?:\.exe)?$/i.test(
+    String(candidate || "")
+  );
 }
 
 function resolveRuntimeTools(options = {}) {
@@ -211,5 +217,7 @@ function resolveRuntimeTools(options = {}) {
 module.exports = {
   executableCandidates,
   findExecutable,
-  resolveRuntimeTools
+  resolveRuntimeTools,
+  windowsPythonCandidates,
+  isWindowsStorePythonStub
 };

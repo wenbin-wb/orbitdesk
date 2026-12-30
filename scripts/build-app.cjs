@@ -39,7 +39,7 @@ const appName = "OrbitDesk.app";
 const appOutput = path.join(buildRoot, `OrbitDesk-${requestedArch}.app`);
 const dmgOutput = path.join(
   buildRoot,
-  `OrbitDesk-${buildVersion}-${requestedArch}.dmg`
+  `OrbitDesk-${buildVersion}-macos-${requestedArch}.dmg`
 );
 let asarRawHeader = null;
 
@@ -205,7 +205,11 @@ function prepareAsarStage() {
     `${JSON.stringify(packageJson, null, 2)}\n`
   );
   fs.cpSync(path.join(projectRoot, "src"), path.join(stageRoot, "src"), {
-    recursive: true
+    recursive: true,
+    filter(source) {
+      const name = path.basename(source);
+      return name !== "__pycache__" && !name.endsWith(".pyc");
+    }
   });
   fs.cpSync(path.join(projectRoot, "assets"), path.join(stageRoot, "assets"), {
     recursive: true

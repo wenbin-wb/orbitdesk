@@ -154,6 +154,11 @@ function loadTerminalHarness(terminalApi) {
     console
   };
   vm.createContext(context);
+  const coreSource = fs.readFileSync(
+    path.join(__dirname, "..", "src", "renderer", "terminal-core.js"),
+    "utf8"
+  );
+  vm.runInContext(coreSource, context, { filename: "terminal-core.js" });
   vm.runInContext(source, context, { filename: "terminal.js" });
   const terminal = window.OrbitTerminal;
   terminal.install({

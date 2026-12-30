@@ -2,6 +2,7 @@
   "use strict";
 
   const Icons = window.OrbitIcons;
+  const Utils = window.OrbitUtils || {};
   const Api = window.OrbitApi;
   const PREFS_KEY = "orbitdesk:prefs:v1";
   const IP_HIDDEN_KEY = "orbitdesk:ip-hidden:v1";
@@ -269,6 +270,7 @@
   }
 
   function escapeHtml(value) {
+    if (typeof Utils.escapeHtml === "function") return Utils.escapeHtml(value);
     return String(value ?? "")
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
@@ -295,6 +297,9 @@
   }
 
   function formatBytes(value) {
+    if (typeof Utils.formatBytes === "function") {
+      return Utils.formatBytes(value, { fallback: "0 B" });
+    }
     const bytes = Number(value || 0);
     if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
     if (bytes < 1024) return `${bytes} B`;
@@ -1097,6 +1102,9 @@
   }
 
   function machineDisks(machine) {
+    if (typeof Utils.normalizeDisks === "function") {
+      return Utils.normalizeDisks(machine);
+    }
     const disks = Array.isArray(machine?.disks)
       ? machine.disks.map(normalizeDiskEntry).filter(Boolean)
       : [];

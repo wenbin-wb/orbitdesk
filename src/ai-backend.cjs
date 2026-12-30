@@ -7,6 +7,13 @@ const net = require("node:net");
 const path = require("node:path");
 const zlib = require("node:zlib");
 const { extractPdfText } = require("./pdf-text-extractor.cjs");
+const { shellSingleQuote } = require("./shared/shell.cjs");
+const { redactSecretsInText } = require("./shared/redact.cjs");
+const {
+  crc32Buffer,
+  findEndOfCentralDirectory,
+  normalizeZipName
+} = require("./shared/zip-utils.cjs");
 
 const AGENT_TOOL_POLICY_LABELS = Object.freeze({
   ask: "始终询问",
@@ -664,7 +671,7 @@ function validateCustomToolArguments(definition, rawArguments) {
 }
 
 function shellQuoteCustomValue(value) {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+  return shellSingleQuote(value);
 }
 
 function renderCustomToolCommand(definition, rawArguments) {
@@ -1172,12 +1179,7 @@ function endpointUrl(base, suffix, query) {
 }
 
 function redactSecret(text, secret) {
-  let output = String(text ?? "");
-  const value = String(secret || "");
-  if (value.length >= 3) {
-    output = output.split(value).join("[redacted]");
-  }
-  return output;
+  return redactSecretsInText(text, secret);
 }
 
 function cleanMessage(value, secret = "") {
@@ -1280,7 +1282,12 @@ async function readResponseTextLimited(response, maxBytes) {
   return text;
 }
 
-function validateModelHop(rawUrl, initialLoopback, isRedirect = false) {
+async function validateModelHop(
+  rawUrl,
+  initialLoopback,
+  isRedirect = false,
+  lookupImpl
+) {
   let parsed;
   try {
     parsed = new URL(String(rawUrl || "").trim());
@@ -1302,6 +1309,32 @@ function validateModelHop(rawUrl, initialLoopback, isRedirect = false) {
       "AI_INVALID_REDIRECT",
       "远程模型服务不能重定向到本机、私有或保留地址"
     );
+  }
+  if (isRedirect && !initialLoopback && !loopback) {
+    const host = normalizeHostname(parsed.hostname);
+    if (!net.isIP(host)) {
+      let addresses;
+      try {
+        addresses = await resolveAddresses(host, lookupImpl);
+      } catch {
+        throw createError(
+          "AI_INVALID_REDIRECT",
+          "远程模型服务重定向目标域名无法解析"
+        );
+      }
+      if (!addresses.length) {
+        throw createError(
+          "AI_INVALID_REDIRECT",
+          "远程模型服务重定向目标域名没有可用地址"
+        );
+      }
+      if (addresses.some((address) => isPrivateAddress(address))) {
+        throw createError(
+          "AI_INVALID_REDIRECT",
+          "远程模型服务不能重定向到解析为私有或保留地址的域名"
+        );
+      }
+    }
   }
   parsed.hash = "";
   return parsed;
@@ -1332,7 +1365,8 @@ async function requestJson({
   payload,
   timeoutMs,
   signal,
-  maxResponseBytes
+  maxResponseBytes,
+  lookupImpl
 }) {
   const controller = new AbortController();
   let timedOut = false;
@@ -1345,7 +1379,12 @@ async function requestJson({
   timeout.unref?.();
   const removeUserSignal = combineSignals(signal, controller);
 
-  const initial = validateModelHop(url, isLoopbackHost(new URL(url).hostname), false);
+  const initial = await validateModelHop(
+    url,
+    isLoopbackHost(new URL(url).hostname),
+    false,
+    lookupImpl
+  );
   const initialOrigin = initial.origin;
   const initialLoopback = isLoopbackHost(initial.hostname);
   const maxRedirects = 3;
@@ -1382,10 +1421,11 @@ async function requestJson({
         if (!location) {
           throw createError("AI_INVALID_REDIRECT", "模型服务重定向缺少目标地址");
         }
-        current = validateModelHop(
+        current = await validateModelHop(
           new URL(location, current).toString(),
           initialLoopback,
-          true
+          true,
+          lookupImpl
         );
         if (status === 303) method = "GET";
         continue;
@@ -1482,7 +1522,8 @@ async function requestEventStream({
   timeoutMs,
   signal,
   maxResponseBytes,
-  onDelta
+  onDelta,
+  lookupImpl
 }) {
   const controller = new AbortController();
   let timedOut = false;
@@ -1494,7 +1535,12 @@ async function requestEventStream({
   }, timeoutMs);
   timeout.unref?.();
   const removeUserSignal = combineSignals(signal, controller);
-  const initial = validateModelHop(url, isLoopbackHost(new URL(url).hostname), false);
+  const initial = await validateModelHop(
+    url,
+    isLoopbackHost(new URL(url).hostname),
+    false,
+    lookupImpl
+  );
   const initialOrigin = initial.origin;
   const initialLoopback = isLoopbackHost(initial.hostname);
   const maxRedirects = 3;
@@ -1530,6 +1576,12 @@ async function requestEventStream({
         let index;
         if (rawIndex === undefined || rawIndex === null) {
           index = state.toolCalls.length;
+          if (index >= MAX_TOOL_CALLS) {
+            throw createError(
+              "AI_RESPONSE_ERROR",
+              `模型服务返回的工具调用数量超过上限 ${MAX_TOOL_CALLS}`
+            );
+          }
         } else {
           const numericIndex = typeof rawIndex === "number"
             ? rawIndex
@@ -1634,10 +1686,11 @@ async function requestEventStream({
         if (!location) {
           throw createError("AI_INVALID_REDIRECT", "模型服务重定向缺少目标地址");
         }
-        current = validateModelHop(
+        current = await validateModelHop(
           new URL(location, current).toString(),
           initialLoopback,
-          true
+          true,
+          lookupImpl
         );
         continue;
       }
@@ -1866,6 +1919,36 @@ async function resolveAddresses(hostname, lookupImpl) {
   }).filter(Boolean);
 }
 
+function createPinnedLookup(addresses) {
+  return (hostname, options, callback) => {
+    const requestedFamily = typeof options === "number"
+      ? options
+      : (options && typeof options === "object" ? Number(options.family) : 0);
+    const candidates = requestedFamily
+      ? addresses.filter((address) => net.isIP(address) === requestedFamily)
+      : addresses;
+    if (!candidates.length) {
+      const error = new Error(
+        requestedFamily
+          ? `没有可用的 IPv${requestedFamily} 地址`
+          : "没有可用的主机地址"
+      );
+      error.code = "ENOTFOUND";
+      callback(error);
+      return;
+    }
+    const entries = candidates.map((address) => ({
+      address,
+      family: net.isIP(address) || 4
+    }));
+    if (options && typeof options === "object" && options.all) {
+      callback(null, entries);
+    } else {
+      callback(null, entries[0].address, entries[0].family);
+    }
+  };
+}
+
 async function resolveSafeRemoteKnowledgeTarget(rawUrl, options = {}) {
   let parsed;
   try {
@@ -1919,10 +2002,14 @@ async function assertSafeRemoteKnowledgeUrl(rawUrl, options = {}) {
   return target.parsed;
 }
 
-function pinnedHttpGet(parsed, addresses, signal, headers) {
+function pinnedHttpGet(parsed, addresses, signal, headers, maxBytes) {
   return new Promise((resolve, reject) => {
     const transport = parsed.protocol === "https:" ? https : http;
     const defaultPort = parsed.protocol === "https:" ? 443 : 80;
+    const hostname = normalizeHostname(parsed.hostname);
+    const limit = Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
+      ? Number(maxBytes)
+      : DEFAULT_MAX_KNOWLEDGE_BYTES;
     let settled = false;
     const finish = (callback, value) => {
       if (settled) return;
@@ -1931,31 +2018,44 @@ function pinnedHttpGet(parsed, addresses, signal, headers) {
     };
     const request = transport.request({
       protocol: parsed.protocol,
-      hostname: parsed.hostname,
+      hostname,
       port: parsed.port || defaultPort,
       path: `${parsed.pathname}${parsed.search}`,
       method: "GET",
       headers: { ...headers, Host: parsed.host },
-      servername: parsed.protocol === "https:" ? parsed.hostname : undefined,
+      servername: parsed.protocol === "https:" ? hostname : undefined,
       signal,
-      lookup: (hostname, options, callback) => {
-        const requestedFamily = options && typeof options === "object"
-          ? Number(options.family)
-          : 0;
-        const candidates = requestedFamily
-          ? addresses.filter((address) => net.isIP(address) === requestedFamily)
-          : addresses;
-        const address = candidates[0] || addresses[0];
-        const family = net.isIP(address) || 4;
-        if (options && typeof options === "object" && options.all) {
-          callback(null, [{ address, family }]);
-        } else {
-          callback(null, address, family);
-        }
-      }
+      lookup: createPinnedLookup(addresses)
     }, (response) => {
       const chunks = [];
-      response.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      let total = 0;
+      const declared = Number(response.headers?.["content-length"]);
+      if (Number.isFinite(declared) && declared > limit) {
+        const error = createError(
+          "KNOWLEDGE_TOO_LARGE",
+          `知识源超过最大限制 ${limit} 字节`,
+          { maxBytes: limit }
+        );
+        response.destroy(error);
+        finish(reject, error);
+        return;
+      }
+      response.on("data", (chunk) => {
+        if (settled) return;
+        const buffer = Buffer.from(chunk);
+        total += buffer.length;
+        if (total > limit) {
+          const error = createError(
+            "KNOWLEDGE_TOO_LARGE",
+            `知识源超过最大限制 ${limit} 字节`,
+            { maxBytes: limit }
+          );
+          response.destroy(error);
+          finish(reject, error);
+          return;
+        }
+        chunks.push(buffer);
+      });
       response.on("error", (error) => finish(reject, error));
       response.on("end", () => {
         const buffer = Buffer.concat(chunks);
@@ -2160,39 +2260,8 @@ function extractHtmlText(htmlInput) {
     .trim();
 }
 
-function findZipEndOfCentralDirectory(bytes) {
-  const minimum = Math.max(0, bytes.length - 65_557);
-  for (let offset = bytes.length - 22; offset >= minimum; offset -= 1) {
-    if (bytes.readUInt32LE(offset) === 0x06054b50) {
-      return offset;
-    }
-  }
-  return -1;
-}
-
-function crc32Buffer(buffer) {
-  if (zlib && typeof zlib.crc32 === "function") {
-    return zlib.crc32(buffer) >>> 0;
-  }
-  let crc = 0xffffffff;
-  for (const byte of buffer) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function normalizeZipEntryName(value) {
-  const name = String(value || "").replace(/\\/g, "/");
-  if (!name || name.includes("\u0000") || name.startsWith("/") || /^[A-Za-z]:/.test(name)) {
-    return null;
-  }
-  const parts = name.split("/");
-  if (parts.some((part) => part === "..")) return null;
-  return name.replace(/^\.\//, "");
-}
+const findZipEndOfCentralDirectory = findEndOfCentralDirectory;
+const normalizeZipEntryName = normalizeZipName;
 
 function parseDocxDocumentXml(bytes, maxUncompressedBytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 22) {
@@ -2522,7 +2591,13 @@ async function fetchKnowledgeText(initialUrl, runtime, options = {}) {
       const response = runtime.pinDns &&
           !runtime.allowPrivateKnowledgeHosts &&
           target.addresses.length
-        ? await pinnedHttpGet(parsed, target.addresses, controller.signal, headers)
+        ? await pinnedHttpGet(
+            parsed,
+            target.addresses,
+            controller.signal,
+            headers,
+            runtime.maxKnowledgeBytes
+          )
         : await runtime.fetchImpl(parsed.toString(), {
             method: "GET",
             redirect: "manual",
@@ -3056,7 +3131,8 @@ function createAiBackend(options = {}) {
       apiKey,
       timeoutMs: runtime.timeoutMs,
       signal: callOptions.signal,
-      maxResponseBytes: runtime.maxResponseBytes
+      maxResponseBytes: runtime.maxResponseBytes,
+      lookupImpl: runtime.lookupImpl
     });
     const parsed = parseModelRows(data);
     return {
@@ -3141,7 +3217,8 @@ function createAiBackend(options = {}) {
       payload: request.payload,
       timeoutMs: request.runtime.timeoutMs,
       signal: callOptions.signal,
-      maxResponseBytes: request.runtime.maxResponseBytes
+      maxResponseBytes: request.runtime.maxResponseBytes,
+      lookupImpl: request.runtime.lookupImpl
     });
     const content = extractResponseText(data);
     const choice = data.choices?.[0] || {};
@@ -3168,6 +3245,7 @@ function createAiBackend(options = {}) {
       timeoutMs: request.runtime.timeoutMs,
       signal: callOptions.signal,
       maxResponseBytes: request.runtime.maxResponseBytes,
+      lookupImpl: request.runtime.lookupImpl,
       onDelta: callOptions.onDelta
     });
   }
@@ -3355,6 +3433,8 @@ module.exports = {
   endpointUrl,
   isLoopbackHost,
   isPrivateAddress,
+  pinnedHttpGet,
+  createPinnedLookup,
   assertSafeRemoteKnowledgeUrl,
   tokenize,
   rankKnowledgeDocuments,

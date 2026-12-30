@@ -21,6 +21,22 @@ const {
   LOGIN_SHELLS,
   REMOTE_COMMAND_MAX_BYTES
 } = require("./ssh-backend.cjs");
+const { atomicWriteFile } = require("./shared/fs-safe.cjs");
+const { redactSensitiveObject } = require("./shared/redact.cjs");
+const { remoteCommandError } = require("./shared/ssh-result.cjs");
+
+function preparePrivateSocketDirectory(directory, uid) {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stats = fs.lstatSync(directory);
+  if (stats.isSymbolicLink() || !stats.isDirectory()) {
+    throw new Error("私有 Socket 目录不是普通目录");
+  }
+  if (typeof uid === "number" && stats.uid !== uid) {
+    throw new Error("私有 Socket 目录不属于当前用户");
+  }
+  fs.chmodSync(directory, 0o700);
+  return directory;
+}
 const {
   createAiBackend,
   AGENT_TOOL_CATALOG,
@@ -427,17 +443,7 @@ function clone(value) {
 }
 
 function redactSensitive(value) {
-  if (Array.isArray(value)) return value.map(redactSensitive);
-  if (!value || typeof value !== "object") return value;
-  const result = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (/(?:authValue|password|passphrase|api_key|apiKey|secret|token|authorization)/i.test(key)) {
-      result[key] = "[REDACTED]";
-    } else {
-      result[key] = redactSensitive(entry);
-    }
-  }
-  return result;
+  return redactSensitiveObject(value);
 }
 
 function createId(prefix) {
@@ -678,12 +684,7 @@ function removeKnownHostsForTarget(filePath, host, port) {
   }
   if (!changed) return false;
   const output = kept.join("\n").replace(/\n*$/, "\n");
-  const temporaryFile = `${filePath}.tmp`;
-  fs.writeFileSync(temporaryFile, output, { encoding: "utf8", mode: 0o600 });
-  try {
-    fs.chmodSync(temporaryFile, 0o600);
-  } catch {}
-  fs.renameSync(temporaryFile, filePath);
+  atomicWriteFile(filePath, output, { mode: 0o600 });
   return true;
 }
 
@@ -1211,15 +1212,7 @@ function createLocalService(options) {
     if (!Buffer.isBuffer(dek) || dek.length !== 32) {
       throw new Error("数据密钥格式无效");
     }
-    const temporaryFile = `${keyFile}.tmp`;
-    fs.writeFileSync(temporaryFile, dek, { mode: 0o600 });
-    try {
-      fs.chmodSync(temporaryFile, 0o600);
-    } catch {}
-    fs.renameSync(temporaryFile, keyFile);
-    try {
-      fs.chmodSync(keyFile, 0o600);
-    } catch {}
+    atomicWriteFile(keyFile, dek, { mode: 0o600 });
     return dek;
   }
 
@@ -1284,28 +1277,32 @@ function createLocalService(options) {
     if (process.platform === "win32") {
       return `\\\\.\\pipe\\orbitdesk-${process.pid}-${crypto.randomBytes(8).toString("hex")}`;
     }
+    const socketUid = typeof process.getuid === "function"
+      ? process.getuid()
+      : "user";
     const shortDir = path.join(
       "/tmp",
-      `orbitdesk-${process.getuid?.() || "user"}`
+      `orbitdesk-${socketUid}`
     );
     try {
-      fs.mkdirSync(shortDir, { recursive: true, mode: 0o700 });
-      fs.chmodSync(shortDir, 0o700);
+      preparePrivateSocketDirectory(shortDir, socketUid);
+      const shortPath = path.join(
+        shortDir,
+        `c-${crypto.randomBytes(6).toString("hex")}.sock`
+      );
+      if (shortPath.length <= 100) return shortPath;
     } catch {}
-    const shortPath = path.join(
-      shortDir,
-      `c-${crypto.randomBytes(6).toString("hex")}.sock`
-    );
-    if (shortPath.length <= 100) return shortPath;
     const fallbackDir = path.join(
       os.tmpdir(),
-      `od-${process.getuid?.() || "user"}`
+      `od-${socketUid}`
     );
     try {
-      fs.mkdirSync(fallbackDir, { recursive: true, mode: 0o700 });
-      fs.chmodSync(fallbackDir, 0o700);
+      preparePrivateSocketDirectory(fallbackDir, socketUid);
+      return path.join(fallbackDir, `${crypto.randomBytes(5).toString("hex")}.sock`);
     } catch {}
-    return path.join(fallbackDir, `${crypto.randomBytes(5).toString("hex")}.sock`);
+    const uniqueDir = fs.mkdtempSync(path.join(os.tmpdir(), `od-${socketUid}-`));
+    fs.chmodSync(uniqueDir, 0o700);
+    return path.join(uniqueDir, `${crypto.randomBytes(5).toString("hex")}.sock`);
   })();
   const accessToken = typeof options.accessToken === "string" &&
     options.accessToken.length > 0
@@ -1597,16 +1594,9 @@ function createLocalService(options) {
       }
       return safeProvider;
     });
-    const temporaryFile = `${dataFile}.tmp`;
-    fs.writeFileSync(
-      temporaryFile,
-      `${JSON.stringify(serializable, null, 2)}\n`,
-      { encoding: "utf8", mode: 0o600 }
-    );
-    try {
-      fs.chmodSync(temporaryFile, 0o600);
-    } catch {}
-    fs.renameSync(temporaryFile, dataFile);
+    atomicWriteFile(dataFile, `${JSON.stringify(serializable, null, 2)}\n`, {
+      mode: 0o600
+    });
   }
 
   function transferNow() {
@@ -2622,16 +2612,7 @@ function createLocalService(options) {
   }
 
   function commandResultError(result, fallback) {
-    if (!result || result.ok) return "";
-    const detail = String(
-      result.stderr ||
-      result.stdout ||
-      result.error ||
-      ""
-    ).trim();
-    if (detail) return detail;
-    if (result.timedOut) return "远程操作超时";
-    return fallback || "远程操作失败";
+    return remoteCommandError(result, fallback);
   }
 
   function friendlySudoError(error, fallback) {
@@ -2678,13 +2659,13 @@ function createLocalService(options) {
     } else if (sudoPassword) {
       result = await sshBackend.runCommand(
         sshMachine,
-        `sudo -S -p '' sh -c ${remoteSystem.shellSingleQuote(command)}`,
+        `sudo -S -p '' sh -c ${remoteSystem.shellSingleQuote(command, { allowControlChars: true })}`,
         { ...commandOptions, stdinText: `${sudoPassword}\n${stdinText}` }
       );
     } else {
       result = await sshBackend.runCommand(
         sshMachine,
-        `sudo -n sh -c ${remoteSystem.shellSingleQuote(command)}`,
+        `sudo -n sh -c ${remoteSystem.shellSingleQuote(command, { allowControlChars: true })}`,
         {
           ...commandOptions,
           ...(hasStdin ? { stdinText } : {})
@@ -11915,6 +11896,7 @@ function createLocalService(options) {
 
 module.exports = {
   createLocalService,
+  preparePrivateSocketDirectory,
   parseRefreshInfo,
   REFRESH_INFO_COMMAND,
   normalizeTaskType,

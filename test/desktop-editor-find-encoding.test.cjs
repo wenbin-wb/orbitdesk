@@ -35,7 +35,7 @@ test("desktop editor wires encoding options, find history, highlight-all and ter
     "orbitdesk:editor:find-history:v1",
     "data-od-terminal-copy-output",
     "commandOutputBlocks",
-    "parseOsc133",
+    "createSessionController",
     "data-od-editor-merge-toggle",
     "data-od-editor-merge-apply",
     "data-od-editor-merge-use-remote",

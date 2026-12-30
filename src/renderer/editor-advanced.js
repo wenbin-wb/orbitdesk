@@ -5,6 +5,7 @@
 })(typeof window !== "undefined" ? window : globalThis, function () {
   "use strict";
 
+  const Utils = typeof window !== "undefined" ? window.OrbitUtils : null;
   const MAX_TEXT_BYTES = 2 * 1024 * 1024;
   const MAX_CURSORS = 200;
   const DEFAULT_DIFF_OPTIONS = Object.freeze({
@@ -165,6 +166,7 @@
   }
 
   function escapeHtml(value) {
+    if (Utils?.escapeHtml) return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")

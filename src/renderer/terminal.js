@@ -29,32 +29,10 @@
   const SPLIT_STORAGE_KEY = "orbitdesk:terminal-split:v1";
   const FONT_STORAGE_KEY = "orbitdesk:terminal-font-size:v1";
   let sharedTextEncoder = null;
-  const TERMINAL_THEME = Object.freeze({
-    background: "#050b14",
-    foreground: "#d9ede9",
-    cursor: "#5eead4",
-    cursorAccent: "#04111d",
-    selectionBackground: "rgba(45, 212, 191, 0.34)",
-    selectionInactiveBackground: "rgba(45, 212, 191, 0.18)",
-    black: "#18222f",
-    red: "#fb7185",
-    green: "#34d399",
-    yellow: "#fbbf24",
-    blue: "#60a5fa",
-    magenta: "#c084fc",
-    cyan: "#2dd4bf",
-    white: "#d8e4ee",
-    brightBlack: "#70879a",
-    brightRed: "#fda4af",
-    brightGreen: "#6ee7b7",
-    brightYellow: "#fde68a",
-    brightBlue: "#93c5fd",
-    brightMagenta: "#d8b4fe",
-    brightCyan: "#99f6e4",
-    brightWhite: "#f7fbff"
-  });
+  const Utils = window.OrbitUtils || {};
 
   function escapeHtml(value) {
+    if (typeof Utils.escapeHtml === "function") return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -235,7 +213,7 @@
     toast: null,
     resolveMachine: null,
     listMachines: null,
-    translate: (zh, en) => zh,
+    translate: null,
     fontSize: readStoredFontSize(),
     layoutMode: "workspace",
     splitPercent: DEFAULT_SPLIT,
@@ -250,8 +228,14 @@
   };
 
   function t(zh, en) {
-    if (typeof state.translate === "function") return state.translate(zh, en ?? zh);
-    return zh;
+    const translator = typeof state.translate === "function" ? state.translate : null;
+    if (typeof Utils.t === "function") {
+      return Utils.t(zh, en, { translate: translator, lang: document.documentElement?.lang });
+    }
+    if (translator) return translator(zh, en ?? zh) ?? en ?? zh;
+    return String(document.documentElement?.lang || "zh-CN").toLowerCase().startsWith("en")
+      ? (en ?? zh)
+      : zh;
   }
 
   function bridge() {
@@ -860,25 +844,17 @@
       session.status = "error";
       return null;
     }
-    const term = new TerminalCtor({
-      allowTransparency: true,
-      convertEol: false,
-      cursorBlink: true,
-      cursorStyle: "block",
-      disableStdin: false,
-      drawBoldTextInBrightColors: true,
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+    const Core = window.OrbitTerminalCore;
+    const term = Core?.createTerminal?.(TerminalCtor, {
       fontSize: state.fontSize,
-      fontWeight: "400",
-      fontWeightBold: "700",
-      letterSpacing: 0,
-      lineHeight: 1.32,
-      minimumContrastRatio: 1,
-      rightClickSelectsWord: true,
-      scrollback: MAX_HISTORY_LINES,
-      smoothScrollDuration: 0,
-      theme: TERMINAL_THEME
+      overrides: { scrollback: MAX_HISTORY_LINES }
     });
+    if (!term) {
+      const message = t("终端公共组件不可用", "Terminal core module is unavailable");
+      session.messages.push(message);
+      session.status = "error";
+      return null;
+    }
     const FitCtor = fitAddonConstructor();
     const fitAddon = FitCtor ? new FitCtor() : null;
     session.host.hidden = false;
@@ -886,8 +862,10 @@
     if (fitAddon) term.loadAddon(fitAddon);
     session.term = term;
     session.fitAddon = fitAddon;
+    ensureShellIntegration(session);
     session.dataDisposable = term.onData((data) => {
       if (session.status !== "connected") return;
+      session.shellIntegration?.noteUserInput?.(data);
       sendInputText(session, data);
     });
     session.resizeDisposable = term.onResize(({ cols, rows }) => {
@@ -934,8 +912,49 @@
     return term;
   }
 
+  function ensureShellIntegration(session) {
+    if (!session) return null;
+    if (session.shellIntegration && !session.shellIntegration.state?.disposed) {
+      return session.shellIntegration;
+    }
+    const api = window.OrbitTerminalShellIntegration;
+    if (!api?.createSessionController) return null;
+    const controller = api.createSessionController({
+      term: () => session.term,
+      machineId: session.machineId,
+      shellHint: session.shellHint || "",
+      sendInput: (text) => sendInputText(session, text),
+      resolveShell: async (machineId) => {
+        const service = window.OrbitApi;
+        if (!service?.multiPost) return "";
+        const result = await service.multiPost("/node/loginShell", { id: machineId });
+        return String(result?.shell || "");
+      },
+      onStateChange: () => {
+        if (session === activeSession()) updateToolbar(session);
+      }
+    });
+    session.shellIntegration = controller;
+    controller.attach?.();
+    return controller;
+  }
+
+  function resetShellIntegration(session) {
+    if (!session) return;
+    session.shellIntegration?.dispose?.();
+    session.shellIntegration = null;
+  }
+
   function disposeSessionTerminal(session) {
     if (!session) return;
+    resetShellIntegration(session);
+    if (toolbarUpdateSession === session) {
+      if (toolbarUpdateTimer) {
+        clearTimeout(toolbarUpdateTimer);
+        toolbarUpdateTimer = null;
+      }
+      toolbarUpdateSession = null;
+    }
     try {
       session.dataDisposable?.dispose?.();
     } catch {}
@@ -977,7 +996,9 @@
       hasOutput: false,
       connectedOnce: false,
       connectToken: 0,
-      pendingClose: null
+      pendingClose: null,
+      shellHint: String(machine?.loginShell || ""),
+      shellIntegration: null
     };
     state.sessions.set(id, session);
     const xtermHost = state.root?.querySelector(".terminal-xterm-host");
@@ -1184,6 +1205,12 @@
       }
       session.connectedOnce = true;
       session.ready = Boolean(result?.ready) || session.ready;
+      if (result?.shellHint) {
+        session.shellHint = String(result.shellHint);
+      }
+      if (result?.ready) {
+        session.shellIntegration?.noteReady?.(session.shellHint || "");
+      }
       sendResize(session);
       scheduleFit();
       return true;
@@ -1258,21 +1285,9 @@
   }
 
   function sessionPlainText(session) {
-    if (!session?.term) return "";
-    try {
-      const selected = session.term.getSelection?.();
-      if (selected) return selected;
-      const buffer = session.term.buffer.active;
-      const lines = [];
-      for (let index = 0; index < buffer.length; index += 1) {
-        const line = buffer.getLine(index);
-        lines.push(line ? line.translateToString(true) : "");
-      }
-      while (lines.length && !lines[lines.length - 1]) lines.pop();
-      return lines.join("\n");
-    } catch {
-      return "";
-    }
+    const Core = window.OrbitTerminalCore;
+    if (!session?.term || !Core?.terminalPlainText) return "";
+    return Core.terminalPlainText(session.term);
   }
 
   async function copyActive() {
@@ -1280,20 +1295,13 @@
     if (!session) return;
     const text = sessionPlainText(session);
     if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      notify(t("终端输出已复制到剪贴板", "Terminal output copied to clipboard"), "success");
-    } catch {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      textarea.remove();
-      notify(t("终端输出已复制到剪贴板", "Terminal output copied to clipboard"), "success");
-    }
+    const copied = await window.OrbitTerminalCore?.copyText?.(text);
+    notify(
+      copied
+        ? t("终端输出已复制到剪贴板", "Terminal output copied to clipboard")
+        : t("无法写入剪贴板", "Unable to write to clipboard"),
+      copied ? "success" : "error"
+    );
   }
 
   function clearActive() {
@@ -1501,11 +1509,13 @@
     if (!session) return false;
     session.messages = [];
     session.hasOutput = false;
+    resetShellIntegration(session);
     if (session.term) {
       try {
         session.term.reset();
       } catch {}
     }
+    ensureShellIntegration(session);
     return connectSession(session);
   }
 
@@ -1751,9 +1761,13 @@
       createTerminalInstance(session);
       const text = String(message.data ?? "");
       const bytes = byteLengthOfText(text);
+      const displayText = session.shellIntegration
+        ? session.shellIntegration.filterOutput?.(text) ?? text
+        : text;
+      session.shellIntegration?.noteOutput?.(displayText);
       try {
         if (session.term && typeof session.term.write === "function") {
-          session.term.write(text, () => acknowledgeOutput(session, bytes));
+          session.term.write(displayText, () => acknowledgeOutput(session, bytes));
         } else {
           acknowledgeOutput(session, bytes);
         }
@@ -1778,6 +1792,7 @@
       setStatus(session, "error", message.message || t("终端连接异常", "Terminal connection error"));
     } else if (message.type === "ready") {
       session.ready = true;
+      session.shellIntegration?.noteReady?.(message.shellHint || session.shellHint || "");
       if (session.status === "connecting") {
         setStatus(session, "connected");
       }

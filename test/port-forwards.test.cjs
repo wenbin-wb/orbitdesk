@@ -222,7 +222,7 @@ test("global busy and starting states disable every row while only the active ro
   assert.ok(idleRow && startingRow);
   assert.match(idleRow, /data-tunnel-action="start"[^>]*disabled/);
   assert.match(startingRow, /data-tunnel-action="start"[^>]*disabled/);
-  assert.match(idleRow, /data-tunnel-action="copy"[^>]*disabled/);
+  assert.doesNotMatch(idleRow, /data-tunnel-action="copy"[^>]*disabled/);
   assert.match(startingRow, /data-tunnel-action="delete"[^>]*disabled/);
   assert.doesNotMatch(idleRow, /处理中…/);
   assert.match(startingRow, /处理中…/);

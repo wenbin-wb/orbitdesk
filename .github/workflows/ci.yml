@@ -34,6 +34,7 @@ jobs:
           find src scripts -type f \( -name '*.cjs' -o -name '*.js' \) \
             -not -path 'src/renderer/vendor/*' -print0 \
             | xargs -0 -n1 node --check
+          python3 -c 'import pathlib; [compile(path.read_text(encoding="utf-8"), str(path), "exec") for path in sorted(pathlib.Path("src").glob("*.py"))]'
 
       - name: Unit tests
         run: npm test

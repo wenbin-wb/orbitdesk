@@ -1,6 +1,8 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { atomicWriteFile: sharedAtomicWriteFile } = require("./shared/fs-safe.cjs");
+const { isPathInside: sharedIsPathInside } = require("./shared/path-safe.cjs");
 
 const BACKUP_FORMAT = "orbitdesk-encrypted-backup";
 const BACKUP_VERSION = 1;
@@ -51,6 +53,18 @@ class BackupError extends Error {
 
 function backupError(code, message) {
   return new BackupError(code, message);
+}
+
+function rejectSymlinkWithoutNoFollow(filePath, fsImpl, constants, onSymlink) {
+  if (constants.O_NOFOLLOW || typeof fsImpl.lstatSync !== "function") return;
+  let stats;
+  try {
+    stats = fsImpl.lstatSync(filePath);
+  } catch (error) {
+    if (error?.code === "ENOENT") return;
+    throw error;
+  }
+  if (stats.isSymbolicLink()) throw onSymlink();
 }
 
 function validateBackupPassword(value) {
@@ -449,24 +463,11 @@ function readWorkspaceFiles(dataDir, options = {}) {
 }
 
 function atomicWriteFile(filePath, data, fsImpl = fs, mode = 0o600) {
-  const directory = path.dirname(filePath);
-  fsImpl.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const temporaryFile = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
-  try {
-    fsImpl.writeFileSync(temporaryFile, data, { mode });
-    try {
-      fsImpl.chmodSync(temporaryFile, mode);
-    } catch {}
-    fsImpl.renameSync(temporaryFile, filePath);
-    try {
-      fsImpl.chmodSync(filePath, mode);
-    } catch {}
-  } catch (error) {
-    try {
-      fsImpl.rmSync(temporaryFile, { force: true });
-    } catch {}
-    throw error;
-  }
+  return sharedAtomicWriteFile(filePath, data, {
+    fsImpl,
+    mode,
+    directoryMode: 0o700
+  });
 }
 
 function assertDestinationAvailable(filePath, fsImpl = fs) {
@@ -643,6 +644,9 @@ function readBackupFile(filePath, options = {}) {
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0);
   let descriptor;
   try {
+    rejectSymlinkWithoutNoFollow(target, fsImpl, constants, () => {
+      throw backupError("INVALID_BACKUP_FORMAT", "备份文件不能是符号链接");
+    });
     descriptor = fsImpl.openSync(target, flags);
     const stats = fsImpl.fstatSync(descriptor);
     if (!stats.isFile()) {
@@ -789,6 +793,9 @@ function readEnvelopeMetadataHead(filePath, fsImpl = fs) {
   const constants = fsImpl.constants || fs.constants;
   let fd;
   try {
+    rejectSymlinkWithoutNoFollow(filePath, fsImpl, constants, () => {
+      throw backupError("INVALID_BACKUP_FORMAT", "安全快照不能是符号链接");
+    });
     fd = fsImpl.openSync(
       filePath,
       constants.O_RDONLY | (constants.O_NOFOLLOW || 0)
@@ -937,6 +944,9 @@ function readSafetyBackupBytesForExport(filePath, fsImpl = fs) {
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0);
   let descriptor;
   try {
+    rejectSymlinkWithoutNoFollow(filePath, fsImpl, constants, () => {
+      throw backupError("BACKUP_DESTINATION_UNSAFE", "安全快照不能是符号链接");
+    });
     descriptor = fsImpl.openSync(filePath, flags);
     const stats = fsImpl.fstatSync(descriptor);
     if (!stats.isFile() || stats.size > MAX_BACKUP_BYTES) {
@@ -964,11 +974,7 @@ function readSafetyBackupBytesForExport(filePath, fsImpl = fs) {
 }
 
 function isPathInside(parentDirectory, candidatePath) {
-  const relative = path.relative(parentDirectory, candidatePath);
-  return relative === "" ||
-    (!relative.startsWith(`..${path.sep}`) &&
-      relative !== ".." &&
-      !path.isAbsolute(relative));
+  return sharedIsPathInside(parentDirectory, candidatePath, { allowEqual: true });
 }
 
 function canonicalDirectoryPath(input, fsImpl = fs) {

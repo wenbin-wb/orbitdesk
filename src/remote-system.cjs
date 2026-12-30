@@ -1,5 +1,6 @@
 const crypto = require("node:crypto");
 const net = require("node:net");
+const { shellSingleQuote } = require("./shared/shell.cjs");
 
 const MAX_LOG_LINES = 400;
 const MAX_LISTENERS = 160;
@@ -38,10 +39,6 @@ const COMPOSE_CONFIG_FORBIDDEN_ROOTS = [
   "/snap",
   "/var/lib/orbitdesk"
 ];
-
-function shellSingleQuote(value) {
-  return `'${String(value ?? "").replace(/'/g, "'\\''")}'`;
-}
 
 function stripControl(value) {
   return String(value ?? "")

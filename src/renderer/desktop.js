@@ -3,6 +3,7 @@
 
   const Icons = window.OrbitIcons;
   const Api = window.OrbitApi;
+  const Utils = window.OrbitUtils || {};
   const terminalShellHintCache = new Map();
   const PREFS_KEY = "orbitdesk:desktop:prefs:v1";
   const LAYOUT_PREFIX = "orbitdesk:desktop:layout:v1:";
@@ -879,6 +880,7 @@
     machineId: "",
     options: {},
     open: false,
+    showContainerMounts: false,
     windows: new Map(),
     windowSeq: 0,
     zCounter: 20,
@@ -1155,6 +1157,7 @@
   }
 
   function escapeHtml(value) {
+    if (typeof Utils.escapeHtml === "function") return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -3816,6 +3819,9 @@
   }
 
   function formatBytes(value) {
+    if (typeof Utils.formatBytes === "function") {
+      return Utils.formatBytes(value, { fallback: "—" });
+    }
     const bytes = Number(value);
     if (!Number.isFinite(bytes) || bytes <= 0) return "—";
     const units = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -3850,6 +3856,9 @@
   }
 
   function formatDateTime(value) {
+    if (typeof Utils.formatDateTime === "function") {
+      return Utils.formatDateTime(value);
+    }
     const timestamp = Number(value);
     const looksNumeric = typeof value === "number" ||
       value === null ||
@@ -3874,6 +3883,9 @@
   }
 
   function normalizeDisks(machine) {
+    if (typeof Utils.normalizeDisks === "function") {
+      return Utils.normalizeDisks(machine);
+    }
     const list = Array.isArray(machine?.disks)
       ? machine.disks
           .map((disk) => {
@@ -3904,6 +3916,36 @@
       }];
     }
     return [];
+  }
+
+  function isContainerMount(disk) {
+    const mount = String(disk?.mount || "").toLowerCase();
+    const device = String(disk?.device || "").toLowerCase();
+    return mount === "overlay" ||
+      mount.startsWith("overlay@") ||
+      mount.startsWith("/var/lib/docker/") ||
+      mount.includes("/docker/rootfs/overlayfs/") ||
+      device === "overlay" ||
+      device.startsWith("overlay@") ||
+      device.includes("/docker/rootfs/overlayfs/");
+  }
+
+  function splitDisks(disks) {
+    const visible = [];
+    const container = [];
+    for (const disk of Array.isArray(disks) ? disks : []) {
+      (isContainerMount(disk) ? container : visible).push(disk);
+    }
+    return { visible, container };
+  }
+
+  function containerMountToggleMarkup(count) {
+    if (!count) return "";
+    return `<button class="od-pc-mount-toggle" type="button" data-od-toggle-container-mounts aria-expanded="${state.showContainerMounts ? "true" : "false"}">
+      ${state.showContainerMounts
+        ? t(`隐藏容器挂载点 (${count})`, `Hide container mounts (${count})`)
+        : t(`显示容器挂载点 (${count})`, `Show container mounts (${count})`)}
+    </button>`;
   }
 
   function parseProcessList(stdout) {
@@ -8453,7 +8495,11 @@
 
   function renderComputer(win) {
     const machine = win.data.machine || state.machine || {};
-    const disks = normalizeDisks(machine);
+    const allDisks = normalizeDisks(machine);
+    const diskGroups = splitDisks(allDisks);
+    const disks = state.showContainerMounts
+      ? allDisks
+      : diskGroups.visible;
     const reboot = win.data.reboot || { active: false, message: "", tone: "" };
     const status = machineStatus();
     const cpu = Number(machine.cpu);
@@ -8464,7 +8510,7 @@
         <div><strong>${escapeHtml(value)}</strong><small>${escapeHtml(label)}${note ? ` · ${escapeHtml(note)}` : ""}</small></div>
       </div>`;
     const diskCards = disks.length
-      ? disks.map((entry) => `<button class="od-pc-disk" type="button" data-od-open-files-path="${attr(entry.mount)}" title="${attr(t("在文件管理器中打开挂载点", "Open mount in Files"))}">
+      ? disks.map((entry) => `<button class="od-pc-disk" type="button" data-od-open-files-path="${attr(entry.mount)}" title="${attr(`${entry.mount} · ${t("在文件管理器中打开挂载点", "Open mount in Files")}`)}">
           <div class="od-disk-head"><strong>${escapeHtml(entry.mount)}</strong><span>${entry.percent}%</span></div>
           <div class="od-progress"><span style="width:${entry.percent}%"></span></div>
           <small>${escapeHtml(entry.device || t("挂载点", "Mount point"))}${entry.totalBytes > 0 ? ` · ${formatBytes(entry.usedBytes)} / ${formatBytes(entry.totalBytes)}` : ""}</small>
@@ -8510,6 +8556,7 @@
             <div class="od-pc-column">
               <section class="od-pc-panel">
                 <div class="od-section-title">${icon("disk", 14)} ${t("磁盘与存储", "Disks and storage")}</div>
+                ${containerMountToggleMarkup(diskGroups.container.length)}
                 <div class="od-pc-disks">${diskCards}</div>
               </section>
               <section class="od-pc-panel">
@@ -8716,6 +8763,11 @@
       const pathButton = event.target.closest?.("[data-od-open-files-path]");
       if (pathButton) {
         openApp("files", { path: pathButton.dataset.odOpenFilesPath || "/", newWindow: false });
+        return;
+      }
+      if (event.target.closest?.("[data-od-toggle-container-mounts]")) {
+        state.showContainerMounts = !state.showContainerMounts;
+        renderComputer(win);
         return;
       }
       if (event.target.closest?.("[data-od-pc-refresh]")) {
@@ -10329,7 +10381,8 @@
     const TerminalCtor = window.Terminal || window.xterm?.Terminal;
     const FitCtor = window.FitAddon?.FitAddon || window.FitAddon;
     const TETools = window.OrbitTerminalEditorTools;
-    if (!TerminalCtor || !FitCtor) {
+    const TerminalCore = window.OrbitTerminalCore;
+    if (!TerminalCtor || !FitCtor || !TerminalCore?.createTerminal) {
       win.body.innerHTML = `<div class="od-app-error">${icon("warning", 28)}<strong>${escapeHtml(t("终端组件不可用", "Terminal component unavailable"))}</strong></div>`;
       return;
     }
@@ -10382,35 +10435,9 @@
       statusDot?.classList.toggle("is-error", stateName === "error");
       options.onStatusChange?.(text, stateName);
     };
-    const term = new TerminalCtor({
+    const term = TerminalCore.createTerminal(TerminalCtor, {
       fontSize: initialFontSize,
-      fontFamily: '"SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
-      cursorBlink: true,
-      scrollback: 5000,
-      allowProposedApi: false,
-      theme: {
-        background: "#050b14",
-        foreground: "#d9ede9",
-        cursor: "#5eead4",
-        cursorAccent: "#04111d",
-        selectionBackground: "rgba(45, 212, 191, 0.34)",
-        black: "#18222f",
-        red: "#fb7185",
-        green: "#34d399",
-        yellow: "#fbbf24",
-        blue: "#60a5fa",
-        magenta: "#c084fc",
-        cyan: "#2dd4bf",
-        white: "#d8e4ee",
-        brightBlack: "#70879a",
-        brightRed: "#fda4af",
-        brightGreen: "#6ee7b7",
-        brightYellow: "#fde68a",
-        brightBlue: "#93c5fd",
-        brightMagenta: "#d8b4fe",
-        brightCyan: "#99f6e4",
-        brightWhite: "#f7fbff"
-      }
+      overrides: { allowProposedApi: false }
     });
     const fit = new FitCtor();
     term.loadAddon(fit);
@@ -10464,7 +10491,7 @@
     let remoteHomePath = "";
     let remoteHomePromise = null;
     const shellIntegrationApi = window.OrbitTerminalShellIntegration || null;
-    const shellTracker = shellIntegrationApi?.createTracker?.() || null;
+    let shellIntegration = null;
     const commandOutputCopyButton = win.body.querySelector("[data-od-terminal-copy-output]");
     const commandOutputBlocks = [];
     const outputExpandedBlocks = new Set();
@@ -10472,11 +10499,7 @@
     let commandBlockStartRow = null;
     const integrationBadge = win.body.querySelector("[data-od-terminal-integration]");
     const shellIntegrationButton = win.body.querySelector("[data-od-terminal-shell-integration]");
-    const shellIntegrationDisposables = [];
     let shellHint = String(options.shellHint || "").trim();
-    let shellIntegrationInjected = false;
-    let shellIntegrationUserTyped = false;
-    let shellIntegrationAutoTimer = null;
     let terminalReady = false;
     const updateCommandOutputCopyButton = () => {
       if (!commandOutputCopyButton) return;
@@ -10495,7 +10518,7 @@
     };
     const updateShellIntegrationBadge = () => {
       if (!integrationBadge) return;
-      const info = shellTracker?.state;
+      const info = shellIntegration?.snapshot?.();
       if (!info?.active) {
         integrationBadge.hidden = true;
         integrationBadge.textContent = "";
@@ -10523,20 +10546,44 @@
         Number.isInteger(info.lastExitCode) && info.lastExitCode !== 0
       );
     };
-    const handleShellOsc = (identifier, data) => {
-      if (!shellTracker) return false;
-      if (!shellTracker.handleOsc(identifier, data)) return false;
-      if (Number(identifier) === 133) {
-        const event = shellIntegrationApi?.parseOsc133?.(data);
-        if (event?.kind === "C") {
-          const buffer = term.buffer?.active;
+    if (!options.containerId && shellIntegrationApi?.createSessionController) {
+      shellIntegration = shellIntegrationApi.createSessionController({
+        term: () => term,
+        machineId,
+        shellHint: shellHint || terminalShellHintCache.get(machineId) || "",
+        sendInput: (text) => {
+          if (closed) return false;
+          try {
+            terminalApi.sendTerminalInput?.(actualId, text);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        resolveShell: async (id) => {
+          const known = shellHint || terminalShellHintCache.get(id) || "";
+          if (shellIntegrationApi?.normalizeShell?.(known)) return known;
+          const result = await api().multiPost("/node/loginShell", { id });
+          const shell = String(result?.shell || "").trim();
+          if (shell) {
+            shellHint = shell;
+            terminalShellHintCache.set(id, shell);
+          }
+          return shell;
+        },
+        onShellHint: (hint) => {
+          shellHint = hint;
+          terminalShellHintCache.set(machineId, hint);
+        },
+        onCommandStart: ({ term: currentTerm }) => {
+          const buffer = currentTerm?.buffer?.active;
           commandBlockStartRow = buffer
             ? buffer.baseY + buffer.cursorY
             : null;
-        } else if (event?.kind === "D" &&
-            commandBlockStartRow !== null &&
-            term.buffer?.active) {
-          const buffer = term.buffer.active;
+        },
+        onCommandEnd: ({ term: currentTerm, state: shellState, exitCode }) => {
+          if (commandBlockStartRow === null || !currentTerm?.buffer?.active) return;
+          const buffer = currentTerm.buffer.active;
           const endRow = Math.max(
             commandBlockStartRow,
             buffer.baseY + buffer.cursorY
@@ -10545,83 +10592,28 @@
             id: ++commandOutputSequence,
             startRow: commandBlockStartRow,
             endRow,
-            exitCode: event.exitCode ?? shellTracker.state.lastExitCode ?? null,
+            exitCode: exitCode ?? shellState?.lastExitCode ?? null,
             at: Date.now()
           });
           if (commandOutputBlocks.length > 50) commandOutputBlocks.shift();
           commandBlockStartRow = null;
           updateCommandOutputCopyButton();
-        }
-      }
-      if (Number(identifier) === 7 && shellTracker.state.cwdKnown) {
-        terminalCwdKind = "known";
-        terminalCwd = shellTracker.state.cwd;
-        initialPathPending = "";
-      }
-      updateShellIntegrationBadge();
-      return true;
-    };
-    const registerShellIntegrationHandlers = () => {
-      if (!shellTracker || !term.parser?.registerOscHandler) return;
-      for (const identifier of [7, 133]) {
-        try {
-          const disposable = term.parser.registerOscHandler(
-            identifier,
-            (data) => handleShellOsc(identifier, data)
-          );
-          if (disposable) shellIntegrationDisposables.push(disposable);
-        } catch {}
-      }
-    };
+        },
+        onCwdChange: ({ cwd }) => {
+          terminalCwdKind = "known";
+          terminalCwd = cwd;
+          initialPathPending = "";
+        },
+        onStateChange: updateShellIntegrationBadge
+      });
+      shellIntegration.attach?.();
+    }
     const applyShellIntegration = (hint = "") => {
-      if (closed || options.containerId || !terminalReady) return false;
-      const script = shellIntegrationApi?.buildIntegrationScript?.(
-        hint || shellHint || terminalShellHintCache.get(machineId) || ""
-      );
-      if (!script) return false;
-      try {
-        terminalApi.sendTerminalInput?.(actualId, `${script}\r`);
-        shellIntegrationInjected = true;
-        if (shellIntegrationAutoTimer) {
-          clearTimeout(shellIntegrationAutoTimer);
-          shellIntegrationAutoTimer = null;
-        }
-        return true;
-      } catch {
-        return false;
-      }
+      if (closed || !terminalReady || !shellIntegration) return Promise.resolve(false);
+      return shellIntegration.install(hint || shellHint || terminalShellHintCache.get(machineId) || "", {
+        manual: true
+      });
     };
-    const scheduleShellIntegration = () => {
-      if (closed || options.containerId || shellIntegrationInjected) return;
-      if (shellIntegrationAutoTimer) clearTimeout(shellIntegrationAutoTimer);
-      shellIntegrationAutoTimer = setTimeout(() => {
-        shellIntegrationAutoTimer = null;
-        if (closed || shellIntegrationInjected || shellIntegrationUserTyped) return;
-        const known = shellHint || terminalShellHintCache.get(machineId) || "";
-        if (known) {
-          if (shellIntegrationApi?.normalizeShell?.(known)) {
-            applyShellIntegration(known);
-          }
-          return;
-        }
-        void (async () => {
-          try {
-            const result = await api().multiPost("/node/loginShell", {
-              id: machineId
-            });
-            if (closed || shellIntegrationInjected || shellIntegrationUserTyped) return;
-            const shell = String(result?.shell || "").trim();
-            if (!shell) return;
-            shellHint = shell;
-            terminalShellHintCache.set(machineId, shell);
-            if (shellIntegrationApi?.normalizeShell?.(shell)) {
-              applyShellIntegration(shell);
-            }
-          } catch {}
-        })();
-      }, 480);
-    };
-    registerShellIntegrationHandlers();
 
     const sendInitialPath = () => {
       if (!initialPathPending || closed || !stillCurrent()) return;
@@ -11274,19 +11266,18 @@
       fitNow();
     };
     const copySelection = async () => {
-      const selection = term.getSelection?.() || "";
+      const selection = TerminalCore.terminalSelection(term);
       if (!selection) {
         notify(t("请先选择要复制的终端文本", "Select terminal text to copy first"), "warning");
         return false;
       }
-      try {
-        await navigator.clipboard.writeText(selection);
+      const copied = await TerminalCore.copyText(selection);
+      if (copied) {
         notify(t("终端选区已复制", "Terminal selection copied"), "success");
         return true;
-      } catch {
-        notify(t("无法写入剪贴板", "Unable to write to clipboard"), "error");
-        return false;
       }
+      notify(t("无法写入剪贴板", "Unable to write to clipboard"), "error");
+      return false;
     };
     const readCommandOutputBlock = (block) => {
       const buffer = term.buffer?.active;
@@ -11314,14 +11305,13 @@
         notify(t("该命令没有可复制的输出", "That command produced no output to copy"), "info");
         return false;
       }
-      try {
-        await navigator.clipboard.writeText(text);
+      const copied = await TerminalCore.copyText(text);
+      if (copied) {
         notify(t("命令输出已复制", "Command output copied"), "success");
         return true;
-      } catch {
-        notify(t("无法写入剪贴板", "Unable to write to clipboard"), "error");
-        return false;
       }
+      notify(t("无法写入剪贴板", "Unable to write to clipboard"), "error");
+      return false;
     };
     const pasteClipboard = async () => {
       try {
@@ -11524,7 +11514,7 @@
           notify(t("容器终端不支持自动安装 Shell 集成", "Shell integration is unavailable in container terminals"), "warning");
           return;
         }
-        if (!shellIntegrationApi) {
+        if (!shellIntegration) {
           notify(t("Shell 集成模块不可用", "Shell integration module is unavailable"), "warning");
           return;
         }
@@ -11532,15 +11522,17 @@
           notify(t("终端尚未连接完成，请稍候再试", "The terminal is not connected yet; try again shortly"), "info");
           return;
         }
-        const sent = applyShellIntegration(
+        void applyShellIntegration(
           shellHint || terminalShellHintCache.get(machineId) || ""
-        );
-        if (sent) {
-          notify(t("已发送 Shell 集成脚本（支持 bash / zsh / fish / POSIX sh）", "Shell integration script sent (bash / zsh / fish / POSIX sh)"), "info");
-          term.focus();
-        } else {
-          notify(t("当前 Shell 不受支持，无法安装集成", "The current shell is not supported for automatic integration"), "warning");
-        }
+        ).then((sent) => {
+          if (closed) return;
+          if (sent) {
+            notify(t("已发送 Shell 集成脚本（支持 bash / zsh / fish / POSIX sh）", "Shell integration script sent (bash / zsh / fish / POSIX sh)"), "info");
+            term.focus();
+          } else {
+            notify(t("当前 Shell 不受支持，无法安装集成", "The current shell is not supported for automatic integration"), "warning");
+          }
+        });
         return;
       }
     });
@@ -11607,9 +11599,13 @@
           if (message.type === "data") {
             const text = String(message.data ?? "");
             const bytes = encoder.encode(text).byteLength;
-            observeTerminalOutput(text);
+            const displayText = shellIntegration
+              ? shellIntegration.filterOutput(text)
+              : text;
+            observeTerminalOutput(displayText);
+            shellIntegration?.noteOutput?.(displayText);
             try {
-              term.write(text, () => {
+              term.write(displayText, () => {
                 try {
                   terminalApi.ackTerminal?.(actualId, bytes);
                 } catch {}
@@ -11623,7 +11619,7 @@
             terminalReady = true;
             setStatus(t("已连接", "Connected"), "online");
             sendInitialPath();
-            scheduleShellIntegration();
+            shellIntegration?.noteReady?.(message.shellHint || shellHint);
           } else if (message.type === "exit") {
             installGuard?.clear?.();
             secretInputMode = false;
@@ -11645,7 +11641,7 @@
         })
       : () => {};
     term.onData((data) => {
-      if (!shellIntegrationInjected && data) shellIntegrationUserTyped = true;
+      shellIntegration?.noteUserInput?.(data);
       observeTerminalInput(data);
       try {
         terminalApi.sendTerminalInput?.(actualId, data);
@@ -11705,15 +11701,8 @@
         clearTimeout(installBannerTimer);
         installBannerTimer = null;
       }
-      if (shellIntegrationAutoTimer) {
-        clearTimeout(shellIntegrationAutoTimer);
-        shellIntegrationAutoTimer = null;
-      }
-      for (const disposable of shellIntegrationDisposables.splice(0)) {
-        try {
-          disposable?.dispose?.();
-        } catch {}
-      }
+      shellIntegration?.dispose?.();
+      shellIntegration = null;
       observer?.disconnect();
       offData?.();
       document.removeEventListener("keydown", onTerminalKeydownCapture, true);
@@ -11761,6 +11750,7 @@
         if (hintedShell) {
           shellHint = hintedShell;
           terminalShellHintCache.set(machineId, hintedShell);
+          if (shellIntegration) shellIntegration.state.shellHint = hintedShell;
         }
         setStatus(
           result?.ready ? t("已连接", "Connected") : t("连接中…", "Connecting…"),
@@ -11769,8 +11759,8 @@
         if (result?.ready) {
           terminalReady = true;
           sendInitialPath();
+          shellIntegration?.noteReady?.(hintedShell || shellHint);
         }
-        scheduleShellIntegration();
         fitNow();
       } catch (error) {
         if (closed || !stillCurrent() || token !== connectToken) return;
@@ -11802,14 +11792,16 @@
   }
 
   function renderTaskDisksHtml(machine = {}) {
-    const disks = normalizeDisks(machine);
-    return disks.length
-      ? disks.map((disk) => `<div class="od-disk-row">
+    const allDisks = normalizeDisks(machine);
+    const diskGroups = splitDisks(allDisks);
+    const disks = state.showContainerMounts ? allDisks : diskGroups.visible;
+    return `${containerMountToggleMarkup(diskGroups.container.length)}${disks.length
+      ? disks.map((disk) => `<div class="od-disk-row" title="${attr(disk.mount)}">
           <div class="od-disk-head"><strong>${escapeHtml(disk.mount)}</strong><span>${disk.percent}%</span></div>
           <div class="od-progress"><span style="width:${disk.percent}%"></span></div>
           <small>${escapeHtml(disk.device || t("挂载点", "Mount point"))}${disk.totalBytes > 0 ? ` · ${formatBytes(disk.usedBytes)} / ${formatBytes(disk.totalBytes)}` : ""}</small>
         </div>`).join("")
-      : `<div class="od-empty-note">${escapeHtml(t("尚未采集磁盘数据", "No disk data yet"))}</div>`;
+      : `<div class="od-empty-note">${escapeHtml(t("尚未采集磁盘数据", "No disk data yet"))}</div>`}`;
   }
 
   function renderTaskSummaryHtml(machine = {}) {
@@ -12304,6 +12296,11 @@
       }
       if (event.target.closest?.("[data-od-refresh-task]")) {
         void refresh();
+        return;
+      }
+      if (event.target.closest?.("[data-od-toggle-container-mounts]")) {
+        state.showContainerMounts = !state.showContainerMounts;
+        updateTaskManagerData(win);
         return;
       }
       const sortButton = event.target.closest?.("[data-od-sort-process]");
@@ -19014,6 +19011,16 @@
     const direction = event.target.closest?.("[data-od-resize]")?.dataset.odResize || "se";
     const startX = event.clientX;
     const startY = event.clientY;
+    const initialRect = { x: win.x, y: win.y, w: win.w, h: win.h };
+    const initialMaximized = Boolean(win.maximized);
+    const initialSnapState = win.snapState
+      ? {
+          zone: win.snapState.zone,
+          restoreRect: win.snapState.restoreRect
+            ? { ...win.snapState.restoreRect }
+            : undefined
+        }
+      : null;
     let origin = { x: win.x, y: win.y, w: win.w, h: win.h };
     if (win.maximized && typeof win.element?.getBoundingClientRect === "function") {
       const visibleRect = win.element.getBoundingClientRect();
@@ -19085,14 +19092,18 @@
       document.removeEventListener("pointercancel", cancel);
       state.resizeCleanup = null;
       cancelResizeFrame();
+      win.x = initialRect.x;
+      win.y = initialRect.y;
+      win.w = initialRect.w;
+      win.h = initialRect.h;
+      win.maximized = initialMaximized;
+      win.snapState = initialSnapState;
       applyWindowRect(win);
+      win.onResize?.();
+      saveLayout();
     };
     state.resizeCleanup?.();
-    state.resizeCleanup = () => {
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", up);
-      document.removeEventListener("pointercancel", cancel);
-    };
+    state.resizeCleanup = cancel;
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
     document.addEventListener("pointercancel", cancel);
@@ -20505,8 +20516,7 @@
         event.preventDefault();
         const now = Date.now();
         const cached = state.altTabSession;
-        const cachedOrder = cached && now - cached.at < 2500 &&
-            Boolean(cached.shiftKey) === Boolean(event.shiftKey)
+        const cachedOrder = cached && now - cached.at < 2500
           ? cached.order.filter((id) =>
               visible.some((win) => win.id === id))
           : [];
@@ -20557,9 +20567,11 @@
         event.target?.closest?.(".xterm, .terminal-root, .terminal-drawer")
       );
       if (editable || terminalFocused) return;
-      const isMacPlatform = /mac/i.test(
-        String(navigator.platform || navigator.userAgent || "")
-      );
+      const isMacPlatform = typeof Utils.isMacPlatform === "function"
+        ? Utils.isMacPlatform({ platform: state.options.platform })
+        : state.options.platform
+          ? state.options.platform === "darwin"
+          : /mac/i.test(String(navigator.platform || navigator.userAgent || ""));
       if (!isMacPlatform && !event.shiftKey) return;
       if (key === "w" && state.activeId) {
         event.preventDefault();

@@ -23,16 +23,18 @@ function commandExists(command) {
 
 const arch = argument("arch", "x64");
 const appDir = path.join(buildRoot, `OrbitDesk-linux-${arch}`);
-const desktopEntry = `[Desktop Entry]
+const desktopEntryBody = (exec) => `[Desktop Entry]
 Name=OrbitDesk
 Comment=Offline-first SSH, SFTP and server operations workspace
-Exec=/opt/OrbitDesk/OrbitDesk %U
+Exec=${exec}
 Icon=orbitdesk
 Terminal=false
 Type=Application
 Categories=Network;Development;
 StartupWMClass=OrbitDesk
 `;
+const debDesktopEntry = desktopEntryBody("/opt/OrbitDesk/OrbitDesk %U");
+const appImageDesktopEntry = desktopEntryBody("OrbitDesk %U");
 
 function createDeb() {
   if (!commandExists("dpkg-deb")) {
@@ -49,7 +51,7 @@ function createDeb() {
   fs.symlinkSync("/opt/OrbitDesk/OrbitDesk", path.join(binDir, "orbitdesk"));
   const appsDir = path.join(stage, "usr", "share", "applications");
   fs.mkdirSync(appsDir, { recursive: true });
-  fs.writeFileSync(path.join(appsDir, "orbitdesk.desktop"), desktopEntry);
+  fs.writeFileSync(path.join(appsDir, "orbitdesk.desktop"), debDesktopEntry);
   const iconDir = path.join(
     stage,
     "usr",
@@ -117,14 +119,14 @@ function createAppImage() {
   fs.rmSync(appImageDir, { recursive: true, force: true });
   fs.cpSync(appDir, appImageDir, { recursive: true, verbatimSymlinks: true });
   fs.symlinkSync("OrbitDesk", path.join(appImageDir, "AppRun"));
-  fs.writeFileSync(path.join(appImageDir, "orbitdesk.desktop"), desktopEntry);
+  fs.writeFileSync(path.join(appImageDir, "orbitdesk.desktop"), appImageDesktopEntry);
   fs.copyFileSync(
     path.join(projectRoot, "assets", "icon.png"),
     path.join(appImageDir, "orbitdesk.png")
   );
   const shareApps = path.join(appImageDir, "usr", "share", "applications");
   fs.mkdirSync(shareApps, { recursive: true });
-  fs.writeFileSync(path.join(shareApps, "orbitdesk.desktop"), desktopEntry);
+  fs.writeFileSync(path.join(shareApps, "orbitdesk.desktop"), appImageDesktopEntry);
   const shareMeta = path.join(appImageDir, "usr", "share", "metainfo");
   fs.mkdirSync(shareMeta, { recursive: true });
   fs.copyFileSync(

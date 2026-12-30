@@ -237,3 +237,49 @@ test("component manager verifies installed archives, hashes and legacy state", (
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("component manager keeps the previous valid cached archive when verification fails", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbitdesk-component-cache-"));
+  try {
+    const manager = createComponentManager({ rootDirectory: root });
+    const sourceRoot = path.join(root, "source");
+    fs.mkdirSync(sourceRoot, { recursive: true });
+    const valid = buildZip(sourceRoot, "browser-v1.zip", {
+      "serve/browser/version.txt": "v1"
+    });
+    const invalid = buildZip(sourceRoot, "browser-bad.zip", {
+      "serve/browser/version.txt": "bad"
+    });
+    const digest = crypto.createHash("sha256")
+      .update(fs.readFileSync(valid))
+      .digest("hex");
+    const manifest = (archive, sha256, version) => ({
+      source: "offline",
+      components: {
+        browser: {
+          version,
+          archive: path.basename(archive),
+          target: "serve/browser",
+          sha256
+        }
+      }
+    });
+    assert.equal(manager.install(manifest(valid, digest, "1.0.0"), {
+      archiveRoot: sourceRoot
+    }).ok, true);
+    const cached = path.join(manager.paths.packagesDirectory, "browser.zip");
+    const cachedBefore = fs.readFileSync(cached);
+    assert.throws(() => manager.install(
+      manifest(invalid, "0".repeat(64), "1.0.1"),
+      { archiveRoot: sourceRoot }
+    ), /SHA-256/);
+    assert.deepEqual(fs.readFileSync(cached), cachedBefore);
+    assert.equal(
+      fs.readdirSync(manager.paths.packagesDirectory)
+        .filter((name) => name.endsWith(".tmp")).length,
+      0
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

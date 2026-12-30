@@ -52,12 +52,13 @@ test("terminal stack uses vendored MIT xterm.js and FitAddon", () => {
 
   assert.match(indexSource, /vendor\/xterm\/xterm\.css[\s\S]*terminal\.css[\s\S]*terminal-files\.css/);
   assert.match(indexSource, /vendor\/xterm\/xterm\.js[\s\S]*vendor\/xterm\/addon-fit\.js[\s\S]*terminal-files\.js[\s\S]*terminal\.js/);
-  assert.match(terminalSource, /new TerminalCtor\(/);
+  assert.match(terminalSource, /OrbitTerminalCore/);
+  assert.match(terminalSource, /createTerminal\?\.\(TerminalCtor/);
   assert.match(terminalSource, /new FitCtor\(/);
   assert.match(terminalSource, /term\.onData\(/);
   assert.match(terminalSource, /term\.onResize\(/);
   assert.match(terminalSource, /fitAddon\.fit\(\)/);
-  assert.match(terminalSource, /session\.term\.write\(text,/);
+  assert.match(terminalSource, /session\.term\.write\(displayText,/);
   assert.match(terminalSource, /session\.term\?\.dispose\?\.\(\)/);
   assert.match(terminalSource, /function allocateSessionId/);
   assert.match(terminalSource, /cryptoApi\.randomUUID/);

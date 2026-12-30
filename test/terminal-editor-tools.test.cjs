@@ -312,6 +312,41 @@ test("advanced replace preserves captures, literal replacement and selection bou
   assert.equal(invalid.text, text);
 });
 
+test("advanced regex replace matches native numbered capture fallback semantics", () => {
+  const cases = [
+    ["ab", "(a)", "$12", "a2b"],
+    ["ab", "(a)", "$01", "ab"],
+    ["ab", "(a)", "$02", "$02b"],
+    ["abc", "(a)(b)", "$20", "b0c"],
+    ["abc", "(a)(b)", "$0", "$0c"]
+  ];
+  for (const [text, query, replacement, expected] of cases) {
+    const result = tools.replaceAllAdvanced(text, query, replacement, {
+      regex: true
+    });
+    assert.equal(result.ok, true, `${query} ${replacement}`);
+    assert.equal(result.text, expected, `${query} ${replacement}`);
+  }
+});
+
+test("regex safety rejects overlapping alternation quantifiers", () => {
+  for (const pattern of ["(a|aa)+$", "(?:foo|foobar)*", "(x|x?)+"]) {
+    const result = tools.findTextMatchesAdvanced("aaaa", pattern, {
+      regex: true
+    });
+    assert.equal(result.ok, false, pattern);
+    assert.match(result.error, /量词|卡顿/);
+    const replaced = tools.replaceAllAdvanced("aaaa", pattern, "x", {
+      regex: true
+    });
+    assert.equal(replaced.ok, false, pattern);
+  }
+  const overlapping = tools.findTextMatchesAdvanced("aaaa", "(a|aa)+$", {
+    regex: true
+  });
+  assert.match(overlapping.error, /重叠分支量词/);
+});
+
 test("newline, BOM and text encoding helpers are stable and idempotent", () => {
   assert.equal(tools.detectNewlineStyle("a\nb\n"), "lf");
   assert.equal(tools.detectNewlineStyle("a\r\nb\r\n"), "crlf");

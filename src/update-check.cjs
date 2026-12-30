@@ -4,6 +4,8 @@ const RELEASES_API =
   "https://api.github.com/repos/wenbin-wb/orbitdesk/releases/latest";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
+const ALLOWED_UPDATE_HOSTS = new Set(["api.github.com", "github.com"]);
+const PROJECT_RELEASE_PATH = "/wenbin-wb/orbitdesk/releases";
 
 function normalizeVersion(value) {
   const match = String(value || "")
@@ -32,52 +34,129 @@ function compareVersions(left, right) {
   return a.prerelease.localeCompare(b.prerelease, "en", { numeric: true });
 }
 
+function isAllowedReleaseUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || ""));
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" ||
+      parsed.hostname !== "github.com" ||
+      parsed.username ||
+      parsed.password) {
+    return false;
+  }
+  return parsed.pathname === PROJECT_RELEASE_PATH ||
+    parsed.pathname.startsWith(`${PROJECT_RELEASE_PATH}/`);
+}
+
+function validateRedirectTarget(location, currentUrl) {
+  let next;
+  try {
+    next = new URL(String(location), currentUrl);
+  } catch {
+    throw new Error("更新检查重定向地址无效");
+  }
+  if (next.protocol !== "https:" ||
+      next.username ||
+      next.password ||
+      !ALLOWED_UPDATE_HOSTS.has(next.hostname)) {
+    throw new Error("更新检查重定向目标不受信任");
+  }
+  return next.toString();
+}
+
 function requestJson(url, options = {}, redirects = 0) {
   return new Promise((resolve, reject) => {
     const getter = options.get || https.get;
-    const request = getter(
-      url,
-      {
-        headers: {
-          "User-Agent": "OrbitDesk-UpdateCheck",
-          Accept: "application/vnd.github+json"
-        }
-      },
-      (response) => {
-        const status = Number(response.statusCode || 0);
-        const location = response.headers?.location;
-        if (status >= 300 && status < 400 && location && redirects < 2) {
-          response.resume?.();
-          resolve(requestJson(location, options, redirects + 1));
-          return;
-        }
-        let body = "";
-        response.setEncoding("utf8");
-        response.on("data", (chunk) => {
-          body += chunk;
-          if (body.length > MAX_RESPONSE_BYTES) {
-            request.destroy(new Error("更新检查响应过大"));
-          }
-        });
-        response.on("end", () => {
-          try {
-            resolve({ status, data: body ? JSON.parse(body) : null });
-          } catch {
-            reject(new Error("更新检查响应无法解析"));
-          }
-        });
-        response.on("error", reject);
-      }
-    );
     const timeoutMs = Number(options.timeoutMs) > 0
       ? Number(options.timeoutMs)
       : DEFAULT_TIMEOUT_MS;
+    let settled = false;
+    let timer = null;
+    const done = (callback) => (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      callback(value);
+    };
+    const succeed = done(resolve);
+    const fail = done(reject);
+    let request;
+    try {
+      request = getter(
+        url,
+        {
+          headers: {
+            "User-Agent": "OrbitDesk-UpdateCheck",
+            Accept: "application/vnd.github+json"
+          }
+        },
+        (response) => {
+          const status = Number(response.statusCode || 0);
+          const location = response.headers?.location;
+          if (status >= 300 && status < 400 && location && redirects < 2) {
+            response.resume?.();
+            let nextUrl;
+            try {
+              nextUrl = validateRedirectTarget(location, url);
+            } catch (error) {
+              fail(error);
+              return;
+            }
+            succeed(requestJson(nextUrl, options, redirects + 1));
+            return;
+          }
+          let body = "";
+          let bytes = 0;
+          response.setEncoding("utf8");
+          response.on("data", (chunk) => {
+            if (settled) return;
+            bytes += Buffer.byteLength(String(chunk), "utf8");
+            if (bytes > MAX_RESPONSE_BYTES) {
+              const error = new Error("更新检查响应过大");
+              try {
+                request.destroy(error);
+              } catch {}
+              fail(error);
+              return;
+            }
+            body += chunk;
+          });
+          response.on("end", () => {
+            if (settled) return;
+            try {
+              succeed({ status, data: body ? JSON.parse(body) : null });
+            } catch {
+              fail(new Error("更新检查响应无法解析"));
+            }
+          });
+          response.on("error", fail);
+        }
+      );
+    } catch (error) {
+      fail(error);
+      return;
+    }
+    timer = setTimeout(() => {
+      const error = new Error("检查更新超时");
+      try {
+        request.destroy?.(error);
+      } catch {}
+      fail(error);
+    }, timeoutMs);
+    timer.unref?.();
     if (typeof request.setTimeout === "function") {
       request.setTimeout(timeoutMs, () => {
-        request.destroy(new Error("检查更新超时"));
+        const error = new Error("检查更新超时");
+        try {
+          request.destroy?.(error);
+        } catch {}
+        fail(error);
       });
     }
-    request.on("error", reject);
+    request.on("error", fail);
   });
 }
 
@@ -125,7 +204,7 @@ async function checkForUpdates(options = {}) {
       latestVersion,
       tagName: String(data.tag_name || ""),
       name: String(data.name || ""),
-      htmlUrl: String(data.html_url || ""),
+      htmlUrl: isAllowedReleaseUrl(data.html_url) ? String(data.html_url) : "",
       publishedAt: String(data.published_at || ""),
       notes: String(data.body || "").slice(0, 4000),
       message: hasUpdate

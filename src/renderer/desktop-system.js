@@ -44,8 +44,10 @@
   };
   const ROUTE_DIFF_MAX_CURRENT = 120;
   const ROUTE_DIFF_MAX_ITEMS = 120;
+  const Utils = window.OrbitUtils || {};
 
   function escapeHtml(value) {
+    if (typeof Utils.escapeHtml === "function") return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -59,6 +61,9 @@
   }
 
   function formatBytes(value) {
+    if (typeof Utils.formatBytes === "function") {
+      return Utils.formatBytes(value, { fallback: "—" });
+    }
     const bytes = Number(value);
     if (!Number.isFinite(bytes) || bytes <= 0) return "—";
     if (bytes < 1024) return `${bytes} B`;
@@ -68,6 +73,9 @@
   }
 
   function formatDate(value) {
+    if (typeof Utils.formatDateTime === "function") {
+      return Utils.formatDateTime(value, { seconds: true });
+    }
     const timestamp = Number(value);
     if (!Number.isFinite(timestamp) || timestamp <= 0) return "—";
     try {
@@ -199,6 +207,15 @@
       notify?.("没有可复制的内容", "warning");
       return;
     }
+    if (typeof Utils.copyText === "function") {
+      void Utils.copyText(text).then((copied) => {
+        notify?.(
+          copied ? "已复制到剪贴板" : "复制失败，请手动选择内容",
+          copied ? "success" : "error"
+        );
+      });
+      return;
+    }
     if (!navigator.clipboard?.writeText) {
       notify?.("当前环境无法访问剪贴板", "warning");
       return;
@@ -212,6 +229,14 @@
     if (!text) {
       notify?.("没有可下载的内容", "warning");
       return;
+    }
+    if (typeof Utils.downloadText === "function") {
+      try {
+        if (Utils.downloadText(filename, text)) {
+          notify?.("下载已开始", "success");
+          return;
+        }
+      } catch {}
     }
     try {
       const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
@@ -1402,34 +1427,9 @@
   }
 
   function formatRouteCompareSummary(result) {
-    if (!result || typeof result !== "object") return "";
-    const nodes = Array.isArray(result.nodes) ? result.nodes : [];
-    const lines = [
-      `OrbitDesk 路由对比 · ${nodes.length} 个节点 · 可用 ${Number(result.activeCount) || 0} 个`
-    ];
-    for (const node of nodes) {
-      lines.push(
-        `- ${node.name || node.nodeId}: ${node.ok ? "可用" : `不可用（${node.error || "读取失败"}）`}` +
-        (node.ok ? ` · 路由 ${node.routeCount || 0} · VLAN ${node.vlanCount || 0}` : "")
-      );
-    }
-    const routes = result.routes || {};
-    const vlans = result.vlans || {};
-    lines.push(
-      `路由：共同 ${routes.common || 0} · 差异 ${routes.different || 0} · 缺失 ${routes.missing || 0}`,
-      `VLAN：共同 ${vlans.common || 0} · 差异 ${vlans.different || 0} · 缺失 ${vlans.missing || 0}`
-    );
-    const trend = result.trend && typeof result.trend === "object"
-      ? result.trend
-      : null;
-    if (trend?.hasPrevious && trend.changed) {
-      lines.push(
-        `较上次快照（${formatDate(trend.previousAt)}）：` +
-        `路由 +${Number(trend.addedRoutes) || 0} / -${Number(trend.removedRoutes) || 0} · ` +
-        `VLAN +${Number(trend.addedVlans) || 0} / -${Number(trend.removedVlans) || 0}`
-      );
-    }
-    return lines.join("\n");
+    const summary = window.OrbitRouteCompareSummary;
+    if (!summary?.formatRouteCompareSummary) return "";
+    return summary.formatRouteCompareSummary(result, { formatDate });
   }
 
   function routeCompareTrendMarkup(result) {
@@ -2263,7 +2263,7 @@
     const confirmAction = async (message) =>
       typeof context.confirm === "function"
         ? Boolean(await context.confirm(message))
-        : true;
+        : false;
     const notifyStorageAlerts = (data) => {
       const mounts = Array.isArray(data?.mounts) ? data.mounts : [];
       const threshold = normalizeStorageAlertThreshold(store.storageAlertThreshold);
@@ -2390,6 +2390,7 @@
     const runAction = async (kind, endpoint, payload, confirmMessage, successMessage) => {
       if (store.storageBusy) return;
       if (!await confirmAction(confirmMessage)) return;
+      if (store.storageBusy) return;
       store.storageBusy = kind;
       store.storageError = "";
       store.storageResult = "";
@@ -2569,6 +2570,7 @@
       if (store.lvmBusy) return;
       if (!ensureLvmActionAvailable(action)) return;
       if (!await confirmAction(lvmConfirmationText(action, payload))) return;
+      if (store.lvmBusy) return;
       store.lvmBusy = action;
       store.lvmError = "";
       store.lvmResult = "";
@@ -3579,7 +3581,7 @@
     const confirmAction = async (message) =>
       typeof context.confirm === "function"
         ? Boolean(await context.confirm(message))
-        : true;
+        : false;
 
     const load = async (force = false) => {
       const cached = store.network;
@@ -3721,6 +3723,7 @@
     const runConfigAction = async (kind, endpoint, payload, confirmMessage, successMessage) => {
       if (store.networkConfigBusy) return;
       if (!await confirmAction(confirmMessage)) return;
+      if (store.networkConfigBusy) return;
       store.networkConfigBusy = kind;
       store.networkConfigError = "";
       store.networkConfigResult = "";
@@ -3909,6 +3912,7 @@
       if (!await confirmAction(
         `确定在父接口 ${built.payload.parent} 上${actionLabel} VLAN ${built.payload.vlanId}？\n\n修改 VLAN 配置可能短暂中断当前 SSH 连接，请确认已准备带外访问方式。`
       )) return;
+      if (store.vlanBusy || store.networkConfigBusy || store.routeBusy) return;
       store.vlanBusy = built.payload.action;
       store.vlanError = "";
       store.vlanResult = "";
@@ -5852,7 +5856,7 @@
     const confirmAction = async (message) =>
       typeof context.confirm === "function"
         ? Boolean(await context.confirm(message))
-        : true;
+        : false;
 
     const load = async (force = false) => {
       const cached = store.services;
@@ -5932,6 +5936,7 @@
       if (store.serviceActionBusy) return;
       const labels = { start: "启动", stop: "停止", restart: "重启" };
       if (!await confirmAction(`确定${labels[action] || action}远程服务 ${unit}？`)) return;
+      if (store.serviceActionBusy) return;
       store.serviceActionBusy = `service:${unit}:${action}`;
       store.serviceActionError = "";
       render();
@@ -5961,6 +5966,7 @@
       if (store.serviceActionBusy || store.containerBatchBusy) return;
       const labels = { start: "启动", stop: "停止", restart: "重启" };
       if (!await confirmAction(`确定${labels[action] || action} Docker 容器 ${containerId}？`)) return;
+      if (store.serviceActionBusy || store.containerBatchBusy) return;
       store.serviceActionBusy = `container:${containerId}:${action}`;
       store.serviceActionError = "";
       render();

@@ -10,6 +10,16 @@ const {
   verifyTrustedHost
 } = require("./host-trust.cjs");
 const { resolveRuntimeTools } = require("./platform.cjs");
+const { shellSingleQuote } = require("./shared/shell.cjs");
+const { atomicWriteFile } = require("./shared/fs-safe.cjs");
+const { redactSecretsInText } = require("./shared/redact.cjs");
+const { remoteCommandError: sharedRemoteCommandError } = require("./shared/ssh-result.cjs");
+const {
+  createTempWorkspace,
+  writePrivateFile,
+  createAskpassHelper: createSharedAskpassHelper,
+  writeIdentityFile: writeSharedIdentityFile
+} = require("./shared/ssh-askpass.cjs");
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -209,22 +219,13 @@ function normalizeResumeOption(value) {
 }
 
 function redactMachineSecrets(value, machine) {
-  let text = String(value ?? "");
-  const secrets = [
+  return redactSecretsInText(value, [
     machine?.authValue,
     machine?.password,
     machine?.privateKey,
     machine?.passphrase,
     machine?.keyPass
-  ].filter((secret) =>
-    (typeof secret === "string" || typeof secret === "number") &&
-    String(secret).length > 0
-  ).map((secret) => String(secret));
-  secrets.sort((left, right) => right.length - left.length);
-  for (const secret of new Set(secrets)) {
-    text = text.split(secret).join("[REDACTED]");
-  }
-  return text;
+  ]);
 }
 
 function validateRemotePath(value, label = "远程路径") {
@@ -261,14 +262,6 @@ function validateMutableRemotePath(value, label = "远程路径") {
     throw validationError(`${label}无效`);
   }
   return remotePath;
-}
-
-function shellSingleQuote(value) {
-  const text = String(value ?? "");
-  if (/[\0\r\n]/.test(text)) {
-    throw validationError("参数包含非法控制字符");
-  }
-  return `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
 function normalizeTrashId(value) {
@@ -338,11 +331,7 @@ function remoteTrashItemExpression(trashId, name) {
 }
 
 function remoteCommandError(result, fallback) {
-  if (!result || result.ok) return "";
-  const detail = String(result.stderr || result.stdout || "").trim();
-  if (detail) return detail;
-  if (result.timedOut) return "远程操作超时";
-  return fallback || "远程操作失败";
+  return sharedRemoteCommandError(result, fallback);
 }
 
 function commandOptionsFromTransfer(transferOptions = {}) {
@@ -577,31 +566,6 @@ function destinationFor(machine) {
   };
 }
 
-function shellQuoteForAskpassHelper(value) {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
-}
-
-function nodeRequireOption(file) {
-  const value = String(file || "").replace(/"/g, '\\"');
-  return `--require=${/\s/.test(value) ? `"${value}"` : value}`;
-}
-
-function windowsAskpassScript(markerFile, secretFile) {
-  return [
-    'const fs = require("node:fs");',
-    `const marker = ${JSON.stringify(String(markerFile))};`,
-    `const secret = ${JSON.stringify(String(secretFile))};`,
-    "try {",
-    "  if (fs.existsSync(marker)) process.exit(1);",
-    "  fs.writeFileSync(marker, '1');",
-    "  process.stdout.write(fs.readFileSync(secret));",
-    "  process.exit(0);",
-    "} catch {",
-    "  process.exit(1);",
-    "}"
-  ].join("\n") + "\n";
-}
-
 function createOutputCollector(limit) {
   const chunks = [];
   let length = 0;
@@ -633,66 +597,51 @@ function createOutputCollector(limit) {
   };
 }
 
-function createTempWorkspace(prefix = "orbitdesk-ssh-") {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  fs.chmodSync(root, 0o700);
-  return root;
+function writePrivateFileAtomic(file, content, mode = 0o600) {
+  return atomicWriteFile(file, content, { mode });
 }
 
-function writePrivateFile(file, content, mode = 0o600) {
-  fs.writeFileSync(file, content, { mode });
-  fs.chmodSync(file, mode);
-  return file;
+function updateKnownHostsContent(existing, token, publicKeys) {
+  const target = String(token || "").trim();
+  const normalizedTarget = target.toLowerCase();
+  const kept = [];
+  for (const rawLine of String(existing || "").replace(/\r\n?/g, "\n").split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith("#") || line.startsWith("@")) {
+      kept.push(line);
+      continue;
+    }
+    const fields = line.split(/\s+/);
+    if (fields.length < 3) {
+      kept.push(line);
+      continue;
+    }
+    const hosts = fields[0].split(",").map((part) => part.trim()).filter(Boolean);
+    const remaining = hosts.filter((host) => host.toLowerCase() !== normalizedTarget);
+    if (remaining.length === hosts.length) {
+      kept.push(line);
+      continue;
+    }
+    if (!remaining.length) continue;
+    fields[0] = remaining.join(",");
+    kept.push(fields.join(" "));
+  }
+  for (const publicKey of publicKeys) {
+    const key = String(publicKey || "").trim();
+    if (key) kept.push(`${target} ${key}`);
+  }
+  return `${kept.join("\n")}\n`;
 }
 
-function createAskpassHelper(directory, password) {
-  const secretFile = path.join(directory, "askpass.secret");
-  const markerFile = path.join(directory, "askpass.marker");
-  writePrivateFile(secretFile, password, 0o600);
-  if (process.platform === "win32") {
-    const helperScript = path.join(directory, "askpass-helper.cjs");
-    writePrivateFile(
-      helperScript,
-      windowsAskpassScript(markerFile, secretFile),
-      0o600
-    );
-    return {
-      helperFile: process.execPath,
-      secretFile,
-      markerFile,
-      env: {
-        ELECTRON_RUN_AS_NODE: "1",
-        NODE_OPTIONS: nodeRequireOption(helperScript)
-      }
-    };
-  }
-  const helperFile = path.join(directory, "askpass-helper");
-  writePrivateFile(helperFile, [
-    "#!/bin/sh",
-    `if [ -f ${shellQuoteForAskpassHelper(markerFile)} ]; then exit 1; fi`,
-    `: > ${shellQuoteForAskpassHelper(markerFile)}`,
-    `exec /bin/cat ${shellQuoteForAskpassHelper(secretFile)}`
-  ].join("\n") + "\n", 0o700);
-  return {
-    helperFile,
-    secretFile,
-    markerFile
-  };
-}
+const createAskpassHelper = (directory, password) =>
+  createSharedAskpassHelper(directory, password);
 
-function writeIdentityFile(directory, identity) {
-  const identityFile = path.join(directory, "identity");
-  let content = String(identity ?? "");
-  if (!content) {
-    throw validationError("私钥内容为空");
-  }
-  if (Buffer.byteLength(content, "utf8") > KEY_MAX_BYTES) {
-    throw validationError("私钥内容过大");
-  }
-  if (!content.endsWith("\n")) content += "\n";
-  writePrivateFile(identityFile, content, 0o600);
-  return identityFile;
-}
+const writeIdentityFile = (directory, identity) =>
+  writeSharedIdentityFile(directory, identity, {
+    name: "identity",
+    maxBytes: KEY_MAX_BYTES
+  });
 
 function buildSshArguments(machine, knownHostsFile, options = {}) {
   const { normalized, destination } = destinationFor(machine);
@@ -1413,7 +1362,7 @@ function createSshBackend(options = {}) {
     }
     return {
       ...result,
-      pinned: pinVerifiedHostKey(normalized, result)
+      pinned: await pinVerifiedHostKey(normalized, result)
     };
   }
 
@@ -1421,26 +1370,37 @@ function createSshBackend(options = {}) {
     return Number(port) === 22 ? host : `[${host}]:${port}`;
   }
 
-  function pinVerifiedHostKey(normalized, trust) {
+  let knownHostsWriteQueue = Promise.resolve();
+
+  function queueKnownHostsWrite(task) {
+    const run = knownHostsWriteQueue.then(task, task);
+    knownHostsWriteQueue = run.catch(() => {});
+    return run;
+  }
+
+  async function pinVerifiedHostKey(normalized, trust) {
     if (!trust?.ok) return false;
     const expected = trust.fingerprint || normalized.hostKeyFingerprint || "";
     const keys = Array.isArray(trust.keys) ? trust.keys : [];
     const matched = keys.find((entry) => entry.fingerprint === expected) ||
       keys[0] || null;
     const token = knownHostToken(normalized.host, normalized.port);
-    if (matched?.publicKey) {
+    const publicKeys = [...new Set(
+      keys.map((entry) => String(entry?.publicKey || "").trim()).filter(Boolean)
+    )];
+    if (!publicKeys.length && matched?.publicKey) {
+      publicKeys.push(String(matched.publicKey).trim());
+    }
+    if (publicKeys.length) {
       try {
-        prepareKnownHosts();
-        const existing = fs.readFileSync(knownHostsFile, "utf8");
-        const kept = existing
-          .split("\n")
-          .filter((line) => {
-            const trimmed = line.trim();
-            if (!trimmed) return false;
-            return !trimmed.startsWith(`${token} `);
-          });
-        kept.push(`${token} ${matched.publicKey}`);
-        writePrivateFile(knownHostsFile, `${kept.join("\n")}\n`, 0o600);
+        await queueKnownHostsWrite(() => {
+          prepareKnownHosts();
+          const existing = fs.existsSync(knownHostsFile)
+            ? fs.readFileSync(knownHostsFile, "utf8")
+            : "";
+          const next = updateKnownHostsContent(existing, token, publicKeys);
+          writePrivateFileAtomic(knownHostsFile, next, 0o600);
+        });
       } catch {}
     }
     try {
@@ -4912,6 +4872,7 @@ module.exports = {
   formatSftpListOutput,
   createAskpassHelper,
   writeIdentityFile,
+  updateKnownHostsContent,
   runSubprocess,
   LOGIN_SHELLS,
   PROCESS_SIGNALS,

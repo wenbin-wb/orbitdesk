@@ -92,3 +92,101 @@ test("update check reports newer stable releases and tolerates failures", async 
   assert.equal(failed.ok, false);
   assert.equal(failed.code, "UPDATE_CHECK_FAILED");
 });
+
+test("update check resolves relative redirects only on trusted GitHub hosts", async () => {
+  const calls = [];
+  const get = (url, options, callback) => {
+    calls.push(url);
+    const request = new EventEmitter();
+    request.setTimeout = () => {};
+    request.destroy = (error) => request.emit("error", error || new Error("destroyed"));
+    queueMicrotask(() => {
+      const response = new EventEmitter();
+      response.statusCode = calls.length === 1 ? 302 : 200;
+      response.headers = calls.length === 1
+        ? { location: "/repos/wenbin-wb/orbitdesk/releases/latest" }
+        : {};
+      response.setEncoding = () => {};
+      response.resume = () => {};
+      callback(response);
+      queueMicrotask(() => {
+        if (calls.length > 1) {
+          response.emit("data", JSON.stringify({
+            tag_name: "v1.2.0",
+            html_url: "https://github.com/wenbin-wb/orbitdesk/releases/tag/v1.2.0",
+            prerelease: false
+          }));
+        }
+        response.emit("end");
+      });
+    });
+    return request;
+  };
+  const result = await checkForUpdates({ currentVersion: "1.0.0", get });
+  assert.equal(result.ok, true);
+  assert.equal(result.hasUpdate, true);
+  assert.equal(calls.length, 2);
+  assert.equal(
+    calls[1],
+    "https://api.github.com/repos/wenbin-wb/orbitdesk/releases/latest"
+  );
+
+  const rejectedCalls = [];
+  const rejected = await checkForUpdates({
+    currentVersion: "1.0.0",
+    get: (url, options, callback) => {
+      rejectedCalls.push(url);
+      return fakeResponse(302, undefined)(url, options, callback);
+    }
+  });
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.code, "UPDATE_CHECK_FAILED");
+});
+
+test("update check rejects untrusted redirect targets and sanitizes htmlUrl", async () => {
+  const get = (url, options, callback) => {
+    const request = new EventEmitter();
+    request.setTimeout = () => {};
+    request.destroy = (error) => request.emit("error", error || new Error("destroyed"));
+    queueMicrotask(() => {
+      const response = new EventEmitter();
+      response.statusCode = 302;
+      response.headers = { location: "https://evil.example/releases/latest" };
+      response.setEncoding = () => {};
+      response.resume = () => {};
+      callback(response);
+    });
+    return request;
+  };
+  const redirected = await checkForUpdates({ currentVersion: "1.0.0", get });
+  assert.equal(redirected.ok, false);
+  assert.match(redirected.error, /重定向目标不受信任/);
+
+  const sanitized = await checkForUpdates({
+    currentVersion: "1.0.0",
+    get: fakeResponse(200, {
+      tag_name: "v1.3.0",
+      html_url: "https://github.com/wenbin-wb/orbitdesk-evil/releases/tag/v1.3.0",
+      prerelease: false
+    })
+  });
+  assert.equal(sanitized.ok, true);
+  assert.equal(sanitized.htmlUrl, "");
+});
+
+test("update check enforces an overall timeout even when the socket is idle", async () => {
+  const get = () => {
+    const request = new EventEmitter();
+    request.setTimeout = () => {};
+    request.destroy = (error) => request.emit("error", error || new Error("destroyed"));
+    return request;
+  };
+  const result = await checkForUpdates({
+    currentVersion: "1.0.0",
+    timeoutMs: 20,
+    get
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "UPDATE_CHECK_FAILED");
+  assert.match(result.error, /超时/);
+});

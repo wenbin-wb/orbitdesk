@@ -96,6 +96,29 @@
     ].join(" ");
   }
 
+  function stripTerminalControls(value) {
+    return String(value ?? "")
+      .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+      .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+      .replace(/\r/g, "\n");
+  }
+
+  function looksLikeShellPrompt(value) {
+    const plain = stripTerminalControls(value);
+    const lines = plain.split("\n").filter((line) => line.trim());
+    if (!lines.length) return false;
+    const lastLine = lines[lines.length - 1];
+    return lines.length > 0 && /[$#%>❯»]\s*$/.test(lastLine);
+  }
+
+  function buildBootstrapCommand(shellHint) {
+    const shell = normalizeShell(shellHint);
+    if (shell === "fish") {
+      return " stty -echo 2>/dev/null; set -l __od_ready $status; printf '\\033]9999;OD_READY:%s\\007' $__od_ready\r";
+    }
+    return " stty -echo 2>/dev/null; __od_ready=$?; printf '\\033]9999;OD_READY:%s\\007' \"$__od_ready\"\r";
+  }
+
   function createTracker() {
     const state = {
       active: false,
@@ -140,11 +163,303 @@
     };
   }
 
+  function createSessionController(options = {}) {
+    const tracker = createTracker();
+    const disposables = [];
+    const state = {
+      connected: false,
+      injected: false,
+      userTyped: false,
+      waitingBootstrap: false,
+      shellHint: String(options.shellHint || "").trim(),
+      disposed: false
+    };
+    let autoTimer = null;
+    let bootstrapTimer = null;
+    let pendingScript = "";
+    let outputTail = "";
+    let echoExpected = "";
+    let echoMatched = 0;
+    let echoTail = 0;
+    let hidingEcho = false;
+
+    const getTerm = () =>
+      typeof options.term === "function" ? options.term() : options.term;
+
+    const snapshot = () => ({
+      ...tracker.state,
+      connected: state.connected,
+      injected: state.injected,
+      waitingBootstrap: state.waitingBootstrap,
+      shellHint: state.shellHint
+    });
+
+    const emit = () => {
+      options.onStateChange?.(snapshot());
+    };
+
+    const clearAutoTimer = () => {
+      if (autoTimer) {
+        clearTimeout(autoTimer);
+        autoTimer = null;
+      }
+    };
+
+    const clearBootstrapTimer = () => {
+      if (bootstrapTimer) {
+        clearTimeout(bootstrapTimer);
+        bootstrapTimer = null;
+      }
+    };
+
+    const send = (text) => {
+      if (state.disposed || typeof options.sendInput !== "function") return false;
+      try {
+        return options.sendInput(String(text)) !== false;
+      } catch {
+        return false;
+      }
+    };
+
+    const finishBootstrap = () => {
+      clearBootstrapTimer();
+      state.waitingBootstrap = false;
+      hidingEcho = false;
+      echoExpected = "";
+      echoMatched = 0;
+      echoTail = 0;
+      const script = pendingScript;
+      pendingScript = "";
+      if (!script) return;
+      const command = `${script}; stty echo 2>/dev/null\r`;
+      if (!send(command)) {
+        state.injected = false;
+        emit();
+        return;
+      }
+      state.injected = true;
+      emit();
+    };
+
+    const handleOsc = (identifier, data) => {
+      if (state.disposed) return false;
+      const id = Number(identifier);
+      if (id === 9999) {
+        const value = String(data ?? "").trim();
+        if (!state.waitingBootstrap || !value.startsWith("OD_READY:")) {
+          return true;
+        }
+        finishBootstrap();
+        return true;
+      }
+      if (!tracker.handleOsc(id, data)) return false;
+      const event = id === 133 ? parseOsc133(data) : null;
+      if (id === 133 && event?.kind === "C") {
+        options.onCommandStart?.({ term: getTerm(), state: snapshot() });
+      } else if (id === 133 && event?.kind === "D") {
+        options.onCommandEnd?.({
+          term: getTerm(),
+          state: snapshot(),
+          exitCode: event.exitCode ?? tracker.state.lastExitCode
+        });
+      } else if (id === 7 && tracker.state.cwdKnown) {
+        options.onCwdChange?.({
+          term: getTerm(),
+          state: snapshot(),
+          cwd: tracker.state.cwd
+        });
+      }
+      options.onOsc?.({
+        identifier: id,
+        data,
+        event,
+        state: snapshot(),
+        term: getTerm()
+      });
+      emit();
+      return true;
+    };
+
+    const attach = () => {
+      if (state.disposed) return false;
+      const term = getTerm();
+      if (!term?.parser?.registerOscHandler) return false;
+      if (disposables.length) return true;
+      for (const identifier of [7, 133, 9999]) {
+        try {
+          const disposable = term.parser.registerOscHandler(
+            identifier,
+            (data) => handleOsc(identifier, data)
+          );
+          if (disposable) disposables.push(disposable);
+        } catch {}
+      }
+      return disposables.length > 0;
+    };
+
+    const scheduleAuto = (delayMs) => {
+      if (state.disposed || !state.connected || state.injected ||
+          state.waitingBootstrap || state.userTyped) {
+        return;
+      }
+      clearAutoTimer();
+      autoTimer = setTimeout(() => {
+        autoTimer = null;
+        void install();
+      }, Math.max(0, Number(delayMs) || 0));
+      autoTimer.unref?.();
+    };
+
+    async function install(explicitHint = "", installOptions = {}) {
+      const manual = installOptions.manual === true;
+      if (state.disposed || !state.connected || state.injected ||
+          state.waitingBootstrap) {
+        return false;
+      }
+      if (!manual && state.userTyped) return false;
+      if (explicitHint) state.shellHint = String(explicitHint).trim();
+      clearAutoTimer();
+      if (!normalizeShell(state.shellHint) &&
+          typeof options.resolveShell === "function") {
+        try {
+          const resolved = await options.resolveShell(options.machineId);
+          if (state.disposed) return false;
+          const hint = String(resolved || "").trim();
+          if (hint) {
+            state.shellHint = hint;
+            options.onShellHint?.(hint);
+          }
+        } catch {}
+      }
+      if (state.disposed || state.injected || state.waitingBootstrap) return false;
+      if (!manual && state.userTyped) return false;
+      const shell = normalizeShell(state.shellHint);
+      const script = buildIntegrationScript(shell);
+      if (!script) return false;
+      pendingScript = script;
+      state.waitingBootstrap = true;
+      emit();
+      const bootstrap = buildBootstrapCommand(shell);
+      echoExpected = bootstrap.replace(/\r$/, "");
+      echoMatched = 0;
+      echoTail = 0;
+      hidingEcho = true;
+      if (!send(bootstrap)) {
+        hidingEcho = false;
+        state.waitingBootstrap = false;
+        pendingScript = "";
+        emit();
+        return false;
+      }
+      clearBootstrapTimer();
+      bootstrapTimer = setTimeout(() => {
+        bootstrapTimer = null;
+        if (!state.waitingBootstrap || state.disposed || state.injected) return;
+        finishBootstrap();
+      }, Number(options.bootstrapTimeoutMs) > 0
+        ? Number(options.bootstrapTimeoutMs)
+        : 1600);
+      bootstrapTimer.unref?.();
+      return true;
+    }
+
+    const filterOutput = (text) => {
+      if (!hidingEcho) return String(text ?? "");
+      let output = "";
+      for (const char of String(text ?? "")) {
+        if (echoMatched < echoExpected.length) {
+          if (char === echoExpected[echoMatched]) {
+            echoMatched += 1;
+          } else {
+            output += `${echoExpected.slice(0, echoMatched)}${char}`;
+            hidingEcho = false;
+            echoMatched = 0;
+          }
+          continue;
+        }
+        if (echoTail === 0) {
+          if (char === "\r") {
+            echoTail = 1;
+            continue;
+          }
+          if (char === "\n") {
+            hidingEcho = false;
+            continue;
+          }
+          output += char;
+          hidingEcho = false;
+        } else if (char === "\n") {
+          hidingEcho = false;
+          echoTail = 0;
+        } else {
+          output += `\r${char}`;
+          hidingEcho = false;
+          echoTail = 0;
+        }
+      }
+      return output;
+    };
+
+    const noteReady = (shellHint = "") => {
+      if (state.disposed) return;
+      state.connected = true;
+      if (shellHint) state.shellHint = String(shellHint).trim();
+      const promptVisible = looksLikeShellPrompt(outputTail);
+      scheduleAuto(promptVisible ? 80 : 900);
+      emit();
+    };
+
+    const noteOutput = (text) => {
+      if (state.disposed) return;
+      outputTail = `${outputTail}${String(text ?? "")}`.slice(-4096);
+      if (state.connected && !state.injected && !state.waitingBootstrap &&
+          !state.userTyped && looksLikeShellPrompt(outputTail)) {
+        scheduleAuto(80);
+      }
+    };
+
+    const noteUserInput = (data) => {
+      if (state.disposed || !data || state.injected) return;
+      state.userTyped = true;
+      clearAutoTimer();
+    };
+
+    const dispose = () => {
+      if (state.disposed) return;
+      state.disposed = true;
+      clearAutoTimer();
+      clearBootstrapTimer();
+      for (const disposable of disposables.splice(0)) {
+        try {
+          disposable?.dispose?.();
+        } catch {}
+      }
+    };
+
+    return {
+      state,
+      snapshot,
+      attach,
+      handleOsc,
+      install,
+      noteReady,
+      noteOutput,
+      noteUserInput,
+      filterOutput,
+      dispose,
+      isInjected: () => state.injected,
+      isWaitingBootstrap: () => state.waitingBootstrap
+    };
+  }
+
   return {
     parseOsc7,
     parseOsc133,
     normalizeShell,
     buildIntegrationScript,
-    createTracker
+    buildBootstrapCommand,
+    looksLikeShellPrompt,
+    createTracker,
+    createSessionController
   };
 });

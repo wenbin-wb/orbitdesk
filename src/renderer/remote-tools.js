@@ -3,8 +3,10 @@
 
   const Icons = window.OrbitIcons;
   const Api = window.OrbitApi;
+  const Utils = window.OrbitUtils || {};
 
   function escapeHtml(value) {
+    if (typeof Utils.escapeHtml === "function") return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -14,6 +16,9 @@
   }
 
   function formatBytes(value) {
+    if (typeof Utils.formatBytes === "function") {
+      return Utils.formatBytes(value, { fallback: "0 B" });
+    }
     const bytes = Number(value || 0);
     if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
     if (bytes < 1024) return `${bytes} B`;
@@ -23,6 +28,9 @@
   }
 
   function normalizeRemotePath(value) {
+    if (typeof Utils.normalizeRemotePath === "function") {
+      return Utils.normalizeRemotePath(value);
+    }
     const raw = String(value ?? "").trim().replace(/\\/g, "/");
     if (!raw) return "/";
     const absolute = raw.startsWith("/");
@@ -40,12 +48,18 @@
   }
 
   function joinRemotePath(directory, name) {
+    if (typeof Utils.joinRemotePath === "function") {
+      return Utils.joinRemotePath(directory, name);
+    }
     const base = normalizeRemotePath(directory || "/").replace(/\/+$/, "");
     const leaf = String(name || "").replace(/^\/+/, "");
     return normalizeRemotePath(`${base}/${leaf}`);
   }
 
   function parentRemotePath(value) {
+    if (typeof Utils.parentRemotePath === "function") {
+      return Utils.parentRemotePath(value);
+    }
     const normalized = normalizeRemotePath(value);
     if (normalized === "/" || normalized === ".") return normalized;
     const parts = normalized.split("/").filter(Boolean);
@@ -54,6 +68,9 @@
   }
 
   function basenameRemotePath(value) {
+    if (typeof Utils.baseNameRemotePath === "function") {
+      return Utils.baseNameRemotePath(value);
+    }
     const parts = normalizeRemotePath(value).split("/").filter(Boolean);
     return parts.pop() || "/";
   }

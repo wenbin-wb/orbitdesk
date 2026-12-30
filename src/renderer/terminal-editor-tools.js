@@ -5,6 +5,7 @@
 })(typeof window !== "undefined" ? window : globalThis, function () {
   "use strict";
 
+  const Utils = typeof window !== "undefined" ? window.OrbitUtils : null;
   const HISTORY_KEY_PREFIX = "orbitdesk:desktop:terminal-history:v1:";
   const DEFAULT_HISTORY_LIMIT = 100;
   const DEFAULT_INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
@@ -78,10 +79,12 @@
   };
 
   function escapeRegExp(value) {
-    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (Utils?.escapeRegExp) return Utils.escapeRegExp(value);
+    return String(value ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
   function escapeHtml(value) {
+    if (Utils?.escapeHtml) return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -1009,13 +1012,124 @@
     if (source.length > 500) {
       return "正则表达式过长，请缩短后重试";
     }
-    if (/\((?:[^()\\]|\\.)*[+*?{][^()]*\)\s*[+*?{]/.test(source)) {
+    if (/\((?!\?[:=!<])(?:[^()\\]|\\.)*[+*?{][^()]*\)\s*[+*?{]/.test(source)) {
       return "正则表达式包含嵌套量词，可能造成严重卡顿，请简化后重试";
     }
     if (/(\.\*){2,}|(\.\+){2,}/.test(source)) {
       return "正则表达式包含重复通配量词，请简化后重试";
     }
+    if (hasQuantifiedOverlappingAlternation(source)) {
+      return "正则表达式包含重叠分支量词，可能造成严重卡顿，请简化后重试";
+    }
     return "";
+  }
+
+  function splitTopLevelAlternatives(source) {
+    const parts = [];
+    let start = 0;
+    let depth = 0;
+    let inClass = false;
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      if (char === "\\") {
+        index += 1;
+        continue;
+      }
+      if (inClass) {
+        if (char === "]") inClass = false;
+        continue;
+      }
+      if (char === "[") {
+        inClass = true;
+        continue;
+      }
+      if (char === "(") depth += 1;
+      else if (char === ")") depth = Math.max(0, depth - 1);
+      else if (char === "|" && depth === 0) {
+        parts.push(source.slice(start, index));
+        start = index + 1;
+      }
+    }
+    parts.push(source.slice(start));
+    return parts;
+  }
+
+  function quantifiedGroups(source) {
+    const groups = [];
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      if (char === "\\") {
+        index += 1;
+        continue;
+      }
+      if (char === "[") {
+        index += 1;
+        while (index < source.length && source[index] !== "]") {
+          if (source[index] === "\\") index += 1;
+          index += 1;
+        }
+        continue;
+      }
+      if (char !== "(") continue;
+      let depth = 1;
+      let end = index + 1;
+      let inClass = false;
+      for (; end < source.length; end += 1) {
+        const inner = source[end];
+        if (inner === "\\") {
+          end += 1;
+          continue;
+        }
+        if (inClass) {
+          if (inner === "]") inClass = false;
+          continue;
+        }
+        if (inner === "[") {
+          inClass = true;
+          continue;
+        }
+        if (inner === "(") depth += 1;
+        else if (inner === ")") {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+      }
+      if (depth !== 0) break;
+      const suffix = source.slice(end + 1);
+      if (/^(?:\*|\+|\{\d+,?\d*\})/.test(suffix)) {
+        let inner = source.slice(index + 1, end);
+        if (inner.startsWith("?:")) inner = inner.slice(2);
+        else if (inner.startsWith("?<") &&
+            !inner.startsWith("?<=") &&
+            !inner.startsWith("?<!")) {
+          const nameEnd = inner.indexOf(">");
+          if (nameEnd > 0) inner = inner.slice(nameEnd + 1);
+        } else if (/^\?(?:=|!|<=|<!)/.test(inner)) {
+          continue;
+        }
+        groups.push(inner);
+      }
+    }
+    return groups;
+  }
+
+  function hasQuantifiedOverlappingAlternation(source) {
+    for (const group of quantifiedGroups(source)) {
+      const branches = splitTopLevelAlternatives(group)
+        .map((branch) => branch.trim())
+        .filter(Boolean);
+      if (branches.length < 2) continue;
+      for (let left = 0; left < branches.length; left += 1) {
+        for (let right = left + 1; right < branches.length; right += 1) {
+          const first = branches[left];
+          const second = branches[right];
+          if (first.startsWith(second) || second.startsWith(first)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   function findTextMatchesAdvanced(textInput, queryInput, options = {}) {
@@ -1180,9 +1294,18 @@
             return value === undefined ? "" : String(value);
           }
           const index = Number(kind);
-          if (index === 0) return match;
-          const value = captures[index - 1];
-          return value === undefined ? "" : String(value);
+          if (index > 0 && index <= captures.length) {
+            const value = captures[index - 1];
+            return value === undefined ? "" : String(value);
+          }
+          if (kind.length === 2 && kind[0] !== "0") {
+            const first = Number(kind[0]);
+            if (first > 0 && first <= captures.length) {
+              const value = captures[first - 1];
+              return `${value === undefined ? "" : String(value)}${kind[1]}`;
+            }
+          }
+          return `$${kind}`;
         }
       );
     });

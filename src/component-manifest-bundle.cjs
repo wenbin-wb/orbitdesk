@@ -6,6 +6,7 @@ const {
   normalizeManifest,
   stableStringify
 } = require("./component-manager.cjs");
+const { readBoundedText: readBoundedTextSafe } = require("./shared/fs-safe.cjs");
 
 const MAX_MANIFEST_SOURCES = 8;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -32,34 +33,14 @@ function compareComponentVersions(left, right) {
 }
 
 function readBoundedText(filePath, maxBytes) {
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-  let fd;
   try {
-    fd = fs.openSync(filePath, flags);
+    return readBoundedTextSafe(filePath, maxBytes, { allowEmpty: false });
   } catch (error) {
-    if (error && (error.code === "ELOOP" || error.code === "EMLINK")) {
+    if (error && (error.code === "ELOOP" || error.code === "EMLINK" ||
+        error.code === "SYMLINK_REJECTED")) {
       throw new Error("文件不能是符号链接，且必须是不超过限制的普通文件");
     }
     throw error;
-  }
-  try {
-    const stats = fs.fstatSync(fd);
-    if (!stats.isFile() || stats.size <= 0 || stats.size > maxBytes) {
-      throw new Error(
-        `文件必须是不超过 ${Math.round(maxBytes / 1024)} KB 的普通文件`
-      );
-    }
-    const buffer = Buffer.alloc(stats.size);
-    let offset = 0;
-    while (offset < stats.size) {
-      const read = fs.readSync(fd, buffer, offset, stats.size - offset, offset);
-      if (read <= 0) break;
-      offset += read;
-    }
-    if (offset !== stats.size) throw new Error("文件读取不完整");
-    return buffer.toString("utf8");
-  } finally {
-    fs.closeSync(fd);
   }
 }
 

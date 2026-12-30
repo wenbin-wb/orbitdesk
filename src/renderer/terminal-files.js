@@ -3,6 +3,7 @@
 
   const Api = window.OrbitApi;
   const Icons = window.OrbitIcons;
+  const Utils = window.OrbitUtils || {};
 
   const IMAGE_EXTENSIONS = [
     ".png",
@@ -186,6 +187,7 @@
   }
 
   function escapeHtml(value) {
+    if (typeof Utils.escapeHtml === "function") return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -209,6 +211,9 @@
   }
 
   function normalizeRemotePath(value) {
+    if (typeof Utils.normalizeRemotePath === "function") {
+      return Utils.normalizeRemotePath(value);
+    }
     const raw = String(value ?? "").trim().replace(/\\/g, "/");
     if (!raw) return "/";
     const absolute = raw.startsWith("/");
@@ -226,12 +231,18 @@
   }
 
   function joinRemotePath(directory, name) {
+    if (typeof Utils.joinRemotePath === "function") {
+      return Utils.joinRemotePath(directory, name);
+    }
     const base = normalizeRemotePath(directory || "/").replace(/\/+$/, "");
     const leaf = String(name || "").replace(/^\/+/, "");
     return normalizeRemotePath(`${base}/${leaf}`);
   }
 
   function parentRemotePath(value) {
+    if (typeof Utils.parentRemotePath === "function") {
+      return Utils.parentRemotePath(value);
+    }
     const normalized = normalizeRemotePath(value);
     if (normalized === "/" || normalized === ".") return normalized;
     const parts = normalized.split("/").filter(Boolean);
@@ -240,6 +251,9 @@
   }
 
   function baseNameRemotePath(value) {
+    if (typeof Utils.baseNameRemotePath === "function") {
+      return Utils.baseNameRemotePath(value);
+    }
     const parts = normalizeRemotePath(value).split("/").filter(Boolean);
     return parts.pop() || "/";
   }
@@ -874,6 +888,9 @@
   }
 
   function formatBytes(value) {
+    if (typeof Utils.formatBytes === "function") {
+      return Utils.formatBytes(value, { fallback: "—" });
+    }
     const bytes = Number(value || 0);
     if (!Number.isFinite(bytes) || bytes <= 0) return "—";
     if (bytes < 1024) return `${bytes} B`;
@@ -2360,6 +2377,7 @@
   }
 
   function escapeRegExp(value) {
+    if (typeof Utils.escapeRegExp === "function") return Utils.escapeRegExp(value);
     return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
@@ -8664,6 +8682,24 @@
     menu.style.top = `${Math.round(top)}px`;
   }
 
+  function handleContextMenu(event) {
+    const row = event.target.closest?.("[data-entry-path]");
+    if (!row) return;
+    const path = row.dataset.entryPath || "";
+    const entry = state.entries.find((item) => item.path === path) ||
+      state.searchResults.find((item) => item.path === path);
+    if (!entry) return;
+    event.preventDefault();
+    openRowActionMenu(entry, {
+      left: event.clientX,
+      right: event.clientX,
+      top: event.clientY,
+      bottom: event.clientY,
+      width: 0,
+      height: 0
+    });
+  }
+
   function handleClick(event) {
     if (!state.root) return;
     if (state.rowMenu &&
@@ -8673,6 +8709,7 @@
     }
     const button = event.target.closest("[data-tf-action]");
     if (!button || !state.root.contains(button)) return;
+    if (button.closest?.(".tfiles-floating-menu")) closeRowMenu();
     const action = button.dataset.tfAction;
     if (action === "dialog-backdrop" && event.target !== button) return;
     if (action === "dialog-backdrop") {
@@ -9980,6 +10017,7 @@
       state.root.removeEventListener("input", handleInput);
       state.root.removeEventListener("change", handleChange);
       state.root.removeEventListener("keydown", handleKeydown);
+      state.root.removeEventListener("contextmenu", handleContextMenu);
       state.root.removeEventListener("pointerdown", handlePdfStagePointerDown);
       state.root.removeEventListener("click", handlePdfStageClick);
       state.root.removeEventListener("keydown", handlePdfStageKeydown);
@@ -9988,23 +10026,7 @@
     state.root = root;
     state.hooks = { ...options };
     root.addEventListener("click", handleClick);
-    root.addEventListener("contextmenu", (event) => {
-      const row = event.target.closest?.("[data-entry-path]");
-      if (!row) return;
-      const path = row.dataset.entryPath || "";
-      const entry = state.entries.find((item) => item.path === path) ||
-        state.searchResults.find((item) => item.path === path);
-      if (!entry) return;
-      event.preventDefault();
-      openRowActionMenu(entry, {
-        left: event.clientX,
-        right: event.clientX,
-        top: event.clientY,
-        bottom: event.clientY,
-        width: 0,
-        height: 0
-      });
-    });
+    root.addEventListener("contextmenu", handleContextMenu);
     root.addEventListener("submit", handleSubmit);
     root.addEventListener("input", handleInput);
     root.addEventListener("change", handleChange);
@@ -10023,6 +10045,7 @@
   }
 
   function resetMachine(machine, options = {}) {
+    closeRowMenu();
     cancelOverwriteRequests();
     clearSearchDebounce();
     if (state.filterDebounceTimer) {

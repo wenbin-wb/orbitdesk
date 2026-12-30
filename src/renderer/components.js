@@ -2,6 +2,7 @@
   "use strict";
 
   const Icons = window.OrbitIcons;
+  const Utils = window.OrbitUtils || {};
 
   const KEY_INFO = {
     gs: {
@@ -73,6 +74,7 @@
   }
 
   function escapeHtml(value) {
+    if (typeof Utils.escapeHtml === "function") return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")

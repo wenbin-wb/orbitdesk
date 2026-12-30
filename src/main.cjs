@@ -20,6 +20,8 @@ const { createTerminalHost } = require("./terminal-host.cjs");
 const { createTunnelManager } = require("./tunnel-manager.cjs");
 const { createServerBrowserManager } = require("./server-browser.cjs");
 const { checkForUpdates } = require("./update-check.cjs");
+const { isAllowedProjectUrl } = require("./external-url.cjs");
+const { atomicWriteFile, readBoundedText } = require("./shared/fs-safe.cjs");
 const {
   createExternalBrowserManager,
   removeProfileDirectory
@@ -304,13 +306,7 @@ function loadConfig() {
 
 function saveConfig() {
   const file = configFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporaryFile = `${file}.tmp`;
-  fs.writeFileSync(temporaryFile, `${JSON.stringify(config, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600
-  });
-  fs.renameSync(temporaryFile, file);
+  atomicWriteFile(file, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 }
 
 function validPort(value, fallback = 21789) {
@@ -412,24 +408,11 @@ function writeBackupPolicy(policy = {}) {
       : policy.capacityCount
   );
   const file = backupPolicyFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporaryFile = `${file}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
-  try {
-    fs.writeFileSync(
-      temporaryFile,
-      `${JSON.stringify({ retentionCount, capacityBytes, capacityCount }, null, 2)}\n`,
-      { encoding: "utf8", mode: 0o600 }
-    );
-    try {
-      fs.chmodSync(temporaryFile, 0o600);
-    } catch {}
-    fs.renameSync(temporaryFile, file);
-  } catch (error) {
-    try {
-      fs.rmSync(temporaryFile, { force: true });
-    } catch {}
-    throw error;
-  }
+  atomicWriteFile(
+    file,
+    `${JSON.stringify({ retentionCount, capacityBytes, capacityCount }, null, 2)}\n`,
+    { mode: 0o600 }
+  );
   return { retentionCount, capacityBytes, capacityCount };
 }
 
@@ -1117,18 +1100,10 @@ function registerIpc() {
 
   ipcMain.handle("orbit:open-external-url", async (event, rawUrl) => {
     if (!trustedSender(event)) return { ok: false, error: "unauthorized" };
-    let parsed;
-    try {
-      parsed = new URL(String(rawUrl || ""));
-    } catch {
-      return { ok: false, error: "链接格式无效" };
-    }
-    if (parsed.protocol !== "https:" ||
-        parsed.hostname !== "github.com" ||
-        !parsed.pathname.startsWith("/wenbin-wb/orbitdesk")) {
+    if (!isAllowedProjectUrl(rawUrl)) {
       return { ok: false, error: "仅允许打开项目的 GitHub 页面" };
     }
-    await shell.openExternal(parsed.toString());
+    await shell.openExternal(new URL(String(rawUrl)).toString());
     return { ok: true };
   });
 
@@ -2500,12 +2475,11 @@ function registerIpc() {
         let sourceRaw;
         let parsedSource;
         try {
-          const sourceStats = fs.lstatSync(bundleSource.manifestPath);
-          if (sourceStats.isSymbolicLink() || !sourceStats.isFile() ||
-              sourceStats.size <= 0 || sourceStats.size > 1024 * 1024) {
-            throw new Error("not regular file");
-          }
-          sourceRaw = fs.readFileSync(bundleSource.manifestPath, "utf8");
+          sourceRaw = readBoundedText(
+            bundleSource.manifestPath,
+            1024 * 1024,
+            { allowEmpty: false }
+          );
           parsedSource = JSON.parse(sourceRaw);
         } catch {
           return {

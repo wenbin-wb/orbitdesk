@@ -6,6 +6,14 @@ const { spawn } = require("node:child_process");
 const { buildSshArguments, normalizeMachine } = require("./ssh-backend.cjs");
 const { verifyTrustedHost } = require("./host-trust.cjs");
 const { resolveRuntimeTools } = require("./platform.cjs");
+const { shellSingleQuote } = require("./shared/shell.cjs");
+const shellQuote = shellSingleQuote;
+const {
+  createTempWorkspace,
+  writePrivateFile: privateFile,
+  createAskpassHelper: createSharedAskpassHelper,
+  writeIdentityFile: writeSharedIdentityFile
+} = require("./shared/ssh-askpass.cjs");
 
 const DEFAULT_READY_DELAY_MS = 350;
 const DEFAULT_MAX_UNACKED_BYTES = 256 * 1024;
@@ -19,95 +27,46 @@ function boundedInteger(value, fallback, min, max) {
     : fallback;
 }
 
-function privateFile(filePath, content, mode) {
-  fs.writeFileSync(filePath, content, { mode });
-  fs.chmodSync(filePath, mode);
-  return filePath;
-}
-
-function shellQuote(value) {
-  return `'${String(value).replace(/'/g, "'\\''")}'`;
-}
-
-function nodeRequireOption(file) {
-  const value = String(file || "").replace(/"/g, '\\"');
-  return `--require=${/\s/.test(value) ? `"${value}"` : value}`;
-}
-
-function windowsAskpassScript(markerFile, secretFile) {
-  return [
-    'const fs = require("node:fs");',
-    `const marker = ${JSON.stringify(String(markerFile))};`,
-    `const secret = ${JSON.stringify(String(secretFile))};`,
-    "try {",
-    "  if (fs.existsSync(marker)) process.exit(1);",
-    "  fs.writeFileSync(marker, '1');",
-    "  process.stdout.write(fs.readFileSync(secret));",
-    "  process.exit(0);",
-    "} catch {",
-    "  process.exit(1);",
-    "}"
-  ].join("\n") + "\n";
-}
-
 function createAskpassHelper(directory, password) {
-  const secretFile = privateFile(
-    path.join(directory, "terminal-askpass.secret"),
-    password,
-    0o600
-  );
-  const markerFile = path.join(directory, "terminal-askpass.marker");
-  if (process.platform === "win32") {
-    const helperScript = path.join(directory, "terminal-askpass-helper.cjs");
-    privateFile(
-      helperScript,
-      windowsAskpassScript(markerFile, secretFile),
-      0o600
-    );
-    return {
-      helperFile: process.execPath,
-      secretFile,
-      markerFile,
-      env: {
-        ELECTRON_RUN_AS_NODE: "1",
-        NODE_OPTIONS: nodeRequireOption(helperScript)
-      }
-    };
-  }
-  const helperFile = privateFile(
-    path.join(directory, "terminal-askpass-helper"),
-    [
-      "#!/bin/sh",
-      `if [ -f ${shellQuote(markerFile)} ]; then exit 1; fi`,
-      `: > ${shellQuote(markerFile)}`,
-      `exec /bin/cat ${shellQuote(secretFile)}`
-    ].join("\n") + "\n",
-    0o700
-  );
-  return { helperFile, secretFile, markerFile };
+  return createSharedAskpassHelper(directory, password, {
+    secretName: "terminal-askpass.secret",
+    markerName: "terminal-askpass.marker",
+    helperName: "terminal-askpass-helper",
+    windowsHelperName: "terminal-askpass-helper.cjs"
+  });
 }
 
 function writeIdentityFile(directory, identity) {
-  let content = String(identity || "");
-  if (!content.trim()) return "";
-  if (!content.endsWith("\n")) content += "\n";
-  return privateFile(path.join(directory, "terminal-identity"), content, 0o600);
+  return writeSharedIdentityFile(directory, identity, {
+    name: "terminal-identity",
+    allowEmpty: true
+  });
 }
 
 function createTerminalHost(options = {}) {
+  const uid = typeof process.getuid === "function" ? process.getuid() : "user";
   const knownHostsFile = options.knownHostsFile ||
-    path.join(os.tmpdir(), `orbitdesk-${process.getuid?.() || "user"}-known-hosts`);
+    path.join(os.tmpdir(), `orbitdesk-${uid}-known-hosts`);
   const runtimeTools = resolveRuntimeTools();
-  const pythonCommand = options.pythonCommand || runtimeTools.python;
+  const explicitPython = String(options.pythonCommand || "").trim();
+  const pythonCommand = explicitPython || runtimeTools.python;
   const pythonArgs = Array.isArray(options.pythonArgs)
     ? options.pythonArgs
     : runtimeTools.pythonArgs;
   const sshCommand = options.sshCommand || runtimeTools.ssh;
-  const directSsh = options.directSsh === true ||
-    process.platform === "win32" ||
+  const pythonUnavailable =
     !pythonCommand ||
     !path.isAbsolute(pythonCommand) ||
     !fs.existsSync(pythonCommand);
+  if (process.platform !== "win32" && options.directSsh !== true) {
+    if (explicitPython && !path.isAbsolute(explicitPython)) {
+      throw new Error("非 Windows 平台的 Python 运行时必须使用绝对路径");
+    }
+    if (pythonUnavailable) {
+      throw new Error("未找到可用的 Python 3 运行时");
+    }
+  }
+  const directSsh = options.directSsh === true || process.platform === "win32";
   const helperSource = fs.readFileSync(
     path.join(__dirname, "pty-host.py"),
     "utf8"
@@ -482,12 +441,13 @@ function createTerminalHost(options = {}) {
     child.stdout.on("data", handleOutput);
     child.stderr.on("data", handleOutput);
     if (directSsh) {
-      const directReadyTimer = setTimeout(() => {
+      session.readyTimer = setTimeout(() => {
+        session.readyTimer = null;
         if (session.ready || session.closed) return;
         session.ready = true;
         emit({ type: "ready", sessionId });
       }, readyDelayMs);
-      directReadyTimer.unref?.();
+      session.readyTimer.unref?.();
     }
     child.on("error", (error) => {
       clearReadyTimer(session);
@@ -552,7 +512,7 @@ function createTerminalHost(options = {}) {
     if (!session || session.closed) return false;
     session.cols = Math.min(240, Math.max(40, Number(cols) || session.cols));
     session.rows = Math.min(100, Math.max(10, Number(rows) || session.rows));
-    if (session.directSsh) return true;
+    if (session.directSsh) return false;
     const payload = Buffer.alloc(4);
     payload.writeUInt16BE(session.cols, 0);
     payload.writeUInt16BE(session.rows, 2);

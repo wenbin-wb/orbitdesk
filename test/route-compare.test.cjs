@@ -159,6 +159,14 @@ function loadSystemModule() {
   };
   context.window.window = context.window;
   vm.createContext(context);
+  vm.runInContext(
+    fs.readFileSync(
+      path.join(__dirname, "..", "src", "renderer", "route-compare-summary.js"),
+      "utf8"
+    ),
+    context,
+    { filename: "route-compare-summary.js" }
+  );
   vm.runInContext(source, context, { filename: "desktop-system.js" });
   return context.window.OrbitDesktopSystem;
 }

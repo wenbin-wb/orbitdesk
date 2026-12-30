@@ -5,6 +5,7 @@
 })(typeof window !== "undefined" ? window : globalThis, function () {
   "use strict";
 
+  const Utils = typeof window !== "undefined" ? window.OrbitUtils : null;
   const BUSY_STATUSES = new Set([
     "queued",
     "preparing",
@@ -18,6 +19,7 @@
   const TOTAL_STATUSES = new Set([...BUSY_STATUSES, "ready", "changed", "saved", "error"]);
 
   function escapeHtml(value) {
+    if (Utils?.escapeHtml) return Utils.escapeHtml(value);
     return String(value ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
@@ -31,6 +33,7 @@
   }
 
   function formatBytes(value) {
+    if (Utils?.formatBytes) return Utils.formatBytes(value, { fallback: "0 B" });
     const bytes = Number(value);
     if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
     if (bytes < 1024) return `${Math.round(bytes)} B`;

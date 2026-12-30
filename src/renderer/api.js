@@ -200,8 +200,9 @@
       "Content-Type": "application/json"
     };
     if (service.token) headers["X-Orbit-Token"] = service.token;
-    const idleTimeoutMs = Number(options.timeoutMs) > 0
-      ? Number(options.timeoutMs)
+    const requestedTimeout = Number(options.timeoutMs);
+    const idleTimeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout >= 0
+      ? requestedTimeout
       : DEFAULT_STREAM_IDLE_TIMEOUT_MS;
     const controller = new AbortController();
     let timedOut = false;
@@ -216,7 +217,11 @@
       else options.signal.addEventListener("abort", onUserAbort, { once: true });
     }
     const resetIdleTimer = () => {
-      if (idleTimer) clearTimeout(idleTimer);
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      if (idleTimeoutMs <= 0) return;
       idleTimer = setTimeout(() => {
         timedOut = true;
         try {
