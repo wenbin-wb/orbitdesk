@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { isPathInside } = require("./shared/path-safe.cjs");
 const { sha256FileNoFollow } = require("./shared/fs-safe.cjs");
+const { createAppError } = require("./shared/errors.cjs");
 
 const EXTERNAL_FILE_LIMIT_BYTES = 64 * 1024 * 1024;
 const EXTERNAL_CACHE_NAME = "external-file-cache";
@@ -28,9 +29,7 @@ const HIGH_RISK_EXECUTABLE_EXTENSIONS = new Set([
 ]);
 
 function externalFileError(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
+  return createAppError(code, message);
 }
 
 function safeFileLeaf(value) {

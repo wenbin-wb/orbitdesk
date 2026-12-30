@@ -4,15 +4,14 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { normalizeBrowserUrl } = require("./server-browser.cjs");
+const { createAppError } = require("./shared/errors.cjs");
 
 const PROFILE_ROOT_NAME = "external-browser-profiles";
 const TUNNEL_PREFIX = "external-browser:";
 const DEFAULT_MAX_BROWSERS = 4;
 
 function externalBrowserError(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
+  return createAppError(code, message);
 }
 
 function expandHome(value, homeDirectory) {

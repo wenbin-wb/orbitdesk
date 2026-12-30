@@ -4,6 +4,7 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { resolveRuntimeTools } = require("./platform.cjs");
 const { sha256FileNoFollow } = require("./shared/fs-safe.cjs");
+const { createAppError } = require("./shared/errors.cjs");
 const runtimeTools = resolveRuntimeTools();
 
 const RESOURCE_KEYS = [
@@ -29,9 +30,7 @@ const TRUSTED_KEY_ID_PATTERN = /^ed25519:[0-9a-f]{16}$/;
 const MANIFEST_HASH_PATTERN = /^[0-9a-f]{64}$/;
 
 function componentError(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
+  return createAppError(code, message);
 }
 
 function stableStringify(value) {

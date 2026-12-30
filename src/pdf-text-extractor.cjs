@@ -1,6 +1,7 @@
 "use strict";
 
 const zlib = require("node:zlib");
+const { createAppError } = require("./shared/errors.cjs");
 
 const DEFAULT_MAX_INPUT_BYTES = 16 * 1_048_576;
 const DEFAULT_MAX_STREAM_BYTES = 8 * 1_048_576;
@@ -15,10 +16,7 @@ const PDF_WHITESPACE = new Set([0, 9, 10, 12, 13, 32]);
 const PDF_DELIMITERS = new Set([40, 41, 60, 62, 91, 93, 123, 125, 47, 37]);
 
 function pdfError(code, message, details = {}) {
-  const error = new Error(message);
-  error.code = code;
-  Object.assign(error, details);
-  return error;
+  return createAppError(code, message, details);
 }
 
 function normalizeLimit(value, fallback, min = 1) {

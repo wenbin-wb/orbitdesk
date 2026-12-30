@@ -7,6 +7,7 @@ const {
   findEndOfCentralDirectory,
   normalizeZipName
 } = require("./shared/zip-utils.cjs");
+const { createAppError } = require("./shared/errors.cjs");
 
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const MAX_UNCOMPRESSED_BYTES = 8 * 1024 * 1024;
@@ -15,9 +16,7 @@ const MAX_TEXT_CHARS = 200_000;
 const MAX_SHEET_TEXT_CHARS = 200_000;
 
 function officeError(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
+  return createAppError(code, message);
 }
 
 function decodeXmlEntities(text) {

@@ -14,6 +14,7 @@ const { shellSingleQuote } = require("./shared/shell.cjs");
 const { atomicWriteFile } = require("./shared/fs-safe.cjs");
 const { redactSecretsInText } = require("./shared/redact.cjs");
 const { remoteCommandError: sharedRemoteCommandError } = require("./shared/ssh-result.cjs");
+const { createAppError } = require("./shared/errors.cjs");
 const {
   createTempWorkspace,
   writePrivateFile,
@@ -1115,10 +1116,7 @@ function runSubprocess(params, runtime = {}) {
 }
 
 function tunnelError(code, message, details = {}) {
-  const error = new Error(message);
-  error.code = code;
-  Object.assign(error, details);
-  return error;
+  return createAppError(code, message, details);
 }
 
 function delay(milliseconds, signal) {

@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { createAppError } = require("./shared/errors.cjs");
 
 const MAC_APPS = Object.freeze([
   { id: "wps", name: "WPS Office", bundle: "wpsoffice.app", executable: "wpsoffice" },
@@ -68,9 +69,7 @@ const WINDOWS_APPS = Object.freeze([
 ]);
 
 function externalAppError(code, message) {
-  const error = new Error(message);
-  error.code = code;
-  return error;
+  return createAppError(code, message);
 }
 
 function uniqueExistingFiles(candidates, fsImpl, seen) {

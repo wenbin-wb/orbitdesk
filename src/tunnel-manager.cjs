@@ -1,12 +1,10 @@
 const crypto = require("node:crypto");
 const { EventEmitter } = require("node:events");
 const { createSshBackend } = require("./ssh-backend.cjs");
+const { createAppError } = require("./shared/errors.cjs");
 
 function managerError(code, message, details = {}) {
-  const error = new Error(message);
-  error.code = code;
-  Object.assign(error, details);
-  return error;
+  return createAppError(code, message, details);
 }
 
 function parsePort(value, label, allowZero = false) {
