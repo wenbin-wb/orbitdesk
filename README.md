@@ -171,7 +171,7 @@ open "build/OrbitDesk.app"
 
 ## 版本与发布
 
-当前版本为 `1.0.0` 正式版。开发构建由 `Development Build` 工作流手动或每日定时生成，并作为 Actions Artifact 保留 14 天；正式版本通过 `v1.0.0` 形式的标签触发 `Release` 工作流，自动构建 macOS / Windows / Linux 产物并创建 GitHub Release。
+当前版本为 `1.0.1-dev.0` 开发版。开发构建由 `Development Build` 工作流手动或每日定时生成，并作为 Actions Artifact 保留 14 天；正式版本通过 `v1.0.0` 形式的标签触发 `Release` 工作流，自动构建 macOS / Windows / Linux 产物并创建 GitHub Release。
 
 完整步骤见 [docs/RELEASING.md](docs/RELEASING.md)。
 

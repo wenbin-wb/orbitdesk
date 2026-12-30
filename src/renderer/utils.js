@@ -179,6 +179,11 @@
     const navigatorRef = dependencies.navigator || root?.navigator;
     const documentRef = dependencies.document || root?.document;
     try {
+      if (typeof root?.orbit?.clipboardWrite === "function") {
+        if (await root.orbit.clipboardWrite(text)) return true;
+      }
+    } catch {}
+    try {
       if (navigatorRef?.clipboard?.writeText) {
         await navigatorRef.clipboard.writeText(text);
         return true;
@@ -198,6 +203,22 @@
     } catch {
       return false;
     }
+  }
+
+  async function readText(dependencies = {}) {
+    try {
+      if (typeof root?.orbit?.clipboardRead === "function") {
+        const value = await root.orbit.clipboardRead();
+        return String(value ?? "");
+      }
+    } catch {}
+    try {
+      const navigatorRef = dependencies.navigator || root?.navigator;
+      if (navigatorRef?.clipboard?.readText) {
+        return String(await navigatorRef.clipboard.readText() ?? "");
+      }
+    } catch {}
+    return "";
   }
 
   function storageApi(storage) {
@@ -309,6 +330,7 @@
     baseNameRemotePath,
     isMacPlatform,
     copyText,
+    readText,
     storage: storageApi(),
     downloadText,
     createVisibilityPoller

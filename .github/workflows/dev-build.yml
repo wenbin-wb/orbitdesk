@@ -41,6 +41,7 @@ jobs:
             artifact: |
               build/OrbitDesk-*.zip
               build/OrbitDesk-*-setup.exe
+              build/OrbitDesk-*.msi
             build: npm run build:app
     steps:
       - name: Checkout
@@ -63,7 +64,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: sudo apt-get update && sudo apt-get install -y zip unzip
 
-      - name: Ensure NSIS
+      - name: Ensure NSIS and WiX Toolset
         if: matrix.platform == 'win32'
         shell: pwsh
         run: |
@@ -73,6 +74,13 @@ jobs:
           )
           if (-not ($candidates | Where-Object { Test-Path $_ })) {
             choco install nsis -y --no-progress
+          }
+          $wix = @(
+            "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin\candle.exe",
+            "$env:ProgramFiles\WiX Toolset v3.14\bin\candle.exe"
+          )
+          if (-not ($wix | Where-Object { Test-Path $_ })) {
+            choco install wixtoolset -y --no-progress
           }
 
       - name: Build development package
@@ -86,6 +94,13 @@ jobs:
         env:
           ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
         run: npm run build:win:installer
+
+      - name: Build Windows MSI
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        env:
+          ORBITDESK_VERSION: ${{ inputs.version || format('1.0.1-dev.{0}', github.run_number) }}
+        run: npm run build:win:msi
 
       - name: Build Linux native packages
         if: matrix.platform == 'linux'

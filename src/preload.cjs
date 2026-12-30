@@ -9,9 +9,10 @@ contextBridge.exposeInMainWorld("__orbitdeskConsumeLegacyStorage", () => {
 });
 
 function lockZoomAndReload() {
+  const defaultZoomFactor = process.platform === "win32" ? 1.1 : 1;
   const applyZoomLock = () => {
     webFrame?.setVisualZoomLevelLimits?.(1, 1);
-    webFrame?.setZoomFactor?.(1);
+    webFrame?.setZoomFactor?.(defaultZoomFactor);
   };
   const isReload = (event) => {
     const key = String(event.key || "").toLowerCase();
@@ -45,6 +46,9 @@ contextBridge.exposeInMainWorld("orbit", {
   getAppInfo: () => ipcRenderer.invoke("orbit:app-info"),
   checkForUpdates: () => ipcRenderer.invoke("orbit:updates:check"),
   openExternalUrl: (url) => ipcRenderer.invoke("orbit:open-external-url", url),
+  clipboardRead: () => ipcRenderer.invoke("orbit:clipboard-read"),
+  clipboardWrite: (text) => ipcRenderer.invoke("orbit:clipboard-write", String(text ?? "")),
+  lookupIpLocation: (ip) => ipcRenderer.invoke("orbit:ip-location", String(ip ?? "")),
   getServiceStatus: () => ipcRenderer.invoke("orbit:service-status"),
   startService: (port) => ipcRenderer.invoke("orbit:service-start", port),
   stopService: () => ipcRenderer.invoke("orbit:service-stop"),

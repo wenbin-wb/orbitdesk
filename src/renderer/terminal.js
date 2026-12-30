@@ -636,6 +636,9 @@
             <button type="button" class="terminal-tool" data-terminal-action="copy" title="${escapeHtml(t("复制输出", "Copy output"))}" aria-label="${escapeHtml(t("复制输出", "Copy output"))}">
               <span class="terminal-tool-icon" aria-hidden="true">${iconGlyph("copy", "⧉")}</span><span>${t("复制", "Copy")}</span>
             </button>
+            <button type="button" class="terminal-tool" data-terminal-action="paste" title="${escapeHtml(t("粘贴剪贴板内容", "Paste clipboard"))}" aria-label="${escapeHtml(t("粘贴剪贴板内容", "Paste clipboard"))}">
+              <span class="terminal-tool-icon" aria-hidden="true">${iconGlyph("download", "⇩")}</span><span>${t("粘贴", "Paste")}</span>
+            </button>
             <button type="button" class="terminal-tool" data-terminal-action="clear" title="${escapeHtml(t("清屏", "Clear screen"))}" aria-label="${escapeHtml(t("清屏", "Clear screen"))}">
               <span class="terminal-tool-icon" aria-hidden="true">${iconGlyph("trash", "⌫")}</span><span>${t("清屏", "Clear")}</span>
             </button>
@@ -698,6 +701,7 @@
 
     root.addEventListener("click", handleRootClick);
     root.addEventListener("keydown", handleRootKeydown);
+    root.addEventListener("contextmenu", handleRootContextMenu);
     const splitter = root.querySelector(".terminal-splitter");
     splitter.addEventListener("pointerdown", handleSplitterPointerDown);
     splitter.addEventListener("dblclick", () => setSplitPercent(DEFAULT_SPLIT));
@@ -1304,6 +1308,42 @@
     );
   }
 
+  async function pasteActive() {
+    const session = activeSession();
+    if (!session) return;
+    const text = String(await window.OrbitUtils?.readText?.() ?? "");
+    const sanitized = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+    if (!sanitized) {
+      notify(t("剪贴板为空或无法读取", "Clipboard is empty or unavailable"), "warning");
+      return;
+    }
+    if (typeof session.term?.paste === "function") {
+      session.term.paste(sanitized);
+    } else {
+      sendInputText(session, sanitized);
+    }
+    session.term?.focus?.();
+  }
+
+  async function handleRootContextMenu(event) {
+    if (!event.target?.closest?.(".terminal-screen")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const session = activeSession();
+    const selection = window.OrbitTerminalCore?.terminalSelection?.(session?.term) || "";
+    if (selection) {
+      const copied = await window.OrbitTerminalCore?.copyText?.(selection);
+      notify(
+        copied
+          ? t("终端选区已复制", "Terminal selection copied")
+          : t("无法写入剪贴板", "Unable to write to clipboard"),
+        copied ? "success" : "error"
+      );
+      return;
+    }
+    await pasteActive();
+  }
+
   function clearActive() {
     const session = activeSession();
     if (!session?.term) return;
@@ -1613,6 +1653,10 @@
     }
     if (action === "copy") {
       void copyActive();
+      return;
+    }
+    if (action === "paste") {
+      void pasteActive();
       return;
     }
     if (action === "fullscreen") {

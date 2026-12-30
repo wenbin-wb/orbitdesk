@@ -56,6 +56,7 @@ test("build scripts expose macOS, Windows, Linux and all-platform packaging", ()
   assert.equal(packageJson.scripts["build:mac:x64"], "node scripts/build-app.cjs --arch=x64");
   assert.equal(packageJson.scripts["build:win"], "node scripts/package-app.cjs --platform=win32 --arch=x64");
   assert.equal(packageJson.scripts["build:win:installer"], "node scripts/package-windows-installer.cjs --arch=x64");
+  assert.equal(packageJson.scripts["build:win:msi"], "node scripts/package-windows-msi.cjs --arch=x64");
   assert.equal(packageJson.scripts["build:linux"], "node scripts/package-app.cjs --platform=linux --arch=x64");
   assert.equal(packageJson.scripts["build:all"], "node scripts/package-app.cjs --platform=all --arch=x64");
   assert.match(packageApp, /@electron\/packager/);
@@ -82,7 +83,9 @@ test("build scripts expose macOS, Windows, Linux and all-platform packaging", ()
   assert.doesNotMatch(release, /package-app\.cjs --platform=win32/);
   assert.match(release, /windows-packages:/);
   assert.match(release, /npm run build:win:installer/);
+  assert.match(release, /npm run build:win:msi/);
   assert.match(release, /build\/OrbitDesk-\*-setup\.exe/);
+  assert.match(release, /build\/OrbitDesk-\*\.msi/);
   assert.match(release, /name: orbitdesk-windows-packages/);
   assert.match(release, /npm run build:mac/);
   assert.match(release, /framework.*notarize|notarytool/i);
@@ -116,11 +119,19 @@ test("build scripts expose macOS, Windows, Linux and all-platform packaging", ()
   assert.match(devBuild, /APPIMAGETOOL_SHA256/);
   assert.match(devBuild, /sha256sum -c -/);
   assert.match(devBuild, /Build Windows installer/);
+  assert.match(devBuild, /Build Windows MSI/);
   assert.match(devBuild, /build\/OrbitDesk-\*-setup\.exe/);
+  assert.match(devBuild, /build\/OrbitDesk-\*\.msi/);
   const ci = read(".github/workflows/ci.yml");
   assert.match(ci, /pathlib\.Path\("src"\)\.glob\("\*\.py"\)/);
   const installer = read("scripts/package-windows-installer.cjs");
   assert.match(installer, /makensis/);
   assert.match(installer, /numericFileVersion/);
   assert.match(read("scripts/windows-installer.nsi"), /WriteUninstaller/);
+  const msiScript = read("scripts/package-windows-msi.cjs");
+  assert.match(msiScript, /numericMsiVersion/);
+  assert.match(msiScript, /heat\.exe|heat/);
+  assert.match(msiScript, /light\.exe|light/);
+  assert.match(read("scripts/windows-msi.wxs"), /ComponentGroupRef Id="OrbitDeskFiles"/);
+  assert.match(read("scripts/windows-msi.wxs"), /MajorUpgrade/);
 });

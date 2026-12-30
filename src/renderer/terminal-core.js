@@ -102,6 +102,11 @@
     const navigatorRef = dependencies.navigator || root?.navigator;
     const documentRef = dependencies.document || root?.document;
     try {
+      if (typeof root?.orbit?.clipboardWrite === "function") {
+        if (await root.orbit.clipboardWrite(text)) return true;
+      }
+    } catch {}
+    try {
       if (navigatorRef?.clipboard?.writeText) {
         await navigatorRef.clipboard.writeText(text);
         return true;

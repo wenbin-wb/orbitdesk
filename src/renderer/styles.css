@@ -85,6 +85,12 @@ body {
   user-select: none;
 }
 
+html[data-platform="win32"] body {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: auto;
+  text-rendering: optimizeLegibility;
+}
+
 body::before {
   content: "";
   position: fixed;
@@ -96,6 +102,112 @@ body::before {
     linear-gradient(90deg, rgba(148, 163, 184, 0.035) 1px, transparent 1px);
   background-size: 32px 32px;
   mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9), transparent 82%);
+}
+
+.provider-model-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.provider-model-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 6px;
+  max-height: 260px;
+  margin-top: 6px;
+  overflow: auto;
+}
+
+.provider-model-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.045);
+  cursor: pointer;
+}
+
+.provider-model-option:hover {
+  border-color: rgba(94, 234, 212, 0.32);
+  background: rgba(45, 212, 191, 0.07);
+}
+
+.provider-model-option input {
+  flex-shrink: 0;
+  margin-top: 2px;
+  accent-color: #2dd4bf;
+}
+
+.provider-model-option span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.provider-model-option strong {
+  overflow: hidden;
+  color: #e6f5fb;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider-model-option small {
+  color: #819bae;
+  font-size: 9px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.official-template-source {
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.official-template-list {
+  display: grid;
+  gap: 10px;
+  max-height: 58vh;
+  overflow: auto;
+}
+
+.official-template-card {
+  padding: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 11px;
+  background: rgba(5, 14, 27, 0.45);
+}
+
+.official-template-head,
+.official-template-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.official-template-card p {
+  margin: 7px 0;
+  color: var(--text-soft);
+  font-size: 12px;
+}
+
+.official-template-card .command-code {
+  max-height: 150px;
+  margin: 8px 0;
+  overflow: auto;
+}
+
+.official-template-actions small {
+  color: var(--muted);
+  font-size: 10px;
 }
 
 button,

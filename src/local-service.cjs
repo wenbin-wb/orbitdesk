@@ -24,6 +24,7 @@ const {
 const { atomicWriteFile } = require("./shared/fs-safe.cjs");
 const { redactSensitiveObject } = require("./shared/redact.cjs");
 const { remoteCommandError } = require("./shared/ssh-result.cjs");
+const { getOfficialCatalog } = require("./official-catalog.cjs");
 
 function preparePrivateSocketDirectory(directory, uid) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -5796,7 +5797,7 @@ function createLocalService(options) {
     if (route === "/node/system/logs") {
       const machine = findMachine(String(body.id || body.machineId || ""));
       if (!machine) return response(null, 404, "机器不存在");
-      const scope = body.scope === "login" ? "login" : "system";
+      const scope = ["login", "access"].includes(body.scope) ? body.scope : "system";
       const result = await runSystemProbe(
         machine,
         remoteSystem.buildLogsCommand(scope),
@@ -9596,6 +9597,76 @@ function createLocalService(options) {
     ];
   }
 
+  function normalizeProviderModel(detail, fallbackIndex = 0) {
+    const raw = detail?.raw && typeof detail.raw === "object" ? detail.raw : {};
+    const id = String(detail?.id || raw.id || raw.name || "").trim();
+    if (!id) return null;
+    const contextCandidates = [
+      raw.context_length,
+      raw.context_window,
+      raw.context_len,
+      raw.max_context_length,
+      raw.max_model_len,
+      raw.max_input_tokens,
+      raw.top_provider?.context_length,
+      raw.limits?.context
+    ].map(Number).filter((value) => Number.isFinite(value) && value > 0);
+    const rawContext = contextCandidates[0] || 0;
+    const contextLen = rawContext > 4096
+      ? Math.max(1, Math.round(rawContext / 1024))
+      : (rawContext || 128);
+    const maxTokenCandidates = [
+      raw.max_tokens,
+      raw.max_output_tokens,
+      raw.output_token_limit,
+      raw.top_provider?.max_completion_tokens,
+      raw.limits?.output
+    ].map(Number).filter((value) => Number.isFinite(value) && value > 0);
+    const capabilities = new Set();
+    const rawCaps = raw.capabilities || raw.features || raw.supported_parameters;
+    if (Array.isArray(rawCaps)) {
+      for (const value of rawCaps) {
+        if (typeof value === "string" && value.trim()) capabilities.add(value.trim());
+      }
+    } else if (rawCaps && typeof rawCaps === "object") {
+      for (const [key, value] of Object.entries(rawCaps)) {
+        if (value === true) capabilities.add(key);
+      }
+    }
+    if (raw.supports_tools === true || raw.tool_calling === true || raw.functions === true ||
+        raw.supported_parameters?.includes?.("tools")) {
+      capabilities.add("工具调用");
+    }
+    if (raw.supports_vision === true || raw.vision === true ||
+        (Array.isArray(raw.architecture?.input_modalities) &&
+          raw.architecture.input_modalities.includes("image"))) {
+      capabilities.add("视觉");
+    }
+    if (raw.reasoning === true || raw.supports_reasoning === true) {
+      capabilities.add("推理");
+    }
+    return {
+      model_id: id,
+      model_name: String(raw.display_name || raw.model_name || raw.label || detail?.raw?.name || id),
+      owned_by: String(detail?.ownedBy || raw.owned_by || ""),
+      context_len: contextLen,
+      max_tokens: maxTokenCandidates[0] || null,
+      capabilities: [...capabilities],
+      source_index: fallbackIndex
+    };
+  }
+
+  function normalizeProviderModels(result) {
+    const details = Array.isArray(result?.details)
+      ? result.details
+      : (Array.isArray(result?.models)
+        ? result.models.map((id) => ({ id: String(id), ownedBy: "" }))
+        : []);
+    return details
+      .map((detail, index) => normalizeProviderModel(detail, index))
+      .filter(Boolean);
+  }
+
   function defaultTools() {
     const definitions = [
       ["terminal_execute", "终端命令执行", "在已授权服务器中执行终端命令"],
@@ -10644,12 +10715,24 @@ function createLocalService(options) {
     }
 
     if (route === "/api/gmai/provider_models") {
-      const provider = state.providers.find(
+      const saved = state.providers.find(
         (item) => Number(item.id) === Number(body.id)
-      ) || body;
+      );
+      const provider = saved
+        ? {
+            ...saved,
+            provider: body.provider || saved.provider,
+            endpoint: body.endpoint || saved.endpoint,
+            api_key: body.api_key || saved.api_key || saved.apiKey || ""
+          }
+        : body;
       try {
-        const models = await aiBackend.listModels(provider);
-        return response({ models });
+        const result = await aiBackend.listModels(provider);
+        return response({
+          models: normalizeProviderModels(result),
+          provider: String(provider.provider || body.provider || ""),
+          count: Array.isArray(result?.details) ? result.details.length : 0
+        });
       } catch (error) {
         return response(null, 502, error.message);
       }
@@ -11509,6 +11592,13 @@ function createLocalService(options) {
       ? handleData(url, body)
       : null;
     if (dataResult) return dataResult;
+
+    if (url === "/api/official_catalog") {
+      const result = await getOfficialCatalog(body.kind === "tasks" ? "tasks" : "commands", {
+        online: body.online !== false
+      });
+      return response(result);
+    }
 
     const commandResult = handleCommand(url, body);
     if (commandResult) return commandResult;

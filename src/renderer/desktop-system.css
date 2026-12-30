@@ -851,6 +851,43 @@
   border-bottom: 0;
 }
 
+.od-log-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 4px;
+}
+
+.od-log-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.od-log-tag {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+  padding: 2px 6px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  border-radius: 5px;
+  color: #b9d2df;
+  background: rgba(148, 163, 184, 0.06);
+  font-size: 8px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-log-tag em {
+  flex-shrink: 0;
+  color: #6f8ca1;
+  font-style: normal;
+}
+
 .od-log-row code {
   color: #a8c1d0;
   font: 8.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -927,8 +964,8 @@
 
 .od-container-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
 }
 
 .od-container-batch-bar {
@@ -972,9 +1009,9 @@
 .od-container-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
-  padding: 9px 10px;
+  padding: 11px 12px;
   border: 1px solid rgba(148, 163, 184, 0.13);
   border-radius: 9px;
   background: rgba(5, 14, 27, 0.48);
@@ -1329,7 +1366,20 @@
 }
 
 .od-compose-actions {
-  min-width: 190px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-width: 250px;
+  gap: 4px;
+}
+
+.od-compose-actions .od-btn {
+  justify-content: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.od-compose-actions .od-btn[data-od-compose-snapshots] {
+  grid-column: 1 / -1;
 }
 
 .od-service-item {
@@ -1341,7 +1391,18 @@
 }
 
 .od-container-card .od-row-actions {
-  margin-top: 3px;
+  flex-wrap: nowrap;
+  margin-top: 4px;
+  gap: 5px;
+}
+
+.od-container-card .od-row-actions .od-btn {
+  flex: 1 1 0;
+  justify-content: center;
+  min-width: 0;
+  padding: 4px 3px;
+  font-size: 7.5px;
+  white-space: nowrap;
 }
 
 .od-sys-drawer-backdrop {

@@ -33,6 +33,9 @@ const shellIntegration = require("../src/renderer/terminal-shell-integration.js"
 const {
   numericFileVersion
 } = require("../scripts/package-windows-installer.cjs");
+const {
+  numericMsiVersion
+} = require("../scripts/package-windows-msi.cjs");
 
 test("shared shell quoting rejects control characters and quotes safely", () => {
   assert.equal(shellSingleQuote("a'b"), "'a'\\''b'");
@@ -220,8 +223,9 @@ test("shared shell integration controller hides bootstrap echo and restores echo
   assert.equal(sent.length, 1);
   assert.match(sent[0], /stty -echo/);
   const bootstrapLine = sent[0].replace(/\r$/, "");
-  const displayedEcho = controller.filterOutput(`${bootstrapLine}\r\n`);
-  assert.equal(displayedEcho, "");
+  assert.equal(controller.filterOutput(`${bootstrapLine}\r`), "");
+  const displayedEcho = controller.filterOutput("\n");
+  assert.equal(displayedEcho, "\r\x1b[2K");
   assert.equal(controller.isWaitingBootstrap(), true);
   assert.equal(handlers.has(9999), true);
   handlers.get(9999)("OD_READY:0");
@@ -237,4 +241,8 @@ test("Windows installer file version handles release and prerelease versions", (
   assert.equal(numericFileVersion("v1.2.3"), "1.2.3.0");
   assert.equal(numericFileVersion("1.0.1-dev.5"), "1.0.1.0");
   assert.throws(() => numericFileVersion("invalid"), /Windows 文件版本/);
+  assert.equal(numericMsiVersion("1.0.1-dev.0"), "1.0.1.0");
+  assert.equal(numericMsiVersion("1.0.1-dev.12"), "1.0.1.12");
+  assert.equal(numericMsiVersion("v1.2.3"), "1.2.3.0");
+  assert.throws(() => numericMsiVersion("invalid"), /MSI ProductVersion/);
 });

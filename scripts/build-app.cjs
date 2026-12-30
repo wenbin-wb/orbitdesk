@@ -214,6 +214,9 @@ function prepareAsarStage() {
   fs.cpSync(path.join(projectRoot, "assets"), path.join(stageRoot, "assets"), {
     recursive: true
   });
+  fs.cpSync(path.join(projectRoot, "catalog"), path.join(stageRoot, "catalog"), {
+    recursive: true
+  });
 }
 
 function assembleApplication(runtime) {

@@ -471,17 +471,17 @@
             <strong>${escapeHtml(keyName(item.key))}</strong>
             <span>${escapeHtml(keyDetail(item.key))}</span>
           </div>
-          <span class="status-badge ${item.installed ? "is-success" : "is-neutral"}">${item.installed ? text("已安装", "Installed") : text("未安装", "Not installed")}</span>
+          <span class="status-badge ${item.installed ? "is-success" : "is-neutral"}">${item.installed ? text("已安装", "Installed") : text("未安装（可选）", "Not installed (optional)")}</span>
         </div>
         <div class="component-card-meta">
-          <span class="chip">${escapeHtml(item.version || text("未安装", "Not installed"))}</span>
+          <span class="chip">${escapeHtml(item.version || text("未导入扩展包", "No extension package"))}</span>
           <span class="chip">${escapeHtml(item.target || "—")}</span>
           ${item.verified ? `<span class="chip">SHA-256 ${text("已验证", "verified")}</span>` : ""}
           ${verification ? `<span class="chip ${verification.ok ? "is-success" : "is-danger"}">${verification.ok ? text("完整性通过", "Integrity OK") : text("完整性失败", "Integrity failed")}</span>` : ""}
         </div>
         <div class="component-card-actions">
           ${item.installed ? `<button class="btn btn-ghost btn-sm" type="button" data-component-action="rollback" data-key="${escapeHtml(item.key)}">${icon("refresh", 13)} ${text("回滚", "Rollback")}</button>
-            <button class="btn btn-danger btn-sm" type="button" data-component-action="remove" data-key="${escapeHtml(item.key)}">${icon("trash", 13)} ${text("卸载", "Remove")}</button>` : `<span class="form-hint">${text("从离线清单安装后启用", "Install from an offline manifest to enable")}</span>`}
+            <button class="btn btn-danger btn-sm" type="button" data-component-action="remove" data-key="${escapeHtml(item.key)}">${icon("trash", 13)} ${text("卸载", "Remove")}</button>` : `<span class="form-hint">${text("未导入离线扩展包，不影响核心功能；需要时从清单安装", "No offline extension package imported. Core features are unaffected; install from a manifest when needed.")}</span>`}
         </div>
       </article>`;
     }).join("")}</div>`;
@@ -495,8 +495,8 @@
         <div class="components-title">
           <span class="settings-icon">${icon("package", 18)}</span>
           <div>
-            <h2 class="settings-title">${text("可选运行组件", "Optional runtime components")}</h2>
-            <p class="settings-description">${text("核心 SSH、终端、SFTP 与 AI 不依赖外部 sidecar；此中心仅管理用户显式导入的可信离线模块，不会自动下载或执行外部二进制。", "Core SSH, terminal, SFTP and AI work without external sidecars. This center manages only trusted offline modules imported by the user; external binaries are never downloaded or executed automatically.")}</p>
+            <h2 class="settings-title">${text("离线扩展组件（可选）", "Optional offline extensions")}</h2>
+            <p class="settings-description">${text("这里的 gs、gc、ga、browser、web、new_web、appcenter 是可选离线扩展模块，不是应用运行所需依赖；核心 SSH、终端、SFTP、系统中心与 AI 已内置。应用不会自动下载扩展，只有手动导入带签名的离线清单并安装后才会显示已安装，因此默认全部为未安装是正常状态。", "The gs, gc, ga, browser, web, new_web and appcenter entries are optional offline extension modules, not runtime dependencies; core SSH, terminal, SFTP, system center and AI are built in. Extensions are never downloaded automatically and show Installed only after a signed offline manifest/package is imported. Showing all as Not installed by default is expected.")}</p>
           </div>
         </div>
         <div class="components-header-actions">

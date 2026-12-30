@@ -453,13 +453,20 @@ function parseNetworkTest(stdout, target = {}) {
 }
 
 function buildLogsCommand(scopeInput) {
-  const scope = ["system", "login"].includes(String(scopeInput))
+  const scope = ["system", "login", "access"].includes(String(scopeInput))
     ? String(scopeInput)
     : "system";
+  if (scope === "access") {
+    return [
+      "for f in /var/log/nginx/access.log /var/log/apache2/access.log /var/log/httpd/access_log /var/log/caddy/access.log; do",
+      "  if [ -r \"$f\" ]; then printf '# %s\\n' \"$f\"; tail -n 240 \"$f\"; fi",
+      "done"
+    ].join("\n");
+  }
   if (scope === "login") {
     return [
       "printf '__OD_LAST__\\n'",
-      "{ last -n 80 -F 2>/dev/null || last -n 80 2>/dev/null; } | head -n 100",
+      "{ last -n 80 -F -i 2>/dev/null || last -n 80 -i 2>/dev/null || last -n 80 2>/dev/null; } | head -n 100",
       "printf '__OD_AUTH__\\n'",
       "out=$(journalctl --no-pager -n 260 -o short-iso _COMM=sshd _COMM=sudo _COMM=login _COMM=su 2>/dev/null); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; else for f in /var/log/auth.log /var/log/secure; do if [ -r \"$f\" ]; then printf '# %s\\n' \"$f\"; tail -n 240 \"$f\"; fi; done; fi"
     ].join("\n");
@@ -470,7 +477,16 @@ function buildLogsCommand(scopeInput) {
 }
 
 function parseLogs(stdout, scopeInput = "system") {
-  const scope = scopeInput === "login" ? "login" : "system";
+  const scope = ["login", "access"].includes(scopeInput) ? scopeInput : "system";
+  if (scope === "access") {
+    const lines = compactLines(stdout, 260);
+    return {
+      ok: true,
+      scope,
+      sections: [{ key: "access", title: "Web 访问日志", lines }],
+      lines
+    };
+  }
   if (scope === "login") {
     const sections = splitMarkedSections(stdout, ["LAST", "AUTH"]);
     return {

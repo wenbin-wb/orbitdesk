@@ -9,6 +9,12 @@
   -webkit-app-region: no-drag;
 }
 
+.od-desktop[data-platform="win32"] {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: auto;
+  text-rendering: optimizeLegibility;
+}
+
 .od-desktop button,
 .od-desktop input,
 .od-desktop select,
@@ -3470,29 +3476,42 @@ body.is-dock-dragging {
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 
 .od-editor-toolbar > .od-editor-path-wrap {
   display: flex;
-  flex: 1;
+  flex: 1 1 380px;
   flex-direction: row;
   align-items: center;
   min-width: 0;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .od-editor-toolbar > .od-editor-tools {
   display: flex;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   flex-direction: row;
   align-items: center;
-  gap: 3px;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 4px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.od-editor-tools .od-btn,
+.od-editor-tools .od-icon-tool,
+.od-editor-tools .te-editor-select {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .od-editor-path {
-  flex: 1;
-  min-width: 180px;
+  flex: 1 1 160px;
+  min-width: 120px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 

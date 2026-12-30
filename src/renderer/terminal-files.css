@@ -543,6 +543,18 @@
   cursor: pointer;
 }
 
+.tfiles-subbar > .tfiles-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  align-self: center;
+  gap: 4px;
+  height: 25px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
 .tfiles-mini-btn:hover {
   color: #d8fff8;
   background: rgba(45, 212, 191, 0.14);
@@ -551,6 +563,8 @@
 .tfiles-filter {
   display: flex;
   align-items: center;
+  flex: 0 1 154px;
+  min-width: 110px;
   gap: 5px;
   width: 154px;
   height: 25px;

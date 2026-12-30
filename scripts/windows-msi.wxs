@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="OrbitDesk"
+    Language="1033"
+    Codepage="1252"
+    Version="$(var.MsiVersion)"
+    Manufacturer="OrbitDesk"
+    UpgradeCode="B6F4B9F2-6C1A-4F3D-9E37-2F5E5A7D8C41">
+    <Package
+      InstallerVersion="500"
+      Compressed="yes"
+      InstallScope="perUser" />
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of OrbitDesk is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="OrbitDesk" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="OrbitDesk" />
+      </Directory>
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="E6C9B0E4-9A2F-4D1C-8F7A-31A2B4C5D6E7">
+        <Shortcut
+          Id="ApplicationStartMenuShortcut"
+          Name="OrbitDesk"
+          Description="OrbitDesk"
+          Target="[INSTALLFOLDER]OrbitDesk.exe"
+          WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\OrbitDesk"
+          Name="installed"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+      <Component Id="DesktopShortcut" Guid="A7D1C2F3-4B5E-4A6F-9C8D-7E8F9A0B1C2D">
+        <Shortcut
+          Id="DesktopShortcut"
+          Directory="DesktopFolder"
+          Name="OrbitDesk"
+          Description="OrbitDesk"
+          Target="[INSTALLFOLDER]OrbitDesk.exe"
+          WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\OrbitDesk"
+          Name="desktopShortcut"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MainFeature" Title="OrbitDesk" Level="1">
+      <ComponentGroupRef Id="OrbitDeskFiles" />
+      <ComponentRef Id="ApplicationShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <UI>
+      <UIRef Id="WixUI_InstallDir" />
+      <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+      <UIRef Id="WixUI_ErrorProgressText" />
+    </UI>
+  </Product>
+</Wix>

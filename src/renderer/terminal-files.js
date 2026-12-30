@@ -6291,6 +6291,9 @@
           requestId !== state.listRequest) {
         return false;
       }
+      if (options.fallbackRoot === true && target !== "/") {
+        return listRemote("/", { keepFilter: options.keepFilter });
+      }
       state.loadingPath = "";
       state.listError = error?.message || String(error) || t("目录读取失败", "Unable to load folder");
       render();
@@ -10127,7 +10130,9 @@
     render();
     const current = normalizeRemotePath(state.currentPath || "/");
     if (changed || (!state.cache.has(current) && !state.loadingPath)) {
-      void listRemote(current);
+      void listRemote(current, {
+        fallbackRoot: changed && options.fallbackRoot === true
+      });
     }
     if (changed || !state.transferPartialsLoaded) {
       void refreshTransferPartials(machine.id);

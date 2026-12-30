@@ -1,6 +1,7 @@
 const {
   app,
   BrowserWindow,
+  clipboard,
   Menu,
   dialog,
   ipcMain,
@@ -21,6 +22,7 @@ const { createTunnelManager } = require("./tunnel-manager.cjs");
 const { createServerBrowserManager } = require("./server-browser.cjs");
 const { checkForUpdates } = require("./update-check.cjs");
 const { isAllowedProjectUrl } = require("./external-url.cjs");
+const { lookupIpLocation } = require("./ip-geo.cjs");
 const { atomicWriteFile, readBoundedText } = require("./shared/fs-safe.cjs");
 const {
   createExternalBrowserManager,
@@ -909,6 +911,7 @@ function createMainWindow() {
       nodeIntegrationInSubFrames: false,
       contextIsolation: true,
       sandbox: true,
+      zoomFactor: process.platform === "win32" ? 1.1 : 1,
       preload: path.join(__dirname, "preload.cjs")
     }
   });
@@ -1940,6 +1943,22 @@ function registerIpc() {
     }
     shell.showItemInFolder(resolved);
     return { ok: true };
+  });
+
+  ipcMain.handle("orbit:clipboard-write", (event, text) => {
+    if (!trustedSender(event)) return false;
+    clipboard.writeText(String(text ?? ""));
+    return true;
+  });
+
+  ipcMain.handle("orbit:clipboard-read", (event) => {
+    if (!trustedSender(event)) return "";
+    return clipboard.readText();
+  });
+
+  ipcMain.handle("orbit:ip-location", async (event, ip) => {
+    if (!trustedSender(event)) return { ok: false, label: "" };
+    return lookupIpLocation(ip);
   });
 
   ipcMain.handle("orbit:window-minimize", (event) => {

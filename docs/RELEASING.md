@@ -6,7 +6,7 @@ OrbitDesk 使用 [Semantic Versioning](https://semver.org/lang/zh-CN/)：
 - 测试版：`1.0.0-beta.1`、`1.0.0-rc.1`……
 - 正式版：`1.0.0`、`1.0.1`、`1.1.0`……
 
-当前仓库版本为 `1.0.0` 正式版。
+当前仓库版本为 `1.0.1-dev.0` 开发版。
 
 ## 开发构建
 
@@ -56,14 +56,14 @@ git push origin v1.0.0
 
 - 校验标签 `v1.0.0` 与 `package.json` 版本一致。
 - 运行完整测试。
-- 构建 macOS `arm64` / `x64` 双架构 DMG 与 zip、Windows x64 ZIP、Linux x64 tar.gz / `.deb` / AppImage。
+- 构建 macOS `arm64` / `x64` 双架构 DMG 与 zip、Windows x64 ZIP / NSIS `setup.exe` / WiX `.msi`、Linux x64 tar.gz / `.deb` / AppImage。
 - 生成 `SHA256SUMS.txt`。
 - 自动创建 GitHub Release 并上传全部产物。
 
 发布产物使用明确的平台命名，下载时不会混淆：
 
 - macOS：`OrbitDesk-<version>-macos-arm64.dmg`、`OrbitDesk-<version>-macos-x64.dmg` 及对应 zip。
-- Windows：`OrbitDesk-<version>-windows-x64-setup.exe`（NSIS 安装程序，支持当前用户安装、开始菜单/桌面快捷方式与卸载）以及免安装 `OrbitDesk-<version>-windows-x64.zip`（解压后的 `OrbitDesk-win32-x64/OrbitDesk.exe` 为启动程序）。
+- Windows：`OrbitDesk-<version>-windows-x64-setup.exe`（NSIS 安装程序）、`OrbitDesk-<version>-windows-x64.msi`（WiX MSI，适合企业批量部署）以及免安装 `OrbitDesk-<version>-windows-x64.zip`（解压后的 `OrbitDesk-win32-x64/OrbitDesk.exe` 为启动程序）。
 - Linux：`OrbitDesk-<version>-linux-x64.tar.gz`、`.deb`、`.AppImage`。
 
 也可以在 Actions 中手动触发 Release 工作流，填写已存在的标签名（如 `v1.0.0`）。

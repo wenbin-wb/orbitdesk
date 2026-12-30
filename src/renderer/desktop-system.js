@@ -159,6 +159,12 @@
 
   function classifyLogLevel(line) {
     const text = String(line || "");
+    if (/HTTP\/[\d.]+"?\s+5\d\d\b/.test(text) || /\b(?:status|code)[=:]\s*5\d\d\b/i.test(text)) {
+      return "error";
+    }
+    if (/HTTP\/[\d.]+"?\s+4\d\d\b/.test(text) || /\b(?:status|code)[=:]\s*4\d\d\b/i.test(text)) {
+      return "warning";
+    }
     if (/\b(?:emerg|emergency|alert|crit|critical|fatal|panic|error|err|failed|failure|denied|refused)\b/i.test(text)) {
       return "error";
     }
@@ -5578,7 +5584,7 @@
   function mountLogs(win, host, context) {
     const store = win.data.systemCenter || (win.data.systemCenter = {});
     store.logFiltersByScope = store.logFiltersByScope || {};
-    for (const scopeName of ["system", "login"]) {
+    for (const scopeName of ["system", "login", "access"]) {
       store.logFiltersByScope[scopeName] = {
         range: "all",
         level: "all",
@@ -5586,7 +5592,7 @@
         ...(store.logFiltersByScope[scopeName] || {})
       };
     }
-    if (!["system", "login"].includes(store.logScope)) store.logScope = "system";
+    if (!["system", "login", "access"].includes(store.logScope)) store.logScope = "system";
     store.logMask = Boolean(store.logMask);
     store.logs = store.logs || {};
     const api = context.api;
@@ -5595,6 +5601,173 @@
     let disposed = false;
     let requestSeq = 0;
     const alive = () => !disposed && host.isConnected && (!context.isCurrent || context.isCurrent());
+    const ipLocationCache = new Map();
+    const ipLocationPending = new Map();
+    const extractIPs = (line) => {
+      const text = String(line || "");
+      const matches = text.match(/\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b/g) || [];
+      return [...new Set(matches)];
+    };
+    const isPrivateIP = (ip) => {
+      const [a, b] = String(ip || "").split(".").map(Number);
+      return a === 10 || a === 127 || a === 0 ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        (a === 169 && b === 254);
+    };
+    const locationLabel = (ip) => {
+      if (!ip) return "";
+      if (isPrivateIP(ip)) return t("本地 / 内网", "Local / private network");
+      const cached = ipLocationCache.get(ip);
+      if (cached !== undefined) {
+        return cached || t("归属地未知", "Location unknown");
+      }
+      if (ipLocationPending.has(ip)) return t("归属地查询中…", "Looking up location…");
+      return t("归属地未知", "Location unknown");
+    };
+    const requestLocations = (lines) => {
+      if (typeof window.orbit?.lookupIpLocation !== "function") return;
+      const ips = new Set();
+      for (const line of lines || []) {
+        for (const ip of extractIPs(line)) {
+          if (!isPrivateIP(ip)) ips.add(ip);
+        }
+      }
+      for (const ip of ips) {
+        if (ipLocationCache.has(ip) || ipLocationPending.has(ip)) continue;
+        const task = Promise.resolve(window.orbit.lookupIpLocation(ip))
+          .then((result) => {
+            const label = String(result?.label || "").trim();
+            ipLocationCache.set(ip, label);
+          })
+          .catch(() => {})
+          .finally(() => {
+            ipLocationPending.delete(ip);
+            if (alive()) render();
+          });
+        ipLocationPending.set(ip, task);
+      }
+    };
+    const analyzeLogLine = (line, scope) => {
+      const text = String(line || "");
+      const ips = extractIPs(text);
+      const primaryIp = ips[0] || "";
+      const quoted = [...text.matchAll(/"([^"]{3,400})"/g)].map((match) => match[1]);
+      let userAgent = quoted.find((value) =>
+        /Mozilla|AppleWebKit|Chrome|Safari|Firefox|Edg\/|curl|Wget|Go-http|python|git\/|Postman/i.test(value)
+      ) || "";
+      if (!userAgent) {
+        userAgent = text.match(/user[-_ ]?agent["'\s:=]+([^",;\s]+)/i)?.[1] || "";
+      }
+      if (scope === "access") {
+        const statusCode = text.match(/"\s+(\d{3})(?:\s|$)/)?.[1] ||
+          text.match(/\b(?:status|code)["'=:\s]+(\d{3})\b/i)?.[1] || "";
+        const request = text.match(/"([A-Z]{3,8}\s+[^"]+?\s+HTTP\/[\d.]+)"/)?.[1] || "";
+        const accessUa = quoted.find((value) =>
+          /Mozilla|AppleWebKit|Chrome|Safari|Firefox|Edg\/|curl|Wget|Go-http|python|git\/|Postman/i.test(value)
+        ) || quoted[quoted.length - 1] || userAgent;
+        const status = /^5/.test(statusCode)
+          ? t("服务端错误", "Server error")
+          : /^4/.test(statusCode)
+            ? t("客户端错误", "Client error")
+            : /^3/.test(statusCode)
+              ? t("重定向", "Redirect")
+              : /^2/.test(statusCode)
+                ? t("成功", "Success")
+                : "";
+        return {
+          ip: primaryIp,
+          location: primaryIp ? locationLabel(primaryIp) : "",
+          request,
+          statusCode,
+          status,
+          userAgent: accessUa
+        };
+      }
+      if (scope === "login") {
+        const lastLike = /^(?:[A-Za-z0-9_.@-]+)\s+(?:pts\/|tty\S*|:\S*)/.test(text) ||
+          /still logged in|gone - no logout/i.test(text);
+        let user = "";
+        let tty = "";
+        let status = "";
+        let method = "";
+        let source = primaryIp;
+        if (lastLike) {
+          const tokens = text.split(/\s+/);
+          user = tokens[0] || "";
+          tty = tokens[1] || "";
+          if (!source && tokens[2] && !/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/i.test(tokens[2])) {
+            source = tokens[2];
+          }
+          status = /still logged in/i.test(text)
+            ? t("在线", "Online")
+            : /gone - no logout/i.test(text)
+              ? t("异常中断", "Interrupted")
+              : /\(\d{2}:\d{2}\)/.test(text)
+                ? t("已结束", "Ended")
+                : t("会话记录", "Session");
+        } else {
+          user = text.match(/for (?:invalid user )?([A-Za-z0-9_.@-]+)(?: from|$)/i)?.[1] ||
+            text.match(/^(?:sudo|su)(?:\[\d+\])?:\s+(\S+)/i)?.[1] || "";
+          if (/Accepted/i.test(text)) {
+            status = t("成功", "Success");
+            method = text.match(/Accepted (\S+)/i)?.[1] || "";
+          } else if (/Failed|invalid user|authentication failure/i.test(text)) {
+            status = t("失败", "Failed");
+            method = text.match(/Failed (\S+)/i)?.[1] || "";
+          } else if (/sudo:/i.test(text)) {
+            status = "sudo";
+            method = "sudo";
+          } else if (/session (opened|closed)/i.test(text)) {
+            status = /opened/i.test(text) ? t("会话建立", "Session opened") : t("会话关闭", "Session closed");
+            method = "session";
+          }
+        }
+        return {
+          ip: primaryIp,
+          source,
+          location: primaryIp ? locationLabel(primaryIp) : "",
+          user,
+          tty,
+          status,
+          method,
+          userAgent
+        };
+      }
+      return {
+        ip: primaryIp,
+        location: primaryIp ? locationLabel(primaryIp) : "",
+        userAgent
+      };
+    };
+    const logTagsMarkup = (line, scope) => {
+      const info = analyzeLogLine(line, scope);
+      const tags = [];
+      if (info.user) tags.push([t("用户", "User"), info.user]);
+      if (info.tty) tags.push([t("终端", "TTY"), info.tty]);
+      if (info.source || info.ip) {
+        tags.push([t("来源地址", "Source address"), store.logMask ? "[IP]" : (info.source || info.ip)]);
+      }
+      if (info.location) {
+        tags.push([t("归属地", "Location"), store.logMask ? t("已脱敏", "Redacted") : info.location]);
+      }
+      if (info.status) tags.push([t("状态", "Status"), info.status]);
+      if (info.statusCode) tags.push(["HTTP", info.statusCode]);
+      if (info.method) tags.push([t("认证方式", "Auth method"), info.method]);
+      if (info.request) tags.push([t("请求", "Request"), info.request]);
+      if (info.userAgent) tags.push(["User-Agent", info.userAgent]);
+      if (!tags.length) return "";
+      return `<div class="od-log-tags">${tags.map(([label, value]) =>
+        `<span class="od-log-tag"><em>${escapeHtml(label)}</em>${escapeHtml(value)}</span>`
+      ).join("")}</div>`;
+    };
+    const renderLogRows = (lines, scope) => lines.slice(-320).map((entry) => `<div class="od-log-row is-${entry.level}">
+        <span class="od-log-level" title="${entry.level === "error" ? "错误" : entry.level === "warning" ? "警告" : "信息"}">${entry.level === "error" ? "E" : entry.level === "warning" ? "W" : "I"}</span>
+        <div class="od-log-main">
+          ${logTagsMarkup(entry.line, scope)}
+          <code>${escapeHtml(displayLogLine(entry.line))}</code>
+        </div>
+      </div>`).join("");
 
     const loadScope = async (scope, force = false) => {
       const cached = store.logs[scope];
@@ -5643,6 +5816,7 @@
 
     const updateLogRows = () => {
       const lines = currentLines();
+      requestLocations(lines.map((item) => item.line));
       const rowsHost = host.querySelector("[data-od-log-rows]");
       const count = host.querySelector("[data-od-log-count]");
       if (count) count.textContent = `${lines.length} 条`;
@@ -5654,10 +5828,7 @@
           : `<div class="od-sys-empty">${icon("file", 24)}<strong>没有符合条件的日志</strong><span>调整时间范围、级别或关键词后重试。</span></div>`;
         return;
       }
-      rowsHost.innerHTML = lines.slice(-320).map((entry) => `<div class="od-log-row is-${entry.level}">
-        <span class="od-log-level" title="${entry.level === "error" ? "错误" : entry.level === "warning" ? "警告" : "信息"}">${entry.level === "error" ? "E" : entry.level === "warning" ? "W" : "I"}</span>
-        <code>${escapeHtml(displayLogLine(entry.line))}</code>
-      </div>`).join("");
+      rowsHost.innerHTML = renderLogRows(lines, store.logScope);
     };
 
     const render = () => {
@@ -5665,6 +5836,7 @@
       const entry = store.logs[scope] || {};
       const filters = store.logFiltersByScope[scope];
       const filtered = currentLines();
+      requestLocations(entry.data?.lines || []);
       const rawCount = entry.data?.lines?.length || 0;
       host.innerHTML = `<div class="od-sys-panel od-logs-panel">
         <header class="od-sys-header">
@@ -5684,6 +5856,7 @@
           <div class="od-segment od-log-scope" role="group" aria-label="日志范围">
             <button type="button" class="${scope === "system" ? "is-active" : ""}" data-od-log-scope="system">系统日志</button>
             <button type="button" class="${scope === "login" ? "is-active" : ""}" data-od-log-scope="login">登录与认证</button>
+            <button type="button" class="${scope === "access" ? "is-active" : ""}" data-od-log-scope="access">访问日志</button>
           </div>
           <label class="od-log-filter-select"><span>时间</span>
             <select class="od-select" data-od-log-filter="range">
@@ -5709,17 +5882,18 @@
         </div>
         ${entry.error ? `<div class="od-sys-inline-warning is-error">${icon("warning", 13)} ${escapeHtml(entry.error)} <button class="od-inline-link" type="button" data-od-log-action="refresh">重试</button></div>` : ""}
         <div class="od-log-meta">
-          <span>${scope === "system" ? "journalctl / /var/log/syslog / messages" : "last 登录会话 + journalctl / auth.log / secure"}</span>
+          <span>${scope === "system"
+            ? "journalctl / /var/log/syslog / messages"
+            : scope === "access"
+              ? "nginx / apache / httpd / caddy access log"
+              : "last 登录会话 + journalctl / auth.log / secure"}</span>
           <span>原始 ${rawCount} 行 · 最多显示最近 320 行 · ${entry.at ? `读取于 ${escapeHtml(formatDate(entry.at))}` : "尚未读取"}</span>
         </div>
         <div class="od-log-rows" data-od-log-rows>
           ${entry.loading && !entry.data
             ? loadingMarkup("正在读取远程日志…")
             : filtered.length
-              ? filtered.slice(-320).map((item) => `<div class="od-log-row is-${item.level}">
-                  <span class="od-log-level" title="${item.level === "error" ? "错误" : item.level === "warning" ? "警告" : "信息"}">${item.level === "error" ? "E" : item.level === "warning" ? "W" : "I"}</span>
-                  <code>${escapeHtml(displayLogLine(item.line))}</code>
-                </div>`).join("")
+              ? renderLogRows(filtered, scope)
               : `<div class="od-sys-empty">${icon("file", 24)}<strong>${entry.loading ? "正在读取日志…" : "没有符合条件的日志"}</strong><span>调整时间范围、级别或关键词后重试。</span></div>`}
         </div>
       </div>`;
@@ -5729,7 +5903,7 @@
       const scopeButton = event.target.closest?.("[data-od-log-scope]");
       if (scopeButton) {
         const scope = scopeButton.dataset.odLogScope;
-        if (!["system", "login"].includes(scope)) return;
+        if (!["system", "login", "access"].includes(scope)) return;
         store.logScope = scope;
         render();
         void loadScope(scope, false);
@@ -5751,7 +5925,7 @@
         const header = [
           `# OrbitDesk 远程日志`,
           `# 节点: ${machineName}`,
-          `# 范围: ${store.logScope === "login" ? "登录与认证" : "系统日志"}`,
+          `# 范围: ${store.logScope === "login" ? "登录与认证" : store.logScope === "access" ? "访问日志" : "系统日志"}`,
           `# 时间筛选: ${filter.range} · 级别: ${filter.level}${filter.keyword ? ` · 关键词: ${filter.keyword}` : ""}`,
           `# 脱敏: ${store.logMask ? "已启用" : "未启用"}`,
           `# 导出时间: ${new Date().toISOString()}`,
@@ -5760,7 +5934,7 @@
         const content = `${header}${lines.join("\n")}`;
         if (action === "copy") copyText(content, notify);
         else downloadText(
-          `${safeFilePart(machineName)}-${store.logScope === "login" ? "login" : "system"}-logs-${Date.now()}.log`,
+          `${safeFilePart(machineName)}-${store.logScope}-logs-${Date.now()}.log`,
           content,
           notify
         );
@@ -8143,7 +8317,7 @@
       const busy = Boolean(store.serviceActionBusy);
       const actions = failed ? ["start", "restart"] : ["stop", "restart"];
       const labels = { start: "启动", stop: "停止", restart: "重启" };
-      return `<div class="od-row-actions">${actions.map((action) => `<button class="od-btn od-btn-secondary od-btn-sm" type="button" data-od-service-action="${action}" data-od-service-unit="${attr(item.unit)}" ${busy ? "disabled" : ""}>${escapeHtml(labels[action])}</button>`).join("")}</div>`;
+      return `<div class="od-row-actions">${actions.map((action) => `<button class="od-btn od-btn-secondary od-btn-sm" type="button" data-od-service-action="${action}" data-od-service-unit="${attr(item.unit)}" ${busy ? "disabled" : ""}>${escapeHtml(labels[action])}</button>`).join("")}<button class="od-btn od-btn-secondary od-btn-sm" type="button" data-od-service-detail="${attr(item.unit)}">${icon("info", 11)} ${t("详情", "Details")}</button></div>`;
     };
 
     const containerActionButtons = (item) => {
@@ -8271,6 +8445,72 @@
                 : `<div class="od-container-detail-list">${rows.map(([label, value]) =>
                     `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
                   ).join("")}</div>`}
+          </div>
+        </aside>`;
+    };
+
+    const renderServiceDetailDrawer = () => {
+      const item = store.serviceDetail;
+      if (!item || !item.unit) return "";
+      const rows = [
+        [t("服务单元", "Service unit"), item.unit],
+        [t("描述", "Description"), item.description || "—"],
+        [t("活跃状态", "Active state"), item.active || "—"],
+        [t("子状态", "Sub state"), item.sub || "—"],
+        [t("加载状态", "Load state"), item.load || "—"],
+        [t("来源", "Source"), item.failed ? "systemctl --failed" : "systemctl list-units"],
+        [t("说明", "Note"), t("启停/重启操作会先确认，并在当前节点的 SSH 连接上执行。", "Start/stop/restart requires confirmation and runs over the current node SSH connection.")]
+      ];
+      return `<div class="od-sys-drawer-backdrop" data-od-service-detail-close></div>
+        <aside class="od-sys-log-drawer od-service-detail-drawer" role="dialog" aria-modal="true" aria-label="${attr(`${t("服务详情", "Service details")} ${item.unit}`)}" tabindex="-1">
+          <header class="od-sys-log-drawer-head">
+            <div>
+              <span class="od-pane-eyebrow">SERVICE DETAILS</span>
+              <strong>${escapeHtml(item.unit)}</strong>
+              <small>${escapeHtml(item.active || "—")} · ${escapeHtml(item.sub || "—")}</small>
+            </div>
+            <button class="od-icon-tool" type="button" data-od-service-detail-close aria-label="${attr(t("关闭服务详情", "Close service details"))}">${icon("x", 13)}</button>
+          </header>
+          <div class="od-sys-log-drawer-body">
+            <div class="od-container-detail-list">${rows.map(([label, value]) =>
+              `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
+            ).join("")}</div>
+          </div>
+        </aside>`;
+    };
+
+    const renderListenerDetailDrawer = () => {
+      const item = store.listenerDetail;
+      if (!item) return "";
+      const address = String(item.address || "—");
+      const exposure = address === "0.0.0.0" || address === "::" || address === "*"
+        ? t("所有网络接口", "All network interfaces")
+        : address === "127.0.0.1" || address === "::1"
+          ? t("仅本机回环", "Loopback only")
+          : t("指定地址", "Specific address");
+      const rows = [
+        [t("监听端口", "Port"), String(item.port ?? "—")],
+        [t("协议", "Protocol"), String(item.protocol || "—").toUpperCase()],
+        [t("监听地址", "Listen address"), address],
+        [t("状态", "State"), item.state || "—"],
+        [t("进程", "Process"), item.process || "—"],
+        [t("暴露范围", "Exposure"), exposure],
+        [t("端点", "Endpoint"), `${address}:${item.port ?? "—"}`]
+      ];
+      return `<div class="od-sys-drawer-backdrop" data-od-listener-detail-close></div>
+        <aside class="od-sys-log-drawer od-listener-detail-drawer" role="dialog" aria-modal="true" aria-label="${attr(`${t("端口详情", "Port details")} ${item.port}`)}" tabindex="-1">
+          <header class="od-sys-log-drawer-head">
+            <div>
+              <span class="od-pane-eyebrow">LISTENER DETAILS</span>
+              <strong>${escapeHtml(item.port)} / ${escapeHtml(String(item.protocol || "—").toUpperCase())}</strong>
+              <small>${escapeHtml(exposure)}</small>
+            </div>
+            <button class="od-icon-tool" type="button" data-od-listener-detail-close aria-label="${attr(t("关闭端口详情", "Close port details"))}">${icon("x", 13)}</button>
+          </header>
+          <div class="od-sys-log-drawer-body">
+            <div class="od-container-detail-list">${rows.map(([label, value]) =>
+              `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
+            ).join("")}</div>
           </div>
         </aside>`;
     };
@@ -8963,13 +9203,15 @@
         <section class="od-sys-section od-listeners-section">
           <div class="od-sys-section-head"><div><strong>监听端口</strong><small>${listeners.length} 个监听项</small></div></div>
           ${listeners.length ? `<div class="od-sys-table-wrap"><table class="od-sys-table">
-            <thead><tr><th>端口</th><th>协议</th><th>监听地址</th><th>进程</th></tr></thead>
-            <tbody>${listeners.map((item) => `<tr><td><strong>${escapeHtml(item.port)}</strong></td><td><span class="od-proto-tag is-${attr(item.protocol)}">${escapeHtml(String(item.protocol).toUpperCase())}</span></td><td><code>${escapeHtml(item.address)}</code></td><td>${escapeHtml(item.process || "—")}</td></tr>`).join("")}</tbody>
+            <thead><tr><th>端口</th><th>协议</th><th>监听地址</th><th>进程</th><th>操作</th></tr></thead>
+            <tbody>${listeners.map((item, index) => `<tr><td><strong>${escapeHtml(item.port)}</strong></td><td><span class="od-proto-tag is-${attr(item.protocol)}">${escapeHtml(String(item.protocol).toUpperCase())}</span></td><td><code>${escapeHtml(item.address)}</code></td><td>${escapeHtml(item.process || "—")}</td><td><button class="od-btn od-btn-secondary od-btn-sm" type="button" data-od-listener-detail="${index}">${icon("info", 11)} ${t("详情", "Details")}</button></td></tr>`).join("")}</tbody>
           </table></div>` : `<div class="od-sys-empty">没有可显示的监听端口</div>`}
         </section>
         ${renderContainerLogsDrawer()}
         ${renderContainerBatchLogsDrawer()}
         ${renderContainerDetailDrawer()}
+        ${renderServiceDetailDrawer()}
+        ${renderListenerDetailDrawer()}
         ${renderComposeSnapshotDrawer()}
         ${renderComposeScheduleDrawer()}
       </div>`;
@@ -8992,6 +9234,34 @@
       }
       if (event.target.closest?.("[data-od-container-detail-close]")) {
         closeContainerDetail();
+        return;
+      }
+      if (event.target.closest?.("[data-od-service-detail-close]")) {
+        store.serviceDetail = null;
+        render();
+        return;
+      }
+      if (event.target.closest?.("[data-od-listener-detail-close]")) {
+        store.listenerDetail = null;
+        render();
+        return;
+      }
+      const serviceDetailButton = event.target.closest?.("[data-od-service-detail]");
+      if (serviceDetailButton) {
+        const unit = String(serviceDetailButton.dataset.odServiceDetail || "");
+        const data = store.services?.data || {};
+        const failed = (data.failed || []).find((item) => String(item.unit || "") === unit);
+        const running = (data.running || []).find((item) => String(item.unit || "") === unit);
+        store.serviceDetail = failed ? { ...failed, failed: true } : (running || null);
+        render();
+        return;
+      }
+      const listenerDetailButton = event.target.closest?.("[data-od-listener-detail]");
+      if (listenerDetailButton) {
+        const index = Number(listenerDetailButton.dataset.odListenerDetail);
+        const listeners = store.network?.data?.listeners || [];
+        store.listenerDetail = Number.isInteger(index) ? listeners[index] || null : null;
+        render();
         return;
       }
       if (event.target.closest?.("[data-od-compose-snapshot-close]")) {

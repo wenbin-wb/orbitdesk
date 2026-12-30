@@ -1,0 +1,90 @@
+[
+  {
+    "id": "official-task-uptime",
+    "name": "机群 Uptime 与负载巡检",
+    "type": "command",
+    "language": "shell",
+    "content": "uptime && echo '--- memory ---' && free -h",
+    "description": "批量查看节点运行时间、平均负载和内存概况。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "巡检"]
+  },
+  {
+    "id": "official-task-disk",
+    "name": "机群磁盘空间巡检",
+    "type": "command",
+    "language": "shell",
+    "content": "df -hT",
+    "description": "批量检查各节点文件系统容量与使用率。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "磁盘"]
+  },
+  {
+    "id": "official-task-failed-services",
+    "name": "机群失败服务巡检",
+    "type": "command",
+    "language": "shell",
+    "content": "systemctl --failed --no-pager",
+    "description": "批量检查各节点是否存在 failed 状态的 systemd 服务。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "服务"]
+  },
+  {
+    "id": "official-task-docker",
+    "name": "机群 Docker 运行状态",
+    "type": "command",
+    "language": "shell",
+    "content": "docker ps -a --format 'table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}' 2>/dev/null || echo 'Docker unavailable'",
+    "description": "批量检查各节点 Docker 容器状态。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "Docker"]
+  },
+  {
+    "id": "official-task-journal",
+    "name": "机群最近错误日志",
+    "type": "command",
+    "language": "shell",
+    "content": "journalctl -p err -n 40 --no-pager 2>/dev/null || grep -Ei 'error|fail|crit' /var/log/syslog /var/log/messages 2>/dev/null | tail -n 40",
+    "description": "批量抓取最近系统错误，辅助定位异常节点。",
+    "timeout": 90,
+    "concurrency": 6,
+    "tags": ["官方", "批量", "日志"]
+  },
+  {
+    "id": "official-task-network",
+    "name": "机群监听端口巡检",
+    "type": "command",
+    "language": "shell",
+    "content": "ss -lntup 2>/dev/null || netstat -lntup 2>/dev/null",
+    "description": "批量查看开放端口与监听进程。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "网络"]
+  },
+  {
+    "id": "official-task-python-summary",
+    "name": "Python 机群健康摘要",
+    "type": "script",
+    "language": "python",
+    "content": "import os, socket, shutil\nprint('host:', socket.gethostname())\nprint('load:', os.getloadavg())\nusage = shutil.disk_usage('/')\nprint('root disk: %.1f%% used' % (usage.used * 100 / usage.total))\n",
+    "description": "使用 Python 脚本汇总节点主机名、负载和根分区使用率。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "Python"]
+  },
+  {
+    "id": "official-task-time-sync",
+    "name": "机群时间同步状态",
+    "type": "command",
+    "language": "shell",
+    "content": "timedatectl 2>/dev/null || (date -u && cat /etc/timezone 2>/dev/null)",
+    "description": "批量检查节点时间、时区和 NTP 同步状态。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "时间"]
+  }
+]

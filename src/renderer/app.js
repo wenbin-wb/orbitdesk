@@ -412,6 +412,9 @@
   function applyPreferences() {
     document.documentElement.dataset.accent = state.prefs.accent;
     document.documentElement.dataset.density = state.prefs.density;
+    if (state.appInfo.platform) {
+      document.documentElement.dataset.platform = state.appInfo.platform;
+    }
     document.documentElement.dataset.sidebar = state.prefs.sidebarCollapsed
       ? "collapsed"
       : "expanded";
@@ -1617,6 +1620,7 @@
             <button class="segment-btn ${state.filters.commands.type === "command" ? "is-active" : ""}" data-action="set-command-type" data-type="command">${l("命令", "Commands")}</button>
             <button class="segment-btn ${state.filters.commands.type === "script" ? "is-active" : ""}" data-action="set-command-type" data-type="script">${l("脚本", "Scripts")}</button>
           </div>
+          <button class="btn btn-secondary" type="button" data-action="import-official-commands">${icon("downloadCloud", 14)} ${l("导入官方模板", "Import official templates")}</button>
           <button class="btn btn-ghost btn-icon" data-action="refresh-view" title="${l("刷新", "Refresh")}" aria-label="${l("刷新", "Refresh")}">${icon("refresh", 16)}</button>
         </div>
       </div>
@@ -1847,6 +1851,7 @@
             <option value="command" ${state.filters.tasks.type === "command" ? "selected" : ""}>${l("命令", "Command")}</option>
             <option value="script" ${state.filters.tasks.type === "script" ? "selected" : ""}>${l("脚本", "Script")}</option>
           </select>
+          <button class="btn btn-secondary" type="button" data-action="open-official-task-templates">${icon("downloadCloud", 14)} ${l("官方任务模板", "Official task templates")}</button>
           <button class="btn btn-ghost btn-icon" data-action="refresh-view" title="${l("刷新", "Refresh")}" aria-label="${l("刷新", "Refresh")}">${icon("refresh", 16)}</button>
         </div>
       </div>
@@ -2865,6 +2870,39 @@
     return Array.isArray(provider.models) ? provider.models : [];
   }
 
+  function providerModelId(model) {
+    return String(model?.model_id || model?.id || model?.value || model?.name || "").trim();
+  }
+
+  function renderProviderModelChoices(models, selectedIds = new Set()) {
+    const list = Array.isArray(models) ? models : [];
+    if (!list.length) {
+      return `<div class="form-hint provider-model-empty">${l("尚未获取模型列表。填写接口地址与 API 密钥后点击“获取模型列表”。", "No models loaded yet. Fill in the endpoint and API key, then click Fetch models.")}</div>`;
+    }
+    return list.map((model) => {
+      const id = providerModelId(model);
+      if (!id) return "";
+      const checked = selectedIds.has(id) ? "checked" : "";
+      const context = Number(model.context_len) > 0
+        ? l(`上下文 ${model.context_len}K`, `Context ${model.context_len}K`)
+        : "";
+      const maxTokens = Number(model.max_tokens) > 0
+        ? l(`输出 ${model.max_tokens}`, `Output ${model.max_tokens}`)
+        : "";
+      const capabilities = Array.isArray(model.capabilities) && model.capabilities.length
+        ? model.capabilities.join(" / ")
+        : "";
+      const meta = [context, maxTokens, capabilities].filter(Boolean).join(" · ");
+      return `<label class="provider-model-option">
+        <input type="checkbox" data-provider-model-option value="${attr(id)}" ${checked}>
+        <span>
+          <strong>${escapeHtml(model.model_name || id)}</strong>
+          <small>${escapeHtml(id)}${meta ? ` · ${escapeHtml(meta)}` : ""}</small>
+        </span>
+      </label>`;
+    }).join("");
+  }
+
   function toolOptionsInfo(options) {
     const ask = options.find((item) => /ask|询问/i.test(`${item.key} ${item.value} ${item.label} ${item.name}`)) ||
       options[0] ||
@@ -2907,9 +2945,9 @@
     if (!state.data.providers.length) {
       return `<div class="panel">${emptyState(
         "ai",
-        l("还没有模型配置", "No model configurations yet"),
-        l("接入一个兼容 OpenAI 协议的模型服务，所有密钥都由本地密钥加密保存。", "Connect an OpenAI-compatible service. Every API key is encrypted with a local key."),
-        `<button class="btn btn-primary" data-action="open-provider-form">${icon("plus", 15)} ${l("添加模型", "Add model")}</button>`
+        l("还没有 AI 供应商", "No AI providers yet"),
+        l("添加 OpenAI 兼容供应商后自动获取可用模型，所有密钥都由本地密钥加密保存。", "Add an OpenAI-compatible provider to fetch its models automatically. Every API key is encrypted with a local key."),
+        `<button class="btn btn-primary" data-action="open-provider-form">${icon("plus", 15)} ${l("添加供应商", "Add provider")}</button>`
       )}</div>`;
     }
     return `<div class="entity-grid">${state.data.providers.map((provider) => {
@@ -3349,10 +3387,10 @@
     if (state.aiTab === "models") {
       return `<div class="section-heading">
           <div>
-            <h2>${l("模型服务", "Model services")}</h2>
+            <h2>${l("AI 供应商", "AI providers")}</h2>
             <p>${l("兼容 OpenAI 协议的本地配置，密钥以 AES-GCM 加密落盘。", "OpenAI-compatible local configuration with AES-GCM encrypted keys.")}</p>
           </div>
-          <button class="btn btn-primary" data-action="open-provider-form">${icon("plus", 15)} ${l("添加模型", "Add model")}</button>
+          <button class="btn btn-primary" data-action="open-provider-form">${icon("plus", 15)} ${l("添加供应商", "Add provider")}</button>
         </div>${renderProviderCards()}`;
     }
     if (state.aiTab === "skills") {
@@ -3930,6 +3968,35 @@
     });
   }
 
+  function renderOfficialTaskTemplatesModal() {
+    const modal = state.modal || {};
+    const templates = Array.isArray(modal.templates) ? modal.templates : [];
+    return modalShell({
+      size: "lg",
+      icon: "layers",
+      title: l("官方批量任务模板", "Official batch task templates"),
+      subtitle: l("在线从 GitHub 官方目录获取；离线时自动使用应用内置模板。", "Fetched from the official GitHub catalog; bundled templates are used offline."),
+      body: `<div class="official-template-source">${escapeHtml(modal.source === "github"
+        ? l("来源：GitHub 官方目录", "Source: GitHub official catalog")
+        : l("来源：应用内置目录", "Source: bundled catalog"))}${modal.warning ? ` · ${escapeHtml(modal.warning)}` : ""}</div>
+        <div class="official-template-list">${templates.length
+          ? templates.map((template, index) => `<article class="official-template-card">
+              <div class="official-template-head">
+                <strong>${escapeHtml(template.name || l("未命名模板", "Untitled template"))}</strong>
+                <span class="chip">${escapeHtml(template.type === "script" ? l("脚本", "Script") : l("命令", "Command"))}${template.type === "script" ? ` · ${escapeHtml(template.language || "shell")}` : ""}</span>
+              </div>
+              <p>${escapeHtml(template.description || "")}</p>
+              <pre class="command-code">${escapeHtml(template.content || "")}</pre>
+              <div class="official-template-actions">
+                <small>${escapeHtml(l(`超时 ${template.timeout ?? 60}s · 并发 ${template.concurrency ?? 8}`, `Timeout ${template.timeout ?? 60}s · Concurrency ${template.concurrency ?? 8}`))}</small>
+                <button class="btn btn-primary btn-sm" type="button" data-action="use-official-task-template" data-index="${index}">${icon("play", 13)} ${l("使用模板", "Use template")}</button>
+              </div>
+            </article>`).join("")
+          : `<div class="form-hint">${l("未获取到官方任务模板。", "No official task templates were returned.")}</div>`}</div>`,
+      footer: `<button class="btn btn-ghost" type="button" data-action="close-modal">${l("关闭", "Close")}</button>`
+    });
+  }
+
   function renderTaskDetailModal() {
     const modal = state.modal;
     if (modal.loading) {
@@ -4019,15 +4086,20 @@
     const first = options[0] || { value: "openai", label: "OpenAI", defaultUrl: "https://api.openai.com/v1", models: [] };
     const selectedProvider = provider?.provider || first.value;
     const selectedOption = options.find((item) => item.value === selectedProvider) || first;
-    const models = provider?.models?.length
-      ? providerModels(provider)
-      : (Array.isArray(state.modal.models) ? state.modal.models : providerModels(provider || {}));
-    const firstModel = models[0] || selectedOption.models?.[0] || {};
+    const existingModels = provider ? providerModels(provider) : [];
+    const models = Array.isArray(state.modal.models) ? state.modal.models : existingModels;
+    const selectedIds = new Set(existingModels.map(providerModelId).filter(Boolean));
+    if (!provider && Array.isArray(state.modal.models)) {
+      for (const model of state.modal.models) {
+        const id = providerModelId(model);
+        if (id) selectedIds.add(id);
+      }
+    }
     return modalShell({
       size: "md",
       icon: "sparkles",
-      title: provider ? l("编辑模型服务", "Edit model service") : l("添加模型服务", "Add model service"),
-      subtitle: l("本地只保存配置；密钥会用工作区独立密钥加密。", "Only configuration is stored locally; keys are encrypted with the workspace key."),
+      title: provider ? l("编辑供应商", "Edit provider") : l("添加供应商", "Add provider"),
+      subtitle: l("添加供应商后自动获取其公开模型列表；模型参数与能力优先使用供应商返回的数据。密钥会用工作区独立密钥加密。", "Add a provider and fetch its public model list automatically; model parameters and capabilities use provider metadata when available. The API key is encrypted with the workspace key."),
       body: `<form data-form="provider-form" id="provider-form">
         <input type="hidden" name="id" value="${attr(provider?.id || "")}">
         <div class="form-grid">
@@ -4049,18 +4121,20 @@
             <label class="form-label">${l("API 密钥", "API key")}${provider ? "" : "<em>*</em>"}</label>
             <input class="field" name="api_key" type="password" value="" placeholder="${provider?.has_api_key ? l("已保存；留空保持不变", "Saved; leave blank to keep") : "sk-..."}" autocomplete="off" ${provider ? "" : "required"}>
           </div>
-          <div class="form-field">
-            <label class="form-label">${l("模型 ID", "Model ID")}<em>*</em></label>
-            <input class="field" name="model_id" value="${attr(firstModel.model_id || firstModel.value || "")}" placeholder="gpt-4.1" required>
+          <div class="form-field is-wide">
+            <div class="provider-model-head">
+              <label class="form-label">${l("供应商模型", "Provider models")}</label>
+              <button class="btn btn-secondary btn-sm" type="button" data-action="fetch-provider-models">${icon("refresh", 13)} ${l("获取模型列表", "Fetch models")}</button>
+            </div>
+            <div class="form-hint" data-provider-models-status>${models.length
+              ? l(`已加载 ${models.length} 个模型，请勾选要启用的模型。`, `${models.length} model(s) loaded. Choose the ones to enable.`)
+              : l("点击“获取模型列表”自动读取供应商接口；上下文长度、输出上限与能力标签会从供应商响应中解析。", "Click Fetch models to load provider models; context length, output limits and capability labels are parsed from provider metadata.")}</div>
+            <div class="provider-model-list" data-provider-models-list>${renderProviderModelChoices(models, selectedIds)}</div>
           </div>
-          <div class="form-field">
-            <label class="form-label">${l("显示名称", "Model label")}</label>
-            <input class="field" name="model_name" value="${attr(firstModel.model_name || firstModel.name || "")}" placeholder="GPT-4.1">
-          </div>
-          <div class="form-field">
-            <label class="form-label">${l("上下文长度（K）", "Context (K)")}</label>
-            <input class="field" name="context_len" type="number" min="1" max="10000000" value="${attr(firstModel.context_len || 128)}">
-            <div class="form-hint">${models.length > 1 ? l(`编辑首个模型，其余 ${models.length - 1} 个模型保持不变。`, `Editing the first model; ${models.length - 1} other models stay intact.`) : l("保存后即可在对话页选择该模型。", "The saved model is selectable in Chat.")}</div>
+          <div class="form-field is-wide">
+            <label class="form-label">${l("手动模型 ID（可选回退）", "Manual model ID (optional fallback)")}</label>
+            <input class="field" name="manual_model_id" value="${attr(state.modal.manualModelId || "")}" placeholder="${l("仅供应商不支持 /models 时填写，例如 gpt-4.1", "Only when the provider has no /models endpoint, e.g. gpt-4.1")}">
+            <div class="form-hint">${l("优先使用上方自动获取的模型；手动填写仅用于兼容不支持模型列表接口的服务。", "Fetched models are preferred; manual entry is only for providers without a models endpoint.")}</div>
           </div>
           <div class="form-field is-wide">
             <div class="form-error hidden" id="modal-form-error"></div>
@@ -4071,7 +4145,7 @@
       footer: `<button class="btn btn-secondary" type="button" data-action="test-provider-form">${icon("bolt", 14)} ${l("测试连接", "Test")}</button>
         <span style="flex:1"></span>
         <button class="btn btn-ghost" type="button" data-action="close-modal">${l("取消", "Cancel")}</button>
-        <button class="btn btn-primary" type="submit" form="provider-form">${provider ? l("保存修改", "Save changes") : l("保存模型", "Save model")}</button>`
+        <button class="btn btn-primary" type="submit" form="provider-form">${provider ? l("保存修改", "Save changes") : l("保存供应商", "Save provider")}</button>`
     });
   }
 
@@ -4723,6 +4797,7 @@
     else if (modal.type === "confirm") modalRoot.innerHTML = renderConfirmModal();
     else if (modal.type === "command") modalRoot.innerHTML = renderCommandFormModal();
     else if (modal.type === "task-form") modalRoot.innerHTML = renderTaskFormModal();
+    else if (modal.type === "official-tasks") modalRoot.innerHTML = renderOfficialTaskTemplatesModal();
     else if (modal.type === "task-detail") modalRoot.innerHTML = renderTaskDetailModal();
     else if (modal.type === "provider") modalRoot.innerHTML = renderProviderFormModal();
     else if (modal.type === "skill") modalRoot.innerHTML = renderSkillFormModal();
@@ -6117,14 +6192,24 @@
       if (!values.api_key && !existing?.has_api_key && !existing?.api_key) {
         throw new Error(l("请输入 API 密钥", "Enter an API key"));
       }
+      const checkedModel = form.querySelector("[data-provider-model-option]:checked");
+      const modelId = String(
+        checkedModel?.value ||
+        values.manual_model_id ||
+        existing?.models?.[0]?.model_id ||
+        ""
+      ).trim();
+      const existingModel = (existing?.models || []).find((model) =>
+        providerModelId(model) === modelId
+      );
       setBusy(button, true, l("测试中", "Testing"));
       const result = await Api.gmPost("/api/gmai/provider_test", {
         id: values.id || undefined,
         provider: values.provider,
         endpoint: values.endpoint,
         api_key: values.api_key,
-        model: values.model_id,
-        context_len: Number(values.context_len || 128)
+        model: modelId,
+        context_len: Number(existingModel?.context_len || 128)
       });
       if (result?.available) {
         showFormSuccess(
@@ -6137,6 +6222,72 @@
         showFormError("#modal-form-error", message);
       }
     } catch (error) {
+      showSubmissionError(form, error);
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function fetchProviderModelsFromForm(button) {
+    const form = modalRoot.querySelector('[data-form="provider-form"]');
+    if (!form) return;
+    const status = form.querySelector("[data-provider-models-status]");
+    const list = form.querySelector("[data-provider-models-list]");
+    try {
+      const values = Object.fromEntries(new FormData(form).entries());
+      if (!/^https?:\/\//i.test(values.endpoint || "")) {
+        throw new Error(l("请输入有效的接口地址", "Enter a valid endpoint"));
+      }
+      const editing = Boolean(values.id);
+      const existing = editing ? findProvider(values.id) : null;
+      if (!values.api_key && !existing?.has_api_key && !existing?.api_key) {
+        throw new Error(l("请输入 API 密钥后再获取模型列表", "Enter an API key before fetching models"));
+      }
+      setBusy(button, true, l("获取中", "Fetching"));
+      if (status) status.textContent = l("正在请求供应商模型列表…", "Requesting provider model list…");
+      const result = await Api.gmPost("/api/gmai/provider_models", {
+        id: values.id || undefined,
+        provider: values.provider,
+        endpoint: values.endpoint,
+        api_key: values.api_key || undefined
+      });
+      const models = Array.isArray(result?.models)
+        ? result.models
+            .map((model) => ({
+              model_id: providerModelId(model),
+              model_name: String(model.model_name || model.name || providerModelId(model)),
+              owned_by: String(model.owned_by || ""),
+              context_len: Number(model.context_len) > 0 ? Number(model.context_len) : 128,
+              max_tokens: Number(model.max_tokens) > 0 ? Number(model.max_tokens) : null,
+              capabilities: Array.isArray(model.capabilities) ? model.capabilities.map(String) : []
+            }))
+            .filter((model) => model.model_id)
+        : [];
+      state.modal.models = models;
+      const existingIds = new Set((existing?.models || []).map(providerModelId).filter(Boolean));
+      const selectedIds = existingIds.size
+        ? new Set(models.map(providerModelId).filter((id) => existingIds.has(id)))
+        : new Set(models.map(providerModelId));
+      if (list) list.innerHTML = renderProviderModelChoices(models, selectedIds);
+      if (status) {
+        status.textContent = models.length
+          ? l(
+              `已从供应商获取 ${models.length} 个模型，请勾选要启用的模型。`,
+              `Fetched ${models.length} model(s) from the provider. Choose the ones to enable.`
+            )
+          : l(
+              "供应商未返回模型列表；可在下方手动填写模型 ID。",
+              "The provider returned no models. You can enter a model ID below."
+            );
+      }
+      showFormSuccess(
+        "#provider-test-status",
+        models.length
+          ? l(`已获取 ${models.length} 个模型`, `${models.length} model(s) fetched`)
+          : l("供应商未返回模型", "Provider returned no models")
+      );
+    } catch (error) {
+      if (status) status.textContent = error?.message || l("获取模型列表失败", "Unable to fetch models");
       showSubmissionError(form, error);
     } finally {
       setBusy(button, false);
@@ -6892,6 +7043,93 @@
       setModal({ type: "command", command });
       return;
     }
+    if (action === "import-official-commands") {
+      setBusy(element, true, l("获取中", "Fetching"));
+      try {
+        const result = await Api.gmPost("/api/official_catalog", { kind: "commands" });
+        const items = Array.isArray(result?.items) ? result.items : [];
+        const existingKeys = new Set(
+          state.data.commands.map((command) => `${command.name}|${command.content || command.cmd || ""}`)
+        );
+        let imported = 0;
+        let skipped = 0;
+        for (const item of items) {
+          const name = String(item.name || "").trim();
+          const content = String(item.content || "").trim();
+          if (!name || !content) continue;
+          const key = `${name}|${content}`;
+          if (existingKeys.has(key)) {
+            skipped += 1;
+            continue;
+          }
+          await Api.multiPost("/cmd/add", {
+            name,
+            type: normalizeCommandType(item.type),
+            language: normalizeScriptLanguageValue(item.language),
+            content,
+            description: String(item.description || "").trim(),
+            intro: String(item.description || "").trim(),
+            tags: Array.isArray(item.tags) ? item.tags.map(String).slice(0, 8) : [],
+            source: "official"
+          });
+          existingKeys.add(key);
+          imported += 1;
+        }
+        await loadCommandsData();
+        renderApp();
+        toast(l(
+          `官方模板导入完成：新增 ${imported} 条，跳过 ${skipped} 条${result?.source === "github" ? "（GitHub）" : "（内置）"}`,
+          `Official templates: ${imported} imported, ${skipped} skipped (${result?.source === "github" ? "GitHub" : "bundled"})`
+        ));
+        if (result?.warning) toast(result.warning, "info");
+      } catch (error) {
+        toast(error?.message || l("导入官方模板失败", "Unable to import official templates"), "error");
+        setBusy(element, false);
+      }
+      return;
+    }
+    if (action === "open-official-task-templates") {
+      setBusy(element, true, l("获取中", "Fetching"));
+      try {
+        const result = await Api.gmPost("/api/official_catalog", { kind: "tasks" });
+        setModal({
+          type: "official-tasks",
+          templates: Array.isArray(result?.items) ? result.items : [],
+          source: result?.source || "builtin",
+          warning: result?.warning || ""
+        });
+      } catch (error) {
+        toast(error?.message || l("获取官方任务模板失败", "Unable to fetch official task templates"), "error");
+        setBusy(element, false);
+      }
+      return;
+    }
+    if (action === "use-official-task-template") {
+      const index = Number(element.dataset.index);
+      const templates = Array.isArray(state.modal?.templates) ? state.modal.templates : [];
+      const template = Number.isInteger(index) ? templates[index] : null;
+      if (!template) return;
+      setBusy(element, true, l("准备中", "Preparing"));
+      try {
+        const nodes = await loadTaskNodes();
+        setModal({
+          type: "task-form",
+          nodes,
+          prefill: {
+            name: template.name || "",
+            content: template.content || "",
+            type: template.type || "command",
+            language: template.language || "shell",
+            timeout: template.timeout ?? 60,
+            concurrency: template.concurrency ?? 8
+          }
+        });
+      } catch (error) {
+        toast(error?.message || l("加载模板失败", "Unable to load template"), "error");
+        setBusy(element, false);
+      }
+      return;
+    }
     if (action === "set-command-type") {
       state.filters.commands.type = element.dataset.type || "all";
       renderApp();
@@ -7157,6 +7395,10 @@
     }
     if (action === "test-provider-form") {
       await testProviderFromForm(element);
+      return;
+    }
+    if (action === "fetch-provider-models") {
+      await fetchProviderModelsFromForm(element);
       return;
     }
     if (action === "open-skill-form") {
@@ -7629,15 +7871,16 @@
       if (!option) return;
       const form = target.closest("form");
       const endpoint = form?.querySelector('[name="endpoint"]');
-      const modelId = form?.querySelector('[name="model_id"]');
-      const modelName = form?.querySelector('[name="model_name"]');
-      const contextLen = form?.querySelector('[name="context_len"]');
       if (endpoint) endpoint.value = option.defaultUrl || "";
-      const firstModel = option.models?.[0];
-      if (firstModel) {
-        if (modelId) modelId.value = firstModel.value || firstModel.id || "";
-        if (modelName) modelName.value = firstModel.label || firstModel.name || firstModel.value || "";
-        if (contextLen) contextLen.value = 128;
+      if (state.modal?.type === "provider") state.modal.models = [];
+      const list = form?.querySelector("[data-provider-models-list]");
+      if (list) list.innerHTML = renderProviderModelChoices([], new Set());
+      const status = form?.querySelector("[data-provider-models-status]");
+      if (status) {
+        status.textContent = l(
+          "服务商已切换，请点击“获取模型列表”读取供应商模型。",
+          "Provider changed. Click Fetch models to load provider models."
+        );
       }
     }
   }
@@ -8667,25 +8910,46 @@
         const values = Object.fromEntries(new FormData(form).entries());
         const existing = values.id ? findProvider(values.id) : null;
         const existingModels = Array.isArray(existing?.models) ? existing.models : [];
-        const editedModelId = existingModels[0]?.model_id || existingModels[0]?.name;
-        const updatedModel = {
-          model_id: String(values.model_id || "").trim(),
-          model_name: String(values.model_name || values.model_id || "").trim(),
-          context_len: Number(values.context_len || 128)
-        };
-        let nextModels = [updatedModel];
-        if (existingModels.length) {
-          nextModels = [...existingModels];
-          const editedIndex = existingModels.findIndex((entry) =>
-            String(entry.model_id || entry.name) === String(editedModelId)
-          );
-          nextModels[Math.max(0, editedIndex)] = updatedModel;
+        const fetchedModels = Array.isArray(state.modal?.models) && state.modal.models.length
+          ? state.modal.models
+          : existingModels;
+        const selectedIds = new Set(
+          [...form.querySelectorAll("[data-provider-model-option]:checked")]
+            .map((input) => String(input.value || "").trim())
+            .filter(Boolean)
+        );
+        let nextModels = fetchedModels
+          .filter((model) => selectedIds.has(providerModelId(model)))
+          .map((model) => ({
+            model_id: providerModelId(model),
+            model_name: String(model.model_name || model.name || providerModelId(model)),
+            owned_by: String(model.owned_by || ""),
+            context_len: Number(model.context_len) > 0 ? Number(model.context_len) : 128,
+            max_tokens: Number(model.max_tokens) > 0 ? Number(model.max_tokens) : null,
+            capabilities: Array.isArray(model.capabilities) ? model.capabilities.map(String) : []
+          }));
+        const manualModelId = String(values.manual_model_id || "").trim();
+        if (!nextModels.length && manualModelId) {
+          nextModels = [{
+            model_id: manualModelId,
+            model_name: manualModelId,
+            context_len: 128,
+            max_tokens: null,
+            capabilities: []
+          }];
+        }
+        if (!nextModels.length) {
+          throw new Error(l(
+            "请先获取并勾选至少一个供应商模型，或填写手动模型 ID",
+            "Fetch and select at least one provider model, or enter a manual model ID"
+          ));
         }
         const payload = {
           name: String(values.name || "").trim(),
           provider: String(values.provider || "").trim(),
           endpoint: String(values.endpoint || "").trim(),
-          models: existingModels.length ? nextModels : [updatedModel]
+          models: nextModels,
+          replaceModels: true
         };
         if (String(values.api_key || "").trim()) {
           payload.api_key = String(values.api_key || "").trim();

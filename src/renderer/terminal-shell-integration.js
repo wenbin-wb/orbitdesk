@@ -384,6 +384,7 @@
           }
           if (char === "\n") {
             hidingEcho = false;
+            output += "\r\x1b[2K";
             continue;
           }
           output += char;
@@ -391,6 +392,7 @@
         } else if (char === "\n") {
           hidingEcho = false;
           echoTail = 0;
+          output += "\r\x1b[2K";
         } else {
           output += `\r${char}`;
           hidingEcho = false;

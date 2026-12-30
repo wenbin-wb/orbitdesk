@@ -8423,7 +8423,12 @@
       return null;
     }
     if (appId === "files") {
-      options = { ...options, path: options.path || homePath() };
+      const explicitPath = Boolean(options.path);
+      options = {
+        ...options,
+        path: options.path || homePath(),
+        fallbackRoot: !explicitPath
+      };
     }
     const app = APP_MAP.get(appId);
     if (!app) return null;
@@ -9815,7 +9820,8 @@
       }
     });
     window.OrbitTerminalFiles.show(state.machine, {
-      path: options.path || homePath()
+      path: options.path || homePath(),
+      fallbackRoot: Boolean(options.fallbackRoot)
     });
     win.onReuse = (nextOptions = {}) => {
       if (nextOptions.path) {
@@ -11315,7 +11321,9 @@
     };
     const pasteClipboard = async () => {
       try {
-        const text = await navigator.clipboard.readText();
+        const text = typeof Utils.readText === "function"
+          ? await Utils.readText()
+          : await navigator.clipboard.readText();
         if (!text) return false;
         return pasteIntoTerminal(text);
       } catch {
@@ -11564,6 +11572,7 @@
     document.addEventListener("keydown", onTerminalKeydownCapture, true);
     host.addEventListener("contextmenu", (event) => {
       event.preventDefault();
+      event.stopPropagation();
       if (term.hasSelection?.()) void copySelection();
       else void pasteClipboard();
     });

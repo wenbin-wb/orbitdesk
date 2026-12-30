@@ -95,7 +95,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Ensure NSIS
+      - name: Ensure NSIS and WiX Toolset
         shell: pwsh
         run: |
           $candidates = @(
@@ -104,6 +104,13 @@ jobs:
           )
           if (-not ($candidates | Where-Object { Test-Path $_ })) {
             choco install nsis -y --no-progress
+          }
+          $wix = @(
+            "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin\candle.exe",
+            "$env:ProgramFiles\WiX Toolset v3.14\bin\candle.exe"
+          )
+          if (-not ($wix | Where-Object { Test-Path $_ })) {
+            choco install wixtoolset -y --no-progress
           }
 
       - name: Resolve version
@@ -122,6 +129,7 @@ jobs:
         run: |
           npm run build:win
           npm run build:win:installer
+          npm run build:win:msi
 
       - name: Upload Windows packages
         uses: actions/upload-artifact@v7
@@ -130,6 +138,7 @@ jobs:
           path: |
             build/OrbitDesk-*.zip
             build/OrbitDesk-*-setup.exe
+            build/OrbitDesk-*.msi
           retention-days: 7
 
   release:
@@ -280,6 +289,7 @@ jobs:
             build/OrbitDesk-*.deb
             build/OrbitDesk-*.AppImage
             build/OrbitDesk-*-setup.exe
+            build/OrbitDesk-*.msi
             build/SHA256SUMS.txt
 
       - name: Clean up macOS signing material

@@ -2812,13 +2812,14 @@ async function main() {
     await click('button[data-action="close-modal"]');
 
     await click('[data-action="navigate"][data-view="ai"]');
-    await waitForText(/还没有模型配置/);
+    await waitForText(/还没有 AI 供应商|还没有模型配置/);
     await click('button[data-action="open-provider-form"]');
     await waitFor('Boolean(document.querySelector(\'form[data-form="provider-form"]\'))');
     await new Promise((resolve) => setTimeout(resolve, 260));
     await capture("40-modal-provider-form");
     await setField("form[data-form=\"provider-form\"]", "name", "Local Demo Model");
     await setField("form[data-form=\"provider-form\"]", "api_key", "sk-smoke-secret-key");
+    await setField("form[data-form=\"provider-form\"]", "manual_model_id", "smoke-model");
     await click('button[form="provider-form"]');
     await waitForText(/Local Demo Model/);
     await capture("36-classic-ai");
@@ -2851,7 +2852,7 @@ async function main() {
     assert.equal(trustedKeys.ok, true);
     assert.equal(Array.isArray(trustedKeys.keys), true);
     await waitFor("Boolean(document.querySelector('[data-component-trusted-keys]'))");
-    assert.match(await text(), /运行组件|可选运行组件/);
+    assert.match(await text(), /离线扩展组件|可选运行组件/);
     await click('[data-action="set-language"][data-lang="en"]');
     await waitForText(/Workspace settings/);
     await click('[data-action="set-language"][data-lang="zh-CN"]');
