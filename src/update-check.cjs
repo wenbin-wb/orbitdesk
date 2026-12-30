@@ -146,7 +146,6 @@ function requestJson(url, options = {}, redirects = 0) {
       } catch {}
       fail(error);
     }, timeoutMs);
-    timer.unref?.();
     if (typeof request.setTimeout === "function") {
       request.setTimeout(timeoutMs, () => {
         const error = new Error("检查更新超时");
