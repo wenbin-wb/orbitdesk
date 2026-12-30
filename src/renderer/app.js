@@ -178,6 +178,12 @@
       agentTools: [],
       settingsOptions: []
     },
+    official: {
+      commands: [],
+      tasks: [],
+      meta: {},
+      pending: {}
+    },
     chat: {
       messages: [],
       sending: false,
@@ -1525,6 +1531,46 @@
     });
   }
 
+  function filteredOfficialCommands() {
+    const query = state.filters.commands.query.trim().toLowerCase();
+    const type = state.filters.commands.type;
+    return (state.official.commands || []).filter((command) => {
+      if (type !== "all" && commandType(command) !== type) return false;
+      if (!query) return true;
+      return [
+        command.name,
+        command.content,
+        command.description,
+        ...commandTags(command)
+      ].some((value) => String(value || "").toLowerCase().includes(query));
+    });
+  }
+
+  function renderOfficialCommandCard(command) {
+    const type = commandType(command);
+    const tags = commandTags(command);
+    return `<article class="command-card is-official">
+      <div class="command-head">
+        <div class="command-icon ${type === "script" ? "is-script" : ""}">${icon(type === "script" ? "code" : "terminal", 18)}</div>
+        <div class="command-title-wrap">
+          <h3 class="command-title">${escapeHtml(command.name || l("未命名模板", "Untitled template"))}</h3>
+          <div class="command-sub"><span class="chip">${l("官方模板", "Official")}</span> · ${type === "script" ? l("脚本", "Script") : l("命令", "Command")}</div>
+        </div>
+      </div>
+      <pre class="command-code">${escapeHtml(command.content || "")}</pre>
+      <p class="command-desc">${escapeHtml(command.description || l("官方常用运维模板", "Common official operations template"))}</p>
+      <div class="command-foot">
+        <div class="command-tags">
+          ${tags.length ? tags.slice(0, 4).map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join("") : `<span class="tag">${l("官方", "Official")}</span>`}
+        </div>
+        <div class="server-actions-group">
+          <button class="btn btn-ghost btn-sm" type="button" data-action="copy-official-command" data-id="${attr(command.id)}" title="${l("复制为我的命令后可修改", "Copy to My commands for editing")}">${icon("copy", 13)} ${l("复制为我的", "Duplicate")}</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="run-command" data-id="${attr(command.id)}">${icon("play", 13)} ${l("运行", "Run")}</button>
+        </div>
+      </div>
+    </article>`;
+  }
+
   function renderCommandCard(command) {
     const type = commandType(command);
     const tags = commandTags(command);
@@ -1562,49 +1608,75 @@
           <div class="skeleton" style="width:100%;height:30px"></div>
         </div>`).join("")}</div>`;
     }
-    if (!state.data.commands.length) {
+    const official = filteredOfficialCommands();
+    const commands = filteredCommands();
+    const hasAny = official.length || commands.length;
+    if (!hasAny) {
+      const hasSource = (state.official.commands || []).length || state.data.commands.length;
+      if (hasSource) {
+        return `<div class="panel">${emptyState(
+          "commands",
+          l("没有匹配的命令", "No matching commands"),
+          l("尝试更换关键词或切换类型筛选。", "Try another keyword or command type."),
+          `<button class="btn btn-secondary" data-action="clear-command-filters">${icon("refresh", 14)} ${l("清除筛选", "Clear filters")}</button>`
+        )}</div>`;
+      }
       return `<div class="panel">${emptyState(
         "commands",
         l("命令库还是空的", "Your command library is empty"),
-        l("把常用巡检、排障和部署步骤整理成可复用命令。", "Turn routine checks, diagnostics and deploy steps into reusable commands."),
+        l("官方模板正在自动同步，也可以创建自己的命令。", "Official templates sync automatically, or create your own command."),
         `<button class="btn btn-primary" data-action="open-command-form">${icon("plus", 15)} ${l("创建第一条命令", "Create first command")}</button>`
       )}</div>`;
     }
-    const commands = filteredCommands();
-    if (!commands.length) {
-      return `<div class="panel">${emptyState(
-        "commands",
-        l("没有匹配的命令", "No matching commands"),
-        l("尝试更换关键词或切换类型筛选。", "Try another keyword or command type."),
-        `<button class="btn btn-secondary" data-action="clear-command-filters">${icon("refresh", 14)} ${l("清除筛选", "Clear filters")}</button>`
-      )}</div>`;
-    }
-    return `<div class="command-grid">${commands.map(renderCommandCard).join("")}</div>`;
+    const officialMeta = state.official.meta.commands || {};
+    const officialSource = officialMeta.source === "github"
+      ? l("GitHub 官方目录，自动同步", "Synced automatically from the official GitHub catalog")
+      : l("应用内置目录（在线同步失败时自动回退）", "Bundled catalog (offline fallback)");
+    return `<div class="template-groups">
+      <section class="template-group">
+        <div class="template-group-head">
+          <div><strong>${icon("downloadCloud", 15)} ${l("官方模板", "Official templates")}</strong><small>${officialSource}${officialMeta.warning ? ` · ${escapeHtml(officialMeta.warning)}` : ""}</small></div>
+          <span class="chip">${official.length} ${l("个", "items")}</span>
+        </div>
+        ${official.length
+          ? `<div class="command-grid">${official.map(renderOfficialCommandCard).join("")}</div>`
+          : `<div class="form-hint">${l("当前筛选下没有匹配的官方模板。", "No official templates match the current filter.")}</div>`}
+      </section>
+      <section class="template-group">
+        <div class="template-group-head">
+          <div><strong>${icon("edit", 15)} ${l("我的命令", "My commands")}</strong><small>${l("自己新增并保存在本地工作区的命令和脚本", "Commands and scripts created and stored in your local workspace")}</small></div>
+          <span class="chip">${commands.length} ${l("个", "items")}</span>
+        </div>
+        ${commands.length
+          ? `<div class="command-grid">${commands.map(renderCommandCard).join("")}</div>`
+          : `<div class="template-group-empty">${l("还没有自定义命令。", "No custom commands yet.")} <button class="btn btn-secondary btn-sm" type="button" data-action="open-command-form">${icon("plus", 13)} ${l("新建命令", "New command")}</button></div>`}
+      </section>
+    </div>`;
   }
 
   function renderCommandsView() {
     if (!state.service.running) return renderOfflinePanel();
-    const commandCount = state.data.commands.filter((item) => commandType(item) === "command").length;
-    const scriptCount = state.data.commands.length - commandCount;
+    const officialCount = (state.official.commands || []).length;
+    const customCount = state.data.commands.length;
     const cards = [
       {
-        icon: "terminal",
-        label: l("命令总数", "Total entries"),
-        value: state.data.commands.length,
+        icon: "layers",
+        label: l("全部模板/命令", "All templates"),
+        value: officialCount + customCount,
         note: l("条", "items"),
         color: "var(--accent)"
       },
       {
-        icon: "bolt",
-        label: l("快捷命令", "Commands"),
-        value: commandCount,
+        icon: "downloadCloud",
+        label: l("官方模板", "Official templates"),
+        value: officialCount,
         note: l("条", "items"),
         color: "var(--accent-2)"
       },
       {
         icon: "code",
-        label: l("脚本片段", "Scripts"),
-        value: scriptCount,
+        label: l("我的命令", "My commands"),
+        value: customCount,
         note: l("条", "items"),
         color: "var(--accent-3)"
       }
@@ -1620,7 +1692,6 @@
             <button class="segment-btn ${state.filters.commands.type === "command" ? "is-active" : ""}" data-action="set-command-type" data-type="command">${l("命令", "Commands")}</button>
             <button class="segment-btn ${state.filters.commands.type === "script" ? "is-active" : ""}" data-action="set-command-type" data-type="script">${l("脚本", "Scripts")}</button>
           </div>
-          <button class="btn btn-secondary" type="button" data-action="import-official-commands">${icon("downloadCloud", 14)} ${l("导入官方模板", "Import official templates")}</button>
           <button class="btn btn-ghost btn-icon" data-action="refresh-view" title="${l("刷新", "Refresh")}" aria-label="${l("刷新", "Refresh")}">${icon("refresh", 16)}</button>
         </div>
       </div>
@@ -1646,6 +1717,35 @@
       if (typeFilter === "command" && isScript) return false;
       return true;
     });
+  }
+
+  function filteredOfficialTasks() {
+    const query = state.filters.tasks.query.trim().toLowerCase();
+    const type = state.filters.tasks.type || "all";
+    return (state.official.tasks || [])
+      .map((task, index) => ({ ...task, _officialIndex: index }))
+      .filter((task) => {
+        if (type !== "all" && normalizeCommandType(task.type) !== type) return false;
+        if (!query) return true;
+        return [task.name, task.content, task.description, ...(task.tags || [])]
+          .some((value) => String(value || "").toLowerCase().includes(query));
+      });
+  }
+
+  function renderOfficialTaskCard(template) {
+    const index = Number.isInteger(template._officialIndex) ? template._officialIndex : template.index;
+    return `<article class="official-template-card">
+      <div class="official-template-head">
+        <strong>${escapeHtml(template.name || l("未命名模板", "Untitled template"))}</strong>
+        <span class="chip">${escapeHtml(template.type === "script" ? l("脚本", "Script") : l("命令", "Command"))}${template.type === "script" ? ` · ${escapeHtml(template.language || "shell")}` : ""}</span>
+      </div>
+      <p>${escapeHtml(template.description || "")}</p>
+      <pre class="command-code">${escapeHtml(template.content || "")}</pre>
+      <div class="official-template-actions">
+        <small>${escapeHtml(l(`超时 ${template.timeout ?? 60}s · 并发 ${template.concurrency ?? 8}`, `Timeout ${template.timeout ?? 60}s · Concurrency ${template.concurrency ?? 8}`))}</small>
+        <button class="btn btn-primary btn-sm" type="button" data-action="use-official-task-template" data-index="${index}">${icon("play", 13)} ${l("使用模板", "Use template")}</button>
+      </div>
+    </article>`;
   }
 
   function hasActiveTasks() {
@@ -1756,7 +1856,7 @@
   }
 
   function renderBatchBody() {
-    if (state.loading.batch && !state.loaded.batch) {
+    if (state.loading.batch && !state.loaded.batch && !(state.official.tasks || []).length) {
       return `<div class="task-list">${Array.from({ length: 3 }).map(() => `
         <div class="task-card">
           <div class="skeleton" style="width:42px;height:42px;border-radius:13px"></div>
@@ -1766,16 +1866,9 @@
           </div>
         </div>`).join("")}</div>`;
     }
-    if (!state.data.tasks.length) {
-      return `<div class="panel">${emptyState(
-        "tasks",
-        l("还没有批量任务", "No batch runs yet"),
-        l("把一条命令或脚本一次派发到多台节点，并在这里追踪结果。", "Dispatch one command or script to multiple nodes and track every result here."),
-        `<button class="btn btn-primary" data-action="open-task-form">${icon("plus", 15)} ${l("创建批量任务", "Create batch run")}</button>`
-      )}</div>`;
-    }
+    const official = filteredOfficialTasks();
     const tasks = filteredTasks();
-    if (!tasks.length) {
+    if (!official.length && !tasks.length) {
       return `<div class="panel">${emptyState(
         "tasks",
         l("没有匹配的任务", "No matching runs"),
@@ -1783,7 +1876,30 @@
         `<button class="btn btn-secondary" data-action="clear-task-filter">${icon("refresh", 14)} ${l("清除筛选", "Clear filter")}</button>`
       )}</div>`;
     }
-    return `<div class="task-list">${tasks.map(renderTaskCard).join("")}</div>`;
+    const meta = state.official.meta.tasks || {};
+    const sourceLabel = meta.source === "github"
+      ? l("GitHub 官方目录，自动同步", "Synced automatically from the official GitHub catalog")
+      : l("应用内置目录（在线同步失败时自动回退）", "Bundled catalog (offline fallback)");
+    return `<div class="template-groups">
+      <section class="template-group">
+        <div class="template-group-head">
+          <div><strong>${icon("downloadCloud", 15)} ${l("官方任务模板", "Official task templates")}</strong><small>${sourceLabel}${meta.warning ? ` · ${escapeHtml(meta.warning)}` : ""}</small></div>
+          <span class="chip">${official.length} ${l("个", "items")}</span>
+        </div>
+        ${official.length
+          ? `<div class="official-template-list is-grid">${official.map(renderOfficialTaskCard).join("")}</div>`
+          : `<div class="form-hint">${l("当前筛选下没有匹配的官方任务模板。", "No official task templates match the current filter.")}</div>`}
+      </section>
+      <section class="template-group">
+        <div class="template-group-head">
+          <div><strong>${icon("layers", 15)} ${l("我的批量任务", "My batch runs")}</strong><small>${l("自己执行过的批量任务记录", "Batch runs executed from your workspace")}</small></div>
+          <span class="chip">${tasks.length} ${l("条", "records")}</span>
+        </div>
+        ${tasks.length
+          ? `<div class="task-list">${tasks.map(renderTaskCard).join("")}</div>`
+          : `<div class="template-group-empty">${l("还没有批量任务记录。", "No batch runs yet.")} <button class="btn btn-secondary btn-sm" type="button" data-action="open-task-form">${icon("plus", 13)} ${l("创建批量任务", "Create batch run")}</button></div>`}
+      </section>
+    </div>`;
   }
 
   function renderBatchView() {
@@ -1851,7 +1967,6 @@
             <option value="command" ${state.filters.tasks.type === "command" ? "selected" : ""}>${l("命令", "Command")}</option>
             <option value="script" ${state.filters.tasks.type === "script" ? "selected" : ""}>${l("脚本", "Script")}</option>
           </select>
-          <button class="btn btn-secondary" type="button" data-action="open-official-task-templates">${icon("downloadCloud", 14)} ${l("官方任务模板", "Official task templates")}</button>
           <button class="btn btn-ghost btn-icon" data-action="refresh-view" title="${l("刷新", "Refresh")}" aria-label="${l("刷新", "Refresh")}">${icon("refresh", 16)}</button>
         </div>
       </div>
@@ -5087,11 +5202,77 @@
     return probeMachineStatuses(ids, { silent: true });
   }
 
-  async function loadCommandsData() {
-    const response = await Api.multiPost("/cmd/list", {
-      page: 1,
-      limit: 500
-    });
+  const OFFICIAL_CATALOG_CACHE_PREFIX = "orbitdesk:official-catalog:v1:";
+
+  function loadOfficialCatalogCache(kind) {
+    try {
+      const raw = localStorage.getItem(`${OFFICIAL_CATALOG_CACHE_PREFIX}${kind}`);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.items)) {
+        state.official[kind] = parsed.items;
+        state.official.meta[kind] = {
+          source: String(parsed.source || "cache"),
+          warning: String(parsed.warning || ""),
+          at: Number(parsed.at || 0)
+        };
+      }
+    } catch {}
+  }
+
+  function saveOfficialCatalogCache(kind, result) {
+    try {
+      localStorage.setItem(`${OFFICIAL_CATALOG_CACHE_PREFIX}${kind}`, JSON.stringify({
+        items: state.official[kind],
+        source: result?.source || "bundled",
+        warning: result?.warning || "",
+        at: Date.now()
+      }));
+    } catch {}
+  }
+
+  async function refreshOfficialCatalog(kind, options = {}) {
+    if (state.official.pending[kind]) return state.official.pending[kind];
+    const task = (async () => {
+      try {
+        const result = await Api.gmPost("/api/official_catalog", {
+          kind,
+          online: true,
+          refresh: options.force === true
+        });
+        if (Array.isArray(result?.items) && result.items.length) {
+          state.official[kind] = result.items;
+          state.official.meta[kind] = {
+            source: String(result.source || "builtin"),
+            warning: String(result.warning || ""),
+            at: Date.now()
+          };
+          saveOfficialCatalogCache(kind, result);
+        }
+      } catch (error) {
+        if (!state.official[kind].length) loadOfficialCatalogCache(kind);
+        state.official.meta[kind] = {
+          ...(state.official.meta[kind] || {}),
+          warning: error?.message || l("官方模板同步失败", "Unable to sync official templates")
+        };
+      } finally {
+        delete state.official.pending[kind];
+      }
+      return state.official[kind];
+    })();
+    state.official.pending[kind] = task;
+    return task;
+  }
+
+  async function loadCommandsData(options = {}) {
+    loadOfficialCatalogCache("commands");
+    const [response] = await Promise.all([
+      Api.multiPost("/cmd/list", {
+        page: 1,
+        limit: 500
+      }),
+      refreshOfficialCatalog("commands", { force: options.forceOfficial === true })
+    ]);
     state.data.commands = Array.isArray(response?.data)
       ? response.data
       : Array.isArray(response)
@@ -5100,12 +5281,16 @@
     state.loaded.commands = true;
   }
 
-  async function loadTasksData() {
-    const response = await Api.multiPost("/batch_command/task_list", {
-      page: 1,
-      page_size: 100,
-      name: ""
-    });
+  async function loadTasksData(options = {}) {
+    loadOfficialCatalogCache("tasks");
+    const [response] = await Promise.all([
+      Api.multiPost("/batch_command/task_list", {
+        page: 1,
+        page_size: 100,
+        name: ""
+      }),
+      refreshOfficialCatalog("tasks", { force: options.forceOfficial === true })
+    ]);
     state.data.tasks = Array.isArray(response?.data)
       ? response.data
       : Array.isArray(response)
@@ -5241,10 +5426,10 @@
     }
   }
 
-  async function loadViewData(view) {
+  async function loadViewData(view, options = {}) {
     if (view === "servers") return loadServersData();
-    if (view === "commands") return loadCommandsData();
-    if (view === "batch") return loadTasksData();
+    if (view === "commands") return loadCommandsData(options);
+    if (view === "batch") return loadTasksData(options);
     if (view === "ai") return loadAiData(state.aiTab);
     return loadSettingsData();
   }
@@ -5502,7 +5687,7 @@
       return;
     }
     try {
-      await loadViewData(state.view);
+      await loadViewData(state.view, { forceOfficial: true });
       renderApp();
       if (showToast) toast(l("已同步最新本地数据", "Local data refreshed"));
     } catch (error) {
@@ -5713,7 +5898,9 @@
   }
 
   function findCommand(id) {
-    return state.data.commands.find((item) => item.id === id) || null;
+    return state.data.commands.find((item) => item.id === id) ||
+      (state.official.commands || []).find((item) => item.id === id) ||
+      null;
   }
 
   function findTask(id) {
@@ -7043,6 +7230,29 @@
       setModal({ type: "command", command });
       return;
     }
+    if (action === "copy-official-command") {
+      const template = (state.official.commands || []).find((item) => item.id === element.dataset.id);
+      if (!template) return;
+      try {
+        setBusy(element, true, l("复制中", "Copying"));
+        await Api.multiPost("/cmd/add", {
+          name: template.name,
+          type: normalizeCommandType(template.type),
+          language: normalizeScriptLanguageValue(template.language),
+          content: template.content,
+          description: template.description || "",
+          intro: template.description || "",
+          tags: Array.isArray(template.tags) ? template.tags.map(String).slice(0, 8) : []
+        });
+        await loadCommandsData();
+        renderApp();
+        toast(l("已复制为我的命令，可继续编辑", "Copied to My commands for editing"));
+      } catch (error) {
+        toast(error?.message || l("复制官方模板失败", "Unable to duplicate official template"), "error");
+        setBusy(element, false);
+      }
+      return;
+    }
     if (action === "import-official-commands") {
       setBusy(element, true, l("获取中", "Fetching"));
       try {
@@ -7106,7 +7316,9 @@
     }
     if (action === "use-official-task-template") {
       const index = Number(element.dataset.index);
-      const templates = Array.isArray(state.modal?.templates) ? state.modal.templates : [];
+      const templates = Array.isArray(state.modal?.templates)
+        ? state.modal.templates
+        : (state.official.tasks || []);
       const template = Number.isInteger(index) ? templates[index] : null;
       if (!template) return;
       setBusy(element, true, l("准备中", "Preparing"));

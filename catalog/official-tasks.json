@@ -86,5 +86,71 @@
     "timeout": 60,
     "concurrency": 8,
     "tags": ["官方", "批量", "时间"]
+  },
+  {
+    "id": "official-task-top-processes",
+    "name": "机群高 CPU 进程巡检",
+    "type": "command",
+    "language": "shell",
+    "content": "ps -eo pid,user,%cpu,%mem,comm,args --sort=-%cpu | head -n 15",
+    "description": "批量定位 CPU 占用异常的进程。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "进程"]
+  },
+  {
+    "id": "official-task-inodes",
+    "name": "机群 Inode 使用率巡检",
+    "type": "command",
+    "language": "shell",
+    "content": "df -hi",
+    "description": "批量检查 inode 使用率，提前发现小文件耗尽风险。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "磁盘"]
+  },
+  {
+    "id": "official-task-network-info",
+    "name": "机群网卡与路由巡检",
+    "type": "command",
+    "language": "shell",
+    "content": "ip -br addr 2>/dev/null || ifconfig; echo '--- routes ---'; ip route 2>/dev/null || netstat -rn",
+    "description": "批量查看节点网卡状态、IP 地址和路由。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "网络"]
+  },
+  {
+    "id": "official-task-sshd",
+    "name": "机群 SSH 配置体检",
+    "type": "command",
+    "language": "shell",
+    "content": "sshd -t && echo 'sshd config OK'",
+    "description": "批量校验各节点 sshd 配置语法，避免修改后无法连接。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "SSH"]
+  },
+  {
+    "id": "official-task-updates",
+    "name": "机群待更新软件统计",
+    "type": "command",
+    "language": "shell",
+    "content": "if command -v apt >/dev/null 2>&1; then printf 'updates='; apt list --upgradable 2>/dev/null | tail -n +2 | wc -l; elif command -v dnf >/dev/null 2>&1; then dnf check-update -q | wc -l; else echo 'unsupported package manager'; fi",
+    "description": "批量统计各节点待安装更新数量。",
+    "timeout": 90,
+    "concurrency": 6,
+    "tags": ["官方", "批量", "安全"]
+  },
+  {
+    "id": "official-task-reboot-marker",
+    "name": "机群待重启节点检查",
+    "type": "command",
+    "language": "shell",
+    "content": "if [ -f /var/run/reboot-required ]; then echo 'REBOOT REQUIRED'; else echo 'OK'; fi",
+    "description": "批量检查哪些节点需要重启才能完成更新。",
+    "timeout": 60,
+    "concurrency": 8,
+    "tags": ["官方", "批量", "系统"]
   }
 ]

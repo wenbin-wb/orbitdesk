@@ -37,8 +37,8 @@ function fakeHttpsResponse(statusCode, body) {
 test("official catalog ships bundled commands and tasks with online fetch fallback", async () => {
   const commands = loadBundledCatalog("commands");
   const tasks = loadBundledCatalog("tasks");
-  assert.ok(commands.length >= 10);
-  assert.ok(tasks.length >= 8);
+  assert.ok(commands.length >= 24);
+  assert.ok(tasks.length >= 14);
   assert.ok(commands.some((item) => item.type === "script" && item.language === "python"));
   assert.ok(commands.some((item) => item.type === "command" && item.language === "shell"));
   assert.ok(tasks.every((item) => Number.isInteger(item.timeout) && Number.isInteger(item.concurrency)));
@@ -54,7 +54,7 @@ test("official catalog ships bundled commands and tasks with online fetch fallba
   clearOfficialCatalogCache();
   const offline = await getOfficialCatalog("commands", { online: false, cache: false });
   assert.equal(offline.source, "builtin");
-  assert.ok(offline.items.length >= 10);
+  assert.ok(offline.items.length >= 24);
 
   const online = await getOfficialCatalog("tasks", {
     cache: false,
@@ -217,9 +217,16 @@ test("visual polish and AI provider flow are wired", () => {
   // Provider-centric AI setup and official templates.
   assert.match(app, /data-action="fetch-provider-models"/);
   assert.match(app, /data-provider-model-option/);
-  assert.match(app, /data-action="import-official-commands"/);
-  assert.match(app, /data-action="open-official-task-templates"/);
+  assert.match(app, /filteredOfficialCommands/);
+  assert.match(app, /filteredOfficialTasks/);
+  assert.doesNotMatch(app, /data-action="import-official-commands"/);
+  assert.doesNotMatch(app, /data-action="open-official-task-templates"/);
   assert.match(app, /data-action="use-official-task-template"/);
+  assert.match(app, /copy-official-command/);
+  assert.match(app, /官方模板/);
+  assert.match(app, /我的命令/);
+  assert.match(app, /官方任务模板/);
+  assert.match(app, /我的批量任务/);
   assert.match(app, /\/api\/official_catalog/);
   assert.match(read("src/local-service.cjs"), /\/api\/official_catalog/);
 

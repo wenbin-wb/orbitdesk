@@ -106,5 +106,113 @@
     "content": "echo '== largest logs ==' && find /var/log -type f -printf '%s %p\\n' 2>/dev/null | sort -nr | head -n 15\necho '== rotated logs older than 30d ==' && find /var/log -type f -name '*.gz' -mtime +30 -ls 2>/dev/null | head -n 30",
     "description": "只读检查 /var/log 下最大的日志和较旧的压缩日志，不执行删除。",
     "tags": ["官方", "脚本", "日志"]
+  },
+  {
+    "id": "official-system-info",
+    "name": "系统与内核信息",
+    "type": "command",
+    "language": "shell",
+    "content": "uname -a && echo '--- os-release ---' && cat /etc/os-release 2>/dev/null",
+    "description": "查看主机内核、架构、发行版和版本信息。",
+    "tags": ["官方", "巡检", "系统"]
+  },
+  {
+    "id": "official-network-interfaces",
+    "name": "网卡地址与路由",
+    "type": "command",
+    "language": "shell",
+    "content": "ip -br addr 2>/dev/null || ifconfig; echo '--- routes ---'; ip route 2>/dev/null || netstat -rn",
+    "description": "查看网卡地址、链路状态和路由表。",
+    "tags": ["官方", "巡检", "网络"]
+  },
+  {
+    "id": "official-top-processes",
+    "name": "资源占用最高进程",
+    "type": "command",
+    "language": "shell",
+    "content": "ps -eo pid,ppid,user,%cpu,%mem,stat,comm,args --sort=-%cpu | head -n 25",
+    "description": "按 CPU 使用率列出占用最高的 25 个进程及完整命令。",
+    "tags": ["官方", "排障", "进程"]
+  },
+  {
+    "id": "official-login-sessions",
+    "name": "最近登录会话",
+    "type": "command",
+    "language": "shell",
+    "content": "last -n 20 -F -i 2>/dev/null || last -n 20 -i 2>/dev/null || last -n 20",
+    "description": "查看最近 20 次登录会话、来源地址与时间。",
+    "tags": ["官方", "巡检", "安全"]
+  },
+  {
+    "id": "official-sshd-config",
+    "name": "SSH 服务配置检查",
+    "type": "command",
+    "language": "shell",
+    "content": "sshd -t && echo 'sshd config OK' && sshd -T 2>/dev/null | grep -E '^(port|permitrootlogin|passwordauthentication|pubkeyauthentication|maxauthtries) '",
+    "description": "校验 sshd 配置语法并输出常用安全配置项。",
+    "tags": ["官方", "巡检", "SSH"]
+  },
+  {
+    "id": "official-firewall-status",
+    "name": "防火墙状态检查",
+    "type": "command",
+    "language": "shell",
+    "content": "if command -v ufw >/dev/null 2>&1; then ufw status verbose; elif command -v firewall-cmd >/dev/null 2>&1; then firewall-cmd --state && firewall-cmd --list-all; else nft list ruleset 2>/dev/null || iptables -S 2>/dev/null; fi",
+    "description": "兼容查看 UFW、firewalld、nftables 或 iptables 规则。",
+    "tags": ["官方", "巡检", "安全", "防火墙"]
+  },
+  {
+    "id": "official-crontab",
+    "name": "计划任务检查",
+    "type": "command",
+    "language": "shell",
+    "content": "echo '== user crontab ==' && crontab -l 2>/dev/null; echo '== system cron ==' && ls -la /etc/cron.d /etc/cron.daily /etc/cron.weekly 2>/dev/null",
+    "description": "查看当前用户 crontab 与系统 cron 目录。",
+    "tags": ["官方", "巡检", "计划任务"]
+  },
+  {
+    "id": "official-users-online",
+    "name": "当前在线用户与会话",
+    "type": "command",
+    "language": "shell",
+    "content": "who -a && echo '--- current user ---' && id",
+    "description": "查看当前登录用户、终端、来源与会话活动。",
+    "tags": ["官方", "巡检", "用户"]
+  },
+  {
+    "id": "official-journal-disk",
+    "name": "系统日志占用统计",
+    "type": "command",
+    "language": "shell",
+    "content": "journalctl --disk-usage 2>/dev/null || du -sh /var/log/* 2>/dev/null | sort -h | tail -n 20",
+    "description": "查看 journald 或 /var/log 的磁盘占用情况。",
+    "tags": ["官方", "巡检", "日志"]
+  },
+  {
+    "id": "official-reboot-required",
+    "name": "是否需要重启检查",
+    "type": "command",
+    "language": "shell",
+    "content": "if [ -f /var/run/reboot-required ]; then echo 'REBOOT REQUIRED'; cat /var/run/reboot-required.pkgs 2>/dev/null; else echo 'no reboot required marker'; fi",
+    "description": "检查 Debian/Ubuntu 的 reboot-required 标记。",
+    "tags": ["官方", "巡检", "系统"]
+  },
+  {
+    "id": "official-disk-inodes",
+    "name": "Inode 使用率检查",
+    "type": "command",
+    "language": "shell",
+    "content": "df -hi",
+    "description": "查看各挂载点 inode 使用率，定位大量小文件占满问题。",
+    "tags": ["官方", "巡检", "磁盘"]
+  },
+  {
+    "id": "official-package-updates",
+    "name": "系统更新数量统计",
+    "type": "command",
+    "language": "shell",
+    "content": "if command -v apt >/dev/null 2>&1; then apt list --upgradable 2>/dev/null | tail -n +2; elif command -v dnf >/dev/null 2>&1; then dnf check-update -q; elif command -v yum >/dev/null 2>&1; then yum check-update -q; else echo 'unsupported package manager'; fi",
+    "description": "兼容 Debian/Ubuntu/RHEL 系查看可用系统更新。",
+    "tags": ["官方", "巡检", "更新"]
   }
 ]

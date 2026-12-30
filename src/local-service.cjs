@@ -11595,7 +11595,8 @@ function createLocalService(options) {
 
     if (url === "/api/official_catalog") {
       const result = await getOfficialCatalog(body.kind === "tasks" ? "tasks" : "commands", {
-        online: body.online !== false
+        online: body.online !== false,
+        cache: body.refresh !== true
       });
       return response(result);
     }

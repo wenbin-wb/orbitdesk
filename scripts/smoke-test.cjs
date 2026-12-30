@@ -629,7 +629,7 @@ async function main() {
     assert.equal(diskEdit.id, smokeMachine.id);
     assert.equal(diskEdit.disks.length, 2);
     await click('[data-action="navigate"][data-view="commands"]');
-    await waitForText(/命令库还是空的/);
+    await waitForText(/官方模板/);
     await click('[data-action="navigate"][data-view="servers"]');
     await waitForText(/星轨测试节点/);
     await waitForText(/磁盘 · 2 盘/);
@@ -2780,7 +2780,7 @@ async function main() {
     assert.equal(persisted.includes("smoke-secret-value"), false);
 
     await click('[data-action="navigate"][data-view="commands"]');
-    await waitForText(/命令库还是空的/);
+    await waitForText(/官方模板/);
     await click('button[data-action="open-command-form"]');
     await waitFor('Boolean(document.querySelector(\'form[data-form="command-form"]\'))');
     await new Promise((resolve) => setTimeout(resolve, 260));
@@ -2794,7 +2794,7 @@ async function main() {
     await capture("33-classic-commands");
 
     await click('[data-action="navigate"][data-view="batch"]');
-    await waitForText(/还没有批量任务/);
+    await waitForText(/官方任务模板/);
     await click('button[data-action="open-task-form"]');
     await waitFor('Boolean(document.querySelector(\'form[data-form="task-form"]\'))');
     await new Promise((resolve) => setTimeout(resolve, 260));
