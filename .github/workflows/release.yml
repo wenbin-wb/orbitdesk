@@ -200,7 +200,7 @@ jobs:
             "",
             match[1].trim(),
             "",
-            `**Full Changelog**: https://github.com/wenbin-wb/orbitdesk/compare/${version}...${version}`,
+            `**全部发布版本**: https://github.com/wenbin-wb/orbitdesk/releases`,
             ""
           ].join("\n");
           fs.writeFileSync("build/RELEASE_NOTES.md", body);

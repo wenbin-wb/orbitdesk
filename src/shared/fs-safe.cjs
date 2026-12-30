@@ -11,6 +11,7 @@ function temporaryPathFor(filePath) {
 
 function atomicWriteFile(filePath, data, options = {}) {
   const fsImpl = options.fsImpl || fs;
+  const constants = fsImpl.constants || fs.constants;
   const mode = options.mode === undefined ? 0o600 : options.mode;
   const directory = path.dirname(filePath);
   fsImpl.mkdirSync(directory, {
@@ -22,7 +23,9 @@ function atomicWriteFile(filePath, data, options = {}) {
   try {
     descriptor = fsImpl.openSync(
       temporary,
-      fsImpl.constants.O_WRONLY | fsImpl.constants.O_CREAT | fsImpl.constants.O_EXCL,
+      (constants.O_WRONLY ?? fs.constants.O_WRONLY) |
+        (constants.O_CREAT ?? fs.constants.O_CREAT) |
+        (constants.O_EXCL ?? fs.constants.O_EXCL),
       mode
     );
     fsImpl.writeFileSync(descriptor, data, typeof data === "string" ? "utf8" : undefined);

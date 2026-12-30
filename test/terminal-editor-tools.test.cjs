@@ -330,7 +330,7 @@ test("advanced regex replace matches native numbered capture fallback semantics"
 });
 
 test("regex safety rejects overlapping alternation quantifiers", () => {
-  for (const pattern of ["(a|aa)+$", "(?:foo|foobar)*", "(x|x?)+"]) {
+  for (const pattern of ["(a|aa)+$", "(?:foo|foobar)*", "(x|x?)+", "(?:a+)+"]) {
     const result = tools.findTextMatchesAdvanced("aaaa", pattern, {
       regex: true
     });

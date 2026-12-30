@@ -29,7 +29,7 @@ function windowsAskpassScript(markerFile, secretFile) {
     `const secret = ${JSON.stringify(String(secretFile))};`,
     "try {",
     "  if (fs.existsSync(marker)) process.exit(1);",
-    "  fs.writeFileSync(marker, '1');",
+    "  fs.writeFileSync(marker, '1', { flag: 'wx' });",
     "  process.stdout.write(fs.readFileSync(secret));",
     "  process.exit(0);",
     "} catch {",
@@ -68,6 +68,7 @@ function createAskpassHelper(directory, password, options = {}) {
     path.join(directory, options.helperName || "askpass-helper"),
     [
       "#!/bin/sh",
+      "set -C",
       `if [ -f ${shellSingleQuote(markerFile)} ]; then exit 1; fi`,
       `: > ${shellSingleQuote(markerFile)}`,
       `exec /bin/cat ${shellSingleQuote(secretFile)}`

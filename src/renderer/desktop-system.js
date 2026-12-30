@@ -7736,6 +7736,7 @@
       const labels = { start: "启动", stop: "停止", restart: "重启" };
       const label = labels[action] || action;
       if (!await confirmAction(`确定批量${label} ${containerIds.length} 个 Docker 容器？`)) return;
+      if (store.containerBatchBusy || store.serviceActionBusy) return;
       store.containerBatchBusy = `containerBatch:${action}`;
       store.containerBatchError = "";
       store.containerBatchResult = "";
@@ -7904,6 +7905,7 @@
           ? `确定批量强制重建 ${projects.length} 个 Compose 项目？\n\n现有容器会被重新创建，可能出现短暂服务中断。`
           : `确定批量${label} ${projects.length} 个 Compose 项目？`;
       if (!await confirmAction(confirmMessage)) return;
+      if (store.composeBatchBusy || store.composeActionBusy) return;
       store.composeBatchBusy = `composeBatch:${action}`;
       store.composeBatchError = "";
       store.composeBatchResult = "";
@@ -7982,6 +7984,7 @@
             ? `确定强制重建 Compose 项目 ${project} 的所有容器？\n\n现有容器会被重新创建，短暂服务中断可能出现。`
             : `确定对 Compose 项目 ${project} 执行“${label}”？`;
       if (!await confirmAction(confirmMessage)) return;
+      if (store.composeActionBusy) return;
       store.composeActionBusy = `compose:${project}:${action}`;
       store.composeActionError = "";
       store.composeActionResult = "";

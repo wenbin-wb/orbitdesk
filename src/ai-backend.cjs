@@ -1179,7 +1179,7 @@ function endpointUrl(base, suffix, query) {
 }
 
 function redactSecret(text, secret) {
-  return redactSecretsInText(text, secret);
+  return redactSecretsInText(text, secret, { minLength: 3 });
 }
 
 function cleanMessage(value, secret = "") {

@@ -200,7 +200,12 @@
       "Content-Type": "application/json"
     };
     if (service.token) headers["X-Orbit-Token"] = service.token;
-    const requestedTimeout = Number(options.timeoutMs);
+    const rawTimeout = options.timeoutMs;
+    const requestedTimeout = typeof rawTimeout === "number"
+      ? rawTimeout
+      : (typeof rawTimeout === "string" && rawTimeout.trim() !== ""
+        ? Number(rawTimeout)
+        : Number.NaN);
     const idleTimeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout >= 0
       ? requestedTimeout
       : DEFAULT_STREAM_IDLE_TIMEOUT_MS;

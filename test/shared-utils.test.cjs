@@ -84,6 +84,8 @@ test("shared path boundary allows dot-prefixed names and respects allowEqual", (
   assert.equal(isPathInside(root, root, { allowEqual: false }), false);
   assert.equal(isPathInside(root, "/tmp/orbitdesk-root-evil/file"), false);
   assert.equal(isPathInside(root, "/tmp/orbitdesk-root/../escape"), false);
+  assert.equal(isPathInside("", "/tmp/file"), false);
+  assert.equal(isPathInside(root, ""), false);
 });
 
 test("shared redaction uses one placeholder for text and nested objects", () => {
