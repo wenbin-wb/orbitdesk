@@ -15,6 +15,74 @@
   const MAX_BACKUP_CAPACITY_MB = MAX_BACKUP_CAPACITY_BYTES / 1024 / 1024;
   const MIN_BACKUP_CAPACITY_COUNT = 1;
   const MAX_BACKUP_CAPACITY_COUNT = 100000;
+  const GITHUB_SYNC_SCOPE_DEFS = [
+    {
+      key: "machines",
+      icon: "servers",
+      zh: "节点与分组",
+      en: "Nodes & groups",
+      descZh: "节点连接配置、分组与跳板机",
+      descEn: "Connection settings, groups and jump hosts"
+    },
+    {
+      key: "commands",
+      icon: "terminal",
+      zh: "命令库",
+      en: "Commands",
+      descZh: "快捷命令、脚本与标签分组",
+      descEn: "Commands, scripts, labels and groups"
+    },
+    {
+      key: "tasks",
+      icon: "layers",
+      zh: "批量任务与计划",
+      en: "Batch & schedules",
+      descZh: "批量任务记录与 Compose 计划任务",
+      descEn: "Batch runs and Compose schedules"
+    },
+    {
+      key: "aiProviders",
+      icon: "sparkles",
+      zh: "AI 供应商与模型",
+      en: "AI providers & models",
+      descZh: "供应商、模型列表、上下文与能力参数",
+      descEn: "Providers, model lists, context and capabilities"
+    },
+    {
+      key: "aiKnowledge",
+      icon: "book",
+      zh: "AI 技能、知识与工具",
+      en: "AI skills, knowledge & tools",
+      descZh: "技能、知识库、自定义工具与策略配置",
+      descEn: "Skills, knowledge, custom tools and policies"
+    },
+    {
+      key: "settings",
+      icon: "sliders",
+      zh: "应用设置",
+      en: "App settings",
+      descZh: "本地服务工作区设置（不包含本机同步配置）",
+      descEn: "Workspace settings (excluding local sync config)"
+    },
+    {
+      key: "credentials",
+      icon: "key",
+      zh: "登录凭据",
+      en: "Credentials",
+      danger: true,
+      descZh: "SSH 密码/私钥口令/Sudo 密码与 AI API Key",
+      descEn: "SSH passwords, key passphrases, sudo passwords and AI API keys"
+    }
+  ];
+  const DEFAULT_GITHUB_SYNC_SCOPES = {
+    machines: true,
+    commands: true,
+    tasks: true,
+    aiProviders: true,
+    aiKnowledge: true,
+    settings: false,
+    credentials: false
+  };
 
   const NAV_ITEMS = [
     { view: "servers", icon: "servers", zh: "机群", en: "Fleet" },
@@ -242,6 +310,42 @@
       loadedAt: 0,
       error: "",
       request: 0
+    },
+    githubSync: {
+      config: {
+        enabled: false,
+        provider: "github",
+        repo: "",
+        branch: "main",
+        path: "orbitdesk/workspace-sync.json",
+        webdavUrl: "",
+        webdavUsername: "",
+        s3Endpoint: "",
+        s3Region: "us-east-1",
+        s3Bucket: "",
+        s3AccessKeyId: "",
+        mode: "bidirectional",
+        intervalMinutes: 15,
+        scopes: { ...DEFAULT_GITHUB_SYNC_SCOPES },
+        hasToken: false,
+        hasPassphrase: false,
+        hasWebdavPassword: false,
+        hasS3SecretKey: false,
+        lastSyncedAt: 0,
+        lastResult: null
+      },
+      runtime: {
+        running: false,
+        nextRunAt: 0,
+        lastRunAt: 0,
+        lastError: "",
+        lastTest: null,
+        lastSummary: null
+      },
+      saving: false,
+      testing: false,
+      running: false,
+      error: ""
     },
     modal: null,
     taskDetail: null,
@@ -3588,6 +3692,220 @@
       ${result.htmlUrl ? `<button class="btn btn-ghost btn-sm" type="button" data-action="open-release-page" data-url="${attr(result.htmlUrl)}">${l("查看发布说明", "View release notes")}</button>` : ""}`;
   }
 
+  function renderGithubSyncSettings() {
+    const sync = state.githubSync || {};
+    const config = sync.config || {};
+    const runtime = sync.runtime || {};
+    const scopes = { ...DEFAULT_GITHUB_SYNC_SCOPES, ...(config.scopes || {}) };
+    const provider = ["webdav", "s3"].includes(config.provider)
+      ? config.provider
+      : "github";
+    const providerLabel = provider === "webdav"
+      ? "WebDAV"
+      : provider === "s3"
+        ? "S3"
+        : "GitHub";
+    const targetText = provider === "webdav"
+      ? String(config.webdavUrl || "")
+      : provider === "s3"
+        ? (config.s3Bucket
+            ? `${config.s3Bucket}/${config.path || "orbitdesk/workspace-sync.json"}`
+            : "")
+        : (config.repo ? `${config.repo}@${config.branch || "main"}` : "");
+    const serviceReady = Boolean(state.service.running);
+    const locked = Boolean(state.passwordStatus.locked);
+    const running = Boolean(sync.running || runtime.running);
+    const disconnected = !serviceReady || locked;
+    const busy = Boolean(
+      sync.saving ||
+      sync.testing ||
+      running
+    );
+    const badgeClass = !config.enabled
+      ? "is-neutral"
+      : runtime.lastError
+        ? "is-danger"
+        : running
+          ? "is-warning"
+          : "is-success";
+    const badgeText = !config.enabled
+      ? l("未启用", "Off")
+      : runtime.lastError
+        ? l("同步异常", "Error")
+        : running
+          ? l("同步中", "Syncing")
+          : l("已启用", "Enabled");
+    const lastTime = Number(runtime.lastRunAt || config.lastSyncedAt || 0);
+    const lastSummary = runtime.lastSummary || config.lastResult || null;
+    const lastTest = runtime.lastTest || null;
+    const selectedMainScopes = GITHUB_SYNC_SCOPE_DEFS
+      .filter((scope) => scope.key !== "credentials" && scopes[scope.key])
+      .length;
+    const nextRun = Number(runtime.nextRunAt) > Date.now()
+      ? formatTime(runtime.nextRunAt)
+      : l("等待保存后计算", "Calculated after saving");
+    const summaryText = lastSummary
+      ? [
+          lastSummary.uploaded ? l("已上传", "Uploaded") : "",
+          lastSummary.applied ? l("已应用远端", "Applied remote") : "",
+          Number(lastSummary.conflicts) > 0
+            ? l(`冲突 ${lastSummary.conflicts} 项`, `${lastSummary.conflicts} conflicts`)
+            : ""
+        ].filter(Boolean).join(" · ") || l("已同步", "Synced")
+      : "—";
+    const testText = lastTest
+      ? l(
+          `${lastTest.target || lastTest.repo || lastTest.url || lastTest.bucket || providerLabel}${lastTest.branch ? ` · ${l("分支", "branch")} ${lastTest.branch}` : ""} · ${lastTest.fileExists ? l("远端文件已存在", "remote file exists") : l("远端文件尚未创建", "remote file not created yet")}${lastTest.canWrite === false ? l(" · 权限不足", " · insufficient permission") : ""}`,
+          `${lastTest.target || lastTest.repo || lastTest.url || lastTest.bucket || providerLabel}${lastTest.branch ? ` · branch ${lastTest.branch}` : ""} · ${lastTest.fileExists ? "remote file exists" : "remote file not created yet"}${lastTest.canWrite === false ? " · insufficient permission" : ""}`
+        )
+      : l("尚未测试连接", "Not tested yet");
+    return `<section class="settings-card is-wide github-sync-settings-card" id="github-sync-settings" aria-labelledby="github-sync-title">
+      <div class="settings-card-header">
+        <div class="settings-title-wrap">
+          <div class="settings-icon">${icon("downloadCloud", 18)}</div>
+          <div>
+            <h2 class="settings-title" id="github-sync-title">${l("云同步", "Cloud sync")}</h2>
+            <p class="settings-description">${l("通过 GitHub、WebDAV 或 S3 兼容存储端到端加密同步工作区，支持双向同步或只跟随服务器", "End-to-end encrypted workspace sync through GitHub, WebDAV or S3-compatible storage, bidirectional or follow-server only")}</p>
+          </div>
+        </div>
+        <span class="status-badge ${badgeClass}">${badgeText}</span>
+      </div>
+      <form data-form="github-sync-settings" id="github-sync-form" class="github-sync-form">
+        <div class="github-sync-grid">
+          <div class="github-sync-column">
+            <div class="github-sync-section-title">${icon("settings", 14)} ${l("存储与连接", "Storage & connection")}</div>
+            <div class="github-sync-fields">
+              <label class="github-sync-field">
+                <span>${l("同步存储类型", "Sync storage provider")}</span>
+                <select class="field" name="provider" data-sync-provider-select>
+                  <option value="github" ${provider === "github" ? "selected" : ""}>${l("GitHub 私有仓库", "GitHub private repository")}</option>
+                  <option value="webdav" ${provider === "webdav" ? "selected" : ""}>WebDAV</option>
+                  <option value="s3" ${provider === "s3" ? "selected" : ""}>${l("S3 兼容存储", "S3-compatible storage")}</option>
+                </select>
+              </label>
+              <label class="github-sync-field">
+                <span>${l("同步文件路径 / 对象 Key", "Sync file path / object key")}</span>
+                <input class="field mono" name="path" value="${attr(config.path || "orbitdesk/workspace-sync.json")}" placeholder="orbitdesk/workspace-sync.json" autocomplete="off" spellcheck="false">
+              </label>
+              <div class="github-sync-provider-panel" data-sync-provider-panel="github" ${provider !== "github" ? "hidden" : ""}>
+                <label class="github-sync-field">
+                  <span>${l("GitHub 仓库", "GitHub repository")}</span>
+                  <input class="field" name="repo" value="${attr(config.repo || "")}" placeholder="owner/repo" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="github-sync-field">
+                  <span>${l("分支", "Branch")}</span>
+                  <input class="field" name="branch" value="${attr(config.branch || "main")}" placeholder="main" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="github-sync-field is-wide">
+                  <span>${l("GitHub 访问令牌", "GitHub access token")}</span>
+                  <input class="field" type="password" name="token" value="" autocomplete="new-password" spellcheck="false" placeholder="${config.hasToken ? attr(l("已保存；留空保持不变", "Saved; leave blank to keep")) : attr(l("ghp_... 或 github_pat_...（需要 Contents 读写权限）", "ghp_... or github_pat_... (Contents read/write)"))}">
+                </label>
+              </div>
+              <div class="github-sync-provider-panel" data-sync-provider-panel="webdav" ${provider !== "webdav" ? "hidden" : ""}>
+                <label class="github-sync-field is-wide">
+                  <span>${l("WebDAV 地址", "WebDAV URL")}</span>
+                  <input class="field mono" name="webdavUrl" value="${attr(config.webdavUrl || "")}" placeholder="https://dav.example.com/remote.php/dav/files/user/" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="github-sync-field">
+                  <span>${l("WebDAV 用户名", "WebDAV username")}</span>
+                  <input class="field" name="webdavUsername" value="${attr(config.webdavUsername || "")}" placeholder="user@example.com" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="github-sync-field">
+                  <span>${l("WebDAV 密码 / 应用令牌", "WebDAV password / app token")}</span>
+                  <input class="field" type="password" name="webdavPassword" value="" autocomplete="new-password" spellcheck="false" placeholder="${config.hasWebdavPassword ? attr(l("已保存；留空保持不变", "Saved; leave blank to keep")) : attr(l("输入密码或应用专用密码", "Enter password or app password"))}">
+                </label>
+              </div>
+              <div class="github-sync-provider-panel" data-sync-provider-panel="s3" ${provider !== "s3" ? "hidden" : ""}>
+                <label class="github-sync-field is-wide">
+                  <span>${l("S3 Endpoint", "S3 endpoint")}</span>
+                  <input class="field mono" name="s3Endpoint" value="${attr(config.s3Endpoint || "")}" placeholder="https://s3.example.com 或 https://<account>.r2.cloudflarestorage.com" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="github-sync-field">
+                  <span>${l("区域 Region", "Region")}</span>
+                  <input class="field" name="s3Region" value="${attr(config.s3Region || "us-east-1")}" placeholder="us-east-1" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="github-sync-field">
+                  <span>Bucket</span>
+                  <input class="field" name="s3Bucket" value="${attr(config.s3Bucket || "")}" placeholder="orbitdesk-sync" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="github-sync-field">
+                  <span>Access Key ID</span>
+                  <input class="field mono" name="s3AccessKeyId" value="${attr(config.s3AccessKeyId || "")}" autocomplete="off" spellcheck="false">
+                </label>
+                <label class="github-sync-field">
+                  <span>Secret Access Key</span>
+                  <input class="field" type="password" name="s3SecretAccessKey" value="" autocomplete="new-password" spellcheck="false" placeholder="${config.hasS3SecretKey ? attr(l("已保存；留空保持不变", "Saved; leave blank to keep")) : attr(l("输入 Secret Access Key", "Enter secret access key"))}">
+                </label>
+              </div>
+              <label class="github-sync-field">
+                <span>${l("同步模式", "Sync mode")}</span>
+                <select class="field" name="mode">
+                  <option value="bidirectional" ${config.mode !== "pull" ? "selected" : ""}>${l("双向同步", "Bidirectional")}</option>
+                  <option value="pull" ${config.mode === "pull" ? "selected" : ""}>${l("只跟随服务器", "Follow server only")}</option>
+                </select>
+              </label>
+              <label class="github-sync-field">
+                <span>${l("同步周期（分钟）", "Interval (minutes)")}</span>
+                <input class="field" type="number" name="intervalMinutes" min="1" max="1440" step="1" value="${attr(config.intervalMinutes || 15)}">
+              </label>
+              <label class="github-sync-field is-wide">
+                <span>${l("同步加密口令", "Sync encryption passphrase")}</span>
+                <input class="field" type="password" name="passphrase" value="" autocomplete="new-password" spellcheck="false" placeholder="${config.hasPassphrase ? attr(l("已保存；留空保持不变", "Saved; leave blank to keep")) : attr(l("至少 8 位；所有设备必须一致", "At least 8 characters; must match on every device"))}">
+              </label>
+            </div>
+            <p class="form-hint github-sync-hint">${l("GitHub 推荐使用仅授权目标仓库 Contents 读写权限的 Fine-grained Token；同步文件在本地由同步口令经 scrypt + AES-256-GCM 加密，存储凭据和同步口令均不会出现在远端文件中。", "For GitHub, use a fine-grained token limited to Contents read/write on the target repository. The sync file is encrypted locally with scrypt + AES-256-GCM; storage credentials and the sync passphrase never appear in the remote file.")}</p>
+            <label class="check-label github-sync-enable">
+              <input type="checkbox" name="enabled" ${config.enabled ? "checked" : ""}>
+              <span>${l("启用定时自动同步", "Enable scheduled automatic sync")}</span>
+            </label>
+          </div>
+          <aside class="github-sync-column">
+            <div class="github-sync-section-title">${icon("layers", 14)} ${l("同步范围", "Sync scope")} <span class="chip">${selectedMainScopes}/${GITHUB_SYNC_SCOPE_DEFS.length - 1}</span></div>
+            <div class="github-sync-scope-grid">
+              ${GITHUB_SYNC_SCOPE_DEFS.map((scope) => `
+                <label class="github-sync-scope ${scope.danger ? "is-danger" : ""}">
+                  <input type="checkbox" name="scope_${scope.key}" ${scopes[scope.key] ? "checked" : ""}>
+                  <span class="github-sync-scope-icon">${icon(scope.icon, 14)}</span>
+                  <span class="github-sync-scope-copy">
+                    <strong>${l(scope.zh, scope.en)}</strong>
+                    <small>${l(scope.descZh, scope.descEn)}</small>
+                  </span>
+                </label>
+              `).join("")}
+            </div>
+            <p class="form-hint github-sync-hint">${l("“只跟随服务器”不会上传本地修改，会用远端同步文件覆盖所选内容；双向模式会按条目合并并保留冲突提示。", "\"Follow server only\" never uploads local edits and replaces selected data with the remote sync file. Bidirectional mode merges by item and reports conflicts.")}</p>
+          </aside>
+        </div>
+        <div class="github-sync-actions">
+          <button class="btn btn-secondary btn-sm" type="button" data-action="github-sync-test" ${disconnected || busy ? "disabled" : ""}>${icon("bolt", 13)} ${l("测试连接", "Test connection")}</button>
+          <button class="btn btn-primary btn-sm" type="submit" ${disconnected || busy ? "disabled" : ""}>${icon("check", 13)} ${l("保存设置", "Save settings")}</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-action="github-sync-now" ${disconnected || busy ? "disabled" : ""}>${icon("refresh", 13)} ${l("立即同步", "Sync now")}</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-action="github-sync-reset" ${disconnected || busy ? "disabled" : ""}>${l("重置同步基线", "Reset baseline")}</button>
+          <span class="github-sync-actions-note">${l("下次自动同步：", "Next automatic sync: ")}${escapeHtml(nextRun)}</span>
+        </div>
+      </form>
+      <div class="github-sync-status-panel">
+        <div class="github-sync-status-head">
+          <div>
+            <strong>${l("同步状态", "Sync status")}</strong>
+            <small>${l("状态来自本地服务，重启应用后仍会按周期自动同步（需工作区已解锁）", "Status comes from the local service; scheduled sync continues after restart while the workspace is unlocked")}</small>
+          </div>
+          ${running ? `<span class="status-badge is-warning">${l("正在同步", "Syncing")}</span>` : ""}
+        </div>
+        <div class="github-sync-status-grid">
+          <div><span>${l("目标存储", "Storage target")}</span><strong>${escapeHtml(targetText ? `${providerLabel} · ${targetText}` : l("尚未配置", "Not configured"))}</strong></div>
+          <div><span>${l("同步模式", "Mode")}</span><strong>${config.mode === "pull" ? l("只跟随服务器", "Follow server") : l("双向同步", "Bidirectional")}</strong></div>
+          <div><span>${l("同步周期", "Interval")}</span><strong>${escapeHtml(l(`每 ${config.intervalMinutes || 15} 分钟`, `Every ${config.intervalMinutes || 15} min`))}</strong></div>
+          <div><span>${l("上次同步", "Last sync")}</span><strong>${lastTime ? escapeHtml(formatTime(lastTime)) : l("尚未同步", "Never")}</strong></div>
+          <div><span>${l("上次结果", "Last result")}</span><strong>${escapeHtml(summaryText)}</strong></div>
+          <div><span>${l("连接测试", "Connection test")}</span><strong>${escapeHtml(testText)}</strong></div>
+        </div>
+        ${sync.error || runtime.lastError ? `<div class="github-sync-alert">${icon("warning", 13)} <span>${escapeHtml(sync.error || runtime.lastError)}</span></div>` : ""}
+        ${disconnected ? `<div class="github-sync-alert is-warning">${icon("lock", 13)} <span>${locked ? l("工作区已锁定，解锁后才能进行云同步。", "Workspace is locked; unlock it to use cloud sync.") : l("本地服务未运行，无法进行云同步。", "The local service is stopped; cloud sync is unavailable.")}</span></div>` : ""}
+      </div>
+    </section>`;
+  }
+
   function renderSettingsView() {
     const service = state.service;
     const encrypted = Boolean(state.passwordStatus.encrypted || state.passwordStatus.hasPassword);
@@ -3722,6 +4040,7 @@
           <button class="switch" type="button" role="switch" aria-checked="${state.prefs.soundEnabled}" data-action="toggle-sound" aria-label="${l("AI 声音提醒", "AI sound alerts")}"></button>
         </div>
       </section>
+      ${renderGithubSyncSettings()}
       <section class="settings-card is-wide backup-settings-card" id="backup-settings">
         <div class="settings-card-header">
           <div class="settings-title-wrap">
@@ -5400,14 +5719,96 @@
       stopAutoRefresh();
       return;
     }
-    const [status, autoRefresh] = await Promise.all([
+    const [status, autoRefresh, syncStatus] = await Promise.all([
       Api.gmPost("/data/status", {}),
-      Api.multiPost("/node/autoRefresh", {}).catch(() => ({ auto_refresh: false }))
+      Api.multiPost("/node/autoRefresh", {}).catch(() => ({ auto_refresh: false })),
+      Api.gmPost("/api/github_sync/status", {}).catch(() => null)
     ]);
     state.passwordStatus = parsePasswordStatus(status);
     state.autoRefresh.enabled = Boolean(autoRefresh?.auto_refresh);
     if (state.autoRefresh.enabled) scheduleAutoRefresh();
     else stopAutoRefresh();
+    applyGithubSyncStatus(syncStatus);
+  }
+
+  function applyGithubSyncStatus(status) {
+    if (!status || typeof status !== "object") return;
+    if (status.config && typeof status.config === "object") {
+      state.githubSync.config = {
+        ...state.githubSync.config,
+        ...status.config,
+        scopes: {
+          ...DEFAULT_GITHUB_SYNC_SCOPES,
+          ...(state.githubSync.config?.scopes || {}),
+          ...(status.config.scopes || {})
+        }
+      };
+    }
+    if (status.runtime && typeof status.runtime === "object") {
+      state.githubSync.runtime = {
+        ...state.githubSync.runtime,
+        ...status.runtime
+      };
+    }
+  }
+
+  function githubSyncPayloadFromForm(form) {
+    const values = Object.fromEntries(new FormData(form).entries());
+    const scopes = {};
+    for (const scope of GITHUB_SYNC_SCOPE_DEFS) {
+      scopes[scope.key] = Boolean(
+        form.querySelector(`[name="scope_${scope.key}"]`)?.checked
+      );
+    }
+    const intervalMinutes = Number(values.intervalMinutes);
+    return {
+      enabled: Boolean(form.querySelector('[name="enabled"]')?.checked),
+      provider: ["webdav", "s3"].includes(values.provider)
+        ? values.provider
+        : "github",
+      repo: String(values.repo || "").trim(),
+      branch: String(values.branch || "main").trim() || "main",
+      path: String(values.path || "orbitdesk/workspace-sync.json").trim(),
+      webdavUrl: String(values.webdavUrl || "").trim(),
+      webdavUsername: String(values.webdavUsername || "").trim(),
+      s3Endpoint: String(values.s3Endpoint || "").trim(),
+      s3Region: String(values.s3Region || "us-east-1").trim() || "us-east-1",
+      s3Bucket: String(values.s3Bucket || "").trim(),
+      s3AccessKeyId: String(values.s3AccessKeyId || "").trim(),
+      mode: values.mode === "pull" ? "pull" : "bidirectional",
+      intervalMinutes: Number.isFinite(intervalMinutes)
+        ? Math.min(1440, Math.max(1, Math.trunc(intervalMinutes)))
+        : 15,
+      scopes,
+      token: String(values.token || ""),
+      webdavPassword: String(values.webdavPassword || ""),
+      s3SecretAccessKey: String(values.s3SecretAccessKey || ""),
+      passphrase: String(values.passphrase || "")
+    };
+  }
+
+  async function saveGithubSyncFromForm(form) {
+    const result = await Api.gmPost(
+      "/api/github_sync/save",
+      githubSyncPayloadFromForm(form)
+    );
+    applyGithubSyncStatus(result);
+    state.githubSync.error = "";
+    return result;
+  }
+
+  function githubSyncSummaryText(result) {
+    const parts = [];
+    if (result?.mode === "pull" && result?.applied) {
+      parts.push(l("已跟随远端更新", "Followed remote updates"));
+    } else {
+      if (result?.uploaded) parts.push(l("已上传", "Uploaded"));
+      if (result?.applied) parts.push(l("已应用远端", "Applied remote"));
+    }
+    if (Number(result?.conflicts) > 0) {
+      parts.push(l(`冲突 ${result.conflicts} 项`, `${result.conflicts} conflicts`));
+    }
+    return parts.join(" · ") || l("已是最新", "Already up to date");
   }
 
   function autoRefreshStatusText() {
@@ -7836,6 +8237,81 @@
       setModal({ type: "password", mode: "remove" });
       return;
     }
+    if (action === "github-sync-test") {
+      const form = element.closest("form") ||
+        document.querySelector('[data-form="github-sync-settings"]');
+      if (!form || state.githubSync.testing) return;
+      state.githubSync.testing = true;
+      state.githubSync.error = "";
+      setBusy(element, true, l("测试中", "Testing"));
+      try {
+        const result = await Api.gmPost(
+          "/api/github_sync/test",
+          githubSyncPayloadFromForm(form)
+        );
+        if (result?.status) applyGithubSyncStatus(result.status);
+        const lastTest = { ...result };
+        delete lastTest.status;
+        state.githubSync.runtime.lastTest = lastTest;
+        state.githubSync.testing = false;
+        renderApp();
+        toast(l(
+          `GitHub 连接成功：${result.repo}${result.canWrite === false ? "（令牌缺少写入权限）" : ""}`,
+          `GitHub connection OK: ${result.repo}${result.canWrite === false ? " (token lacks write access)" : ""}`
+        ), result.canWrite === false ? "warning" : "success");
+      } catch (error) {
+        state.githubSync.testing = false;
+        state.githubSync.error = error?.message || l("GitHub 连接测试失败", "GitHub connection test failed");
+        renderApp();
+        toast(state.githubSync.error, "error");
+      }
+      return;
+    }
+    if (action === "github-sync-now") {
+      const form = element.closest("form") ||
+        document.querySelector('[data-form="github-sync-settings"]');
+      if (!form || state.githubSync.running) return;
+      state.githubSync.running = true;
+      state.githubSync.error = "";
+      setBusy(element, true, l("同步中", "Syncing"));
+      try {
+        await saveGithubSyncFromForm(form);
+        const response = await Api.gmPost("/api/github_sync/run", {});
+        if (response?.status) applyGithubSyncStatus(response.status);
+        state.githubSync.running = false;
+        renderApp();
+        toast(l(
+          `GitHub 同步完成：${githubSyncSummaryText(response?.result)}`,
+          `GitHub sync complete: ${githubSyncSummaryText(response?.result)}`
+        ), Number(response?.result?.conflicts) > 0 ? "warning" : "success");
+      } catch (error) {
+        state.githubSync.running = false;
+        state.githubSync.error = error?.message || l("GitHub 同步失败", "GitHub sync failed");
+        renderApp();
+        toast(state.githubSync.error, "error");
+      }
+      return;
+    }
+    if (action === "github-sync-reset") {
+      const confirmed = await requestConfirm({
+        title: l("重置 GitHub 同步基线？", "Reset GitHub sync baseline?"),
+        message: l(
+          "仅清除本机记录的上次同步基线，不会删除 GitHub 仓库中的同步文件。下次同步会按当前本地与远端内容重新合并。",
+          "This only clears the local last-sync baseline; the remote GitHub sync file stays intact. The next sync merges current local and remote data again."
+        ),
+        confirmLabel: l("重置基线", "Reset baseline")
+      });
+      if (!confirmed) return;
+      try {
+        const status = await Api.gmPost("/api/github_sync/reset", {});
+        applyGithubSyncStatus(status);
+        renderApp();
+        toast(l("GitHub 同步基线已重置", "GitHub sync baseline reset"));
+      } catch (error) {
+        toast(error?.message || l("重置同步基线失败", "Unable to reset sync baseline"), "error");
+      }
+      return;
+    }
     if (action === "open-backup-export") {
       setModal({ type: "backup", mode: "export" });
       return;
@@ -8054,6 +8530,16 @@
     }
     if (target.matches?.("[data-backup-capacity-mb], [data-backup-capacity-count]")) {
       updateBackupCapacityDraft(target);
+      return;
+    }
+    if (target.matches?.("[data-sync-provider-select]")) {
+      const form = target.closest("form");
+      const provider = ["webdav", "s3"].includes(target.value)
+        ? target.value
+        : "github";
+      form?.querySelectorAll("[data-sync-provider-panel]").forEach((panel) => {
+        panel.hidden = panel.dataset.syncProviderPanel !== provider;
+      });
       return;
     }
     if (target.matches('select[name="authType"]')) {
@@ -9349,6 +9835,19 @@
         renderApp();
         const actualPort = Number(state.service.gmPort || requestedPort);
         toast(l(`本地服务已在端口 ${actualPort} 运行`, `Local service is running on port ${actualPort}`));
+      } else if (kind === "github-sync-settings") {
+        state.githubSync.saving = true;
+        state.githubSync.error = "";
+        try {
+          await saveGithubSyncFromForm(form);
+          toast(l("GitHub 同步设置已保存", "GitHub sync settings saved"));
+        } catch (error) {
+          state.githubSync.error = error?.message || l("保存 GitHub 同步设置失败", "Unable to save GitHub sync settings");
+          throw error;
+        } finally {
+          state.githubSync.saving = false;
+          renderApp();
+        }
       } else if (kind === "password-form") {
         const values = Object.fromEntries(new FormData(form).entries());
         const mode = values.mode;

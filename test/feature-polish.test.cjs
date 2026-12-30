@@ -72,6 +72,18 @@ test("official catalog ships bundled commands and tasks with online fetch fallba
   });
   assert.equal(fallback.source, "builtin");
   assert.match(fallback.warning, /在线获取官方模板失败/);
+
+  const stalled = await getOfficialCatalog("commands", {
+    cache: false,
+    timeoutMs: 25,
+    get: () => {
+      const request = new EventEmitter();
+      request.destroy = () => {};
+      return request;
+    }
+  });
+  assert.equal(stalled.source, "builtin");
+  assert.match(stalled.warning, /超时/);
 });
 
 test("IP geolocation handles private, invalid and injected public lookups", async () => {

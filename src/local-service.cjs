@@ -25,6 +25,7 @@ const { atomicWriteFile } = require("./shared/fs-safe.cjs");
 const { redactSensitiveObject } = require("./shared/redact.cjs");
 const { remoteCommandError } = require("./shared/ssh-result.cjs");
 const { getOfficialCatalog } = require("./official-catalog.cjs");
+const githubSyncCore = require("./github-sync.cjs");
 
 function preparePrivateSocketDirectory(directory, uid) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -1156,6 +1157,7 @@ function createLocalService(options) {
   const dataFile = path.join(dataDir, "orbit-data.json");
   const keyFile = path.join(dataDir, "orbit-secret.key");
   const knownHostsFile = options.knownHostsFile || path.join(dataDir, "known-hosts");
+  const githubSyncStateFile = path.join(dataDir, "github-sync-state.json");
   const requestLog = path.join(dataDir, "orbit-requests.log");
   const debugRequests = process.env.ORBITDESK_DEBUG === "1";
   const activeComposeProjectLocks = new Set();
@@ -1200,6 +1202,23 @@ function createLocalService(options) {
   let activeDek = null;
   let pendingLegacyDek = null;
   let vaultUnlocked = true;
+  let githubSyncTimer = null;
+  let githubSyncInFlight = null;
+  const githubSyncRuntime = {
+    stateLoaded: false,
+    syncState: null,
+    lastRunAt: 0,
+    nextRunAt: 0,
+    lastError: "",
+    lastTest: null,
+    lastSummary: null
+  };
+  const CLOUD_SYNC_SECRET_FIELDS = [
+    "token",
+    "passphrase",
+    "webdavPassword",
+    "s3SecretAccessKey"
+  ];
 
   function readKeyFileRaw() {
     try {
@@ -1509,9 +1528,11 @@ function createLocalService(options) {
   function stateHasEncryptedSecrets() {
     const machines = Array.isArray(state.machines) ? state.machines : [];
     const providers = Array.isArray(state.providers) ? state.providers : [];
+    const githubSync = state.settings?.githubSync || {};
     return machines.some((machine) =>
       Boolean(machine?.authValueEnc || machine?.keyPassEnc || machine?.sudoPasswordEnc)
-    ) || providers.some((provider) => Boolean(provider?.api_key_enc));
+    ) || providers.some((provider) => Boolean(provider?.api_key_enc)) ||
+      CLOUD_SYNC_SECRET_FIELDS.some((field) => Boolean(githubSync[`${field}Enc`]));
   }
 
   function hydrateSecrets() {
@@ -1533,6 +1554,15 @@ function createLocalService(options) {
       if (!provider || typeof provider !== "object") continue;
       if (provider.api_key_enc) {
         provider.api_key = secretCodec.decrypt(provider.api_key_enc) || "";
+      }
+    }
+    const githubSync = state.settings?.githubSync;
+    if (githubSync && typeof githubSync === "object") {
+      for (const field of CLOUD_SYNC_SECRET_FIELDS) {
+        const encField = `${field}Enc`;
+        if (githubSync[encField]) {
+          githubSync[field] = secretCodec.decrypt(githubSync[encField]) || "";
+        }
       }
     }
   }
@@ -1595,9 +1625,458 @@ function createLocalService(options) {
       }
       return safeProvider;
     });
+    const githubSync = serializable.settings?.githubSync;
+    if (githubSync && typeof githubSync === "object") {
+      const safeSync = { ...githubSync };
+      for (const field of CLOUD_SYNC_SECRET_FIELDS) {
+        const encField = `${field}Enc`;
+        if (safeSync[field]) {
+          const encrypted = secretCodec?.encrypt
+            ? secretCodec.encrypt(safeSync[field])
+            : "";
+          if (encrypted) safeSync[encField] = encrypted;
+        }
+        delete safeSync[field];
+      }
+      serializable.settings.githubSync = safeSync;
+    }
     atomicWriteFile(dataFile, `${JSON.stringify(serializable, null, 2)}\n`, {
       mode: 0o600
     });
+  }
+
+  function githubSyncConfig() {
+    return githubSyncCore.normalizeGithubSyncConfig(state.settings?.githubSync || {});
+  }
+
+  function loadGithubSyncState() {
+    if (githubSyncRuntime.stateLoaded && githubSyncRuntime.syncState) {
+      return githubSyncRuntime.syncState;
+    }
+    let syncState = {
+      baseData: null,
+      lastRemoteCommit: "",
+      lastSyncedAt: 0,
+      lastResult: null
+    };
+    try {
+      const parsed = JSON.parse(fs.readFileSync(githubSyncStateFile, "utf8"));
+      if (parsed && typeof parsed.enc === "string" && parsed.enc) {
+        const decoded = secretCodec?.decrypt
+          ? secretCodec.decrypt(parsed.enc)
+          : "";
+        if (decoded) {
+          const loaded = JSON.parse(decoded);
+          if (loaded && typeof loaded === "object") {
+            syncState = {
+              baseData: loaded.baseData && typeof loaded.baseData === "object"
+                ? loaded.baseData
+                : null,
+              lastRemoteCommit: String(loaded.lastRemoteCommit || ""),
+              lastSyncedAt: Number(loaded.lastSyncedAt) > 0
+                ? Number(loaded.lastSyncedAt)
+                : 0,
+              lastResult: loaded.lastResult && typeof loaded.lastResult === "object"
+                ? loaded.lastResult
+                : null
+            };
+          }
+        }
+      }
+    } catch {}
+    githubSyncRuntime.syncState = syncState;
+    githubSyncRuntime.stateLoaded = true;
+    return syncState;
+  }
+
+  function saveGithubSyncState(syncState) {
+    const encoded = secretCodec?.encrypt
+      ? secretCodec.encrypt(JSON.stringify(syncState))
+      : "";
+    if (!encoded) {
+      throw new Error("无法加密保存 GitHub 同步基线");
+    }
+    atomicWriteFile(
+      githubSyncStateFile,
+      `${JSON.stringify({ enc: encoded })}\n`,
+      { mode: 0o600 }
+    );
+    githubSyncRuntime.syncState = syncState;
+    githubSyncRuntime.stateLoaded = true;
+  }
+
+  function clearGithubSyncState() {
+    githubSyncRuntime.syncState = {
+      baseData: null,
+      lastRemoteCommit: "",
+      lastSyncedAt: 0,
+      lastResult: null
+    };
+    githubSyncRuntime.stateLoaded = true;
+    try {
+      fs.rmSync(githubSyncStateFile, { force: true });
+    } catch {}
+  }
+
+  function githubSyncStatus() {
+    const config = githubSyncConfig();
+    return {
+      config: {
+        enabled: config.enabled,
+        provider: config.provider,
+        repo: config.repo,
+        branch: config.branch,
+        path: config.path,
+        webdavUrl: config.webdavUrl,
+        webdavUsername: config.webdavUsername,
+        s3Endpoint: config.s3Endpoint,
+        s3Region: config.s3Region,
+        s3Bucket: config.s3Bucket,
+        s3AccessKeyId: config.s3AccessKeyId,
+        mode: config.mode,
+        intervalMinutes: config.intervalMinutes,
+        scopes: { ...config.scopes },
+        deviceId: config.deviceId,
+        hasToken: Boolean(config.token || config.tokenEnc),
+        hasPassphrase: Boolean(config.passphrase || config.passphraseEnc),
+        hasWebdavPassword: Boolean(config.webdavPassword || config.webdavPasswordEnc),
+        hasS3SecretKey: Boolean(config.s3SecretAccessKey || config.s3SecretAccessKeyEnc),
+        lastSyncedAt: config.lastSyncedAt,
+        lastResult: config.lastResult
+      },
+      runtime: {
+        running: Boolean(githubSyncInFlight),
+        nextRunAt: githubSyncRuntime.nextRunAt,
+        lastRunAt: githubSyncRuntime.lastRunAt,
+        lastError: githubSyncRuntime.lastError,
+        lastTest: githubSyncRuntime.lastTest,
+        lastSummary: githubSyncRuntime.lastSummary
+      },
+      serviceRunning: !closed,
+      locked: isVaultLocked()
+    };
+  }
+
+  function githubSyncCredentialsFromInput(input, existing) {
+    const next = { ...existing };
+    const clearFieldKeys = {
+      token: "clearToken",
+      passphrase: "clearPassphrase",
+      webdavPassword: "clearWebdavPassword",
+      s3SecretAccessKey: "clearS3SecretAccessKey"
+    };
+    for (const field of CLOUD_SYNC_SECRET_FIELDS) {
+      const clearKey = clearFieldKeys[field];
+      if (input[clearKey] === true) {
+        next[field] = "";
+        next[`${field}Enc`] = "";
+      } else if (typeof input[field] === "string" &&
+          (field === "token" ? input[field].trim() : input[field])) {
+        next[field] = field === "token" ? input[field].trim() : input[field];
+        next[`${field}Enc`] = "";
+      }
+    }
+    return next;
+  }
+
+  function saveGithubSyncConfig(input = {}) {
+    const existing = githubSyncConfig();
+    const raw = input && typeof input === "object" && !Array.isArray(input)
+      ? input
+      : {};
+    const merged = {
+      ...existing,
+      ...raw,
+      scopes: raw.scopes && typeof raw.scopes === "object"
+        ? { ...existing.scopes, ...raw.scopes }
+        : existing.scopes
+    };
+    let next = githubSyncCore.normalizeGithubSyncConfig(
+      githubSyncCredentialsFromInput(raw, merged)
+    );
+    if (!next.deviceId) {
+      next.deviceId = `device-${crypto.randomBytes(6).toString("hex")}`;
+    }
+    const hasDestination = next.provider === "github"
+      ? Boolean(next.repo)
+      : next.provider === "webdav"
+        ? Boolean(next.webdavUrl)
+        : Boolean(next.s3Endpoint || next.s3Bucket);
+    if (next.enabled) {
+      next = githubSyncCore.validateGithubSyncConfig(next, { requireEnabled: true });
+    } else if (hasDestination) {
+      githubSyncCore.validateGithubSyncConfig(next, {});
+    }
+    const connectionChanged = existing.provider !== next.provider ||
+      existing.repo !== next.repo ||
+      existing.branch !== next.branch ||
+      existing.path !== next.path ||
+      existing.webdavUrl !== next.webdavUrl ||
+      existing.webdavUsername !== next.webdavUsername ||
+      existing.s3Endpoint !== next.s3Endpoint ||
+      existing.s3Region !== next.s3Region ||
+      existing.s3Bucket !== next.s3Bucket ||
+      existing.s3AccessKeyId !== next.s3AccessKeyId;
+    const savedSync = { ...next };
+    for (const field of CLOUD_SYNC_SECRET_FIELDS) {
+      savedSync[`${field}Enc`] = savedSync[field]
+        ? ""
+        : (savedSync[`${field}Enc`] || "");
+    }
+    state.settings = {
+      ...(state.settings || {}),
+      githubSync: savedSync
+    };
+    if (connectionChanged) clearGithubSyncState();
+    persist();
+    scheduleGithubSync();
+    return githubSyncStatus();
+  }
+
+  function githubSyncClientOptions(inputConfig, input = {}, validationOptions = {}) {
+    const credentials = githubSyncCredentialsFromInput(input, inputConfig);
+    const config = githubSyncCore.normalizeGithubSyncConfig({
+      ...inputConfig,
+      ...input,
+      ...credentials,
+      scopes: input.scopes && typeof input.scopes === "object"
+        ? { ...inputConfig.scopes, ...input.scopes }
+        : inputConfig.scopes
+    });
+    githubSyncCore.validateGithubSyncConfig(config, {
+      requireEnabled: false,
+      requireCredentials: true,
+      requirePassphrase: validationOptions.requirePassphrase !== false
+    });
+    return config;
+  }
+
+  function stopGithubSyncScheduler() {
+    if (githubSyncTimer) {
+      clearTimeout(githubSyncTimer);
+      githubSyncTimer = null;
+    }
+    githubSyncRuntime.nextRunAt = 0;
+  }
+
+  function scheduleGithubSync() {
+    stopGithubSyncScheduler();
+    if (closed) return;
+    const config = githubSyncConfig();
+    const hasSecret = config.provider === "webdav"
+      ? Boolean(config.webdavPassword)
+      : config.provider === "s3"
+        ? Boolean(config.s3SecretAccessKey)
+        : Boolean(config.token);
+    if (!config.enabled || isVaultLocked() || !hasSecret || !config.passphrase) {
+      return;
+    }
+    const delayMs = config.intervalMinutes * 60 * 1000;
+    githubSyncRuntime.nextRunAt = Date.now() + delayMs;
+    githubSyncTimer = setTimeout(() => {
+      githubSyncTimer = null;
+      if (closed || isVaultLocked()) return;
+      runGithubSync({ automatic: true })
+        .catch(() => {})
+        .finally(() => {
+          if (!closed) scheduleGithubSync();
+        });
+    }, delayMs);
+    if (typeof githubSyncTimer.unref === "function") githubSyncTimer.unref();
+  }
+
+  async function testGithubSync(input = {}) {
+    if (isVaultLocked()) {
+      throw new Error("工作区已锁定，解锁后才能测试 GitHub 同步");
+    }
+    const config = githubSyncClientOptions(githubSyncConfig(), input, {
+      requirePassphrase: false
+    });
+    const client = githubSyncCore.createSyncClient(config, {
+      fetchImpl: options.githubSyncFetch,
+      apiBase: options.githubSyncApiBase
+    });
+    const result = await client.testConnection();
+    githubSyncRuntime.lastTest = { ...result, at: Date.now() };
+    return result;
+  }
+
+  function githubSyncCommitMessage(action) {
+    const host = String(os.hostname() || "device").slice(0, 60);
+    const timestamp = new Date().toISOString();
+    return `OrbitDesk ${action}: ${host} ${timestamp}`;
+  }
+
+  async function runGithubSync(trigger = {}) {
+    if (closed) throw new Error("本地服务已关闭");
+    if (isVaultLocked()) {
+      throw new Error("工作区已锁定，解锁后才能同步 GitHub");
+    }
+    if (githubSyncInFlight) return githubSyncInFlight;
+    const config = githubSyncClientOptions(githubSyncConfig());
+    const client = githubSyncCore.createSyncClient(config, {
+      fetchImpl: options.githubSyncFetch,
+      apiBase: options.githubSyncApiBase
+    });
+    const task = (async () => {
+      const syncState = loadGithubSyncState();
+      const localPayload = githubSyncCore.extractSyncPayload(state, config);
+      const remote = await client.readFile();
+      let remotePayload = null;
+      if (remote.exists) {
+        let envelope;
+        try {
+          envelope = JSON.parse(remote.content);
+        } catch {
+          throw new Error("远端 GitHub 同步文件不是有效 JSON");
+        }
+        remotePayload = githubSyncCore.decryptSyncPayload(
+          envelope,
+          config.passphrase
+        );
+      }
+      let mergedData;
+      let uploaded = false;
+      let applied = false;
+      let conflicts = 0;
+      let remoteCommit = remote.commitSha || "";
+      if (config.mode === "pull") {
+        if (!remotePayload) {
+          throw new Error("远端同步文件不存在，请先在双向同步模式上传一次");
+        }
+        mergedData = githubSyncCore.selectSyncData(remotePayload.data, config);
+        applied = githubSyncCore.applySyncPayload(
+          state,
+          { data: mergedData },
+          config
+        );
+      } else if (!remotePayload) {
+        mergedData = localPayload.data;
+        const envelope = githubSyncCore.encryptSyncPayload({
+          format: githubSyncCore.PAYLOAD_FORMAT,
+          version: githubSyncCore.PAYLOAD_VERSION,
+          generatedAt: Date.now(),
+          scopes: { ...config.scopes },
+          data: mergedData
+        }, config.passphrase);
+        const written = await client.writeFile(
+          JSON.stringify(envelope),
+          githubSyncCommitMessage("initial sync"),
+          remote
+        );
+        remoteCommit = written.commitSha;
+        uploaded = true;
+      } else {
+        const baseData = syncState.baseData || {};
+        const remoteData = githubSyncCore.selectSyncData(remotePayload.data, config);
+        const merged = githubSyncCore.mergeSyncPayload(
+          baseData,
+          localPayload.data,
+          remoteData,
+          config
+        );
+        mergedData = merged.data;
+        conflicts = merged.conflicts;
+        applied = githubSyncCore.applySyncPayload(
+          state,
+          { data: mergedData },
+          config
+        );
+        const remoteChanged = !githubSyncCore.deepEqual(mergedData, remoteData);
+        if (remoteChanged) {
+          const writeMerged = async (head, data) => {
+            const envelope = githubSyncCore.encryptSyncPayload({
+              format: githubSyncCore.PAYLOAD_FORMAT,
+              version: githubSyncCore.PAYLOAD_VERSION,
+              generatedAt: Date.now(),
+              scopes: { ...config.scopes },
+              data
+            }, config.passphrase);
+            const written = await client.writeFile(
+              JSON.stringify(envelope),
+              githubSyncCommitMessage("sync"),
+              head
+            );
+            remoteCommit = written.commitSha;
+            uploaded = true;
+          };
+          try {
+            await writeMerged(remote, mergedData);
+          } catch (error) {
+            if (error?.code !== "SYNC_CONFLICT" || trigger.automatic) throw error;
+            const latest = await client.readFile();
+            if (!latest.exists) throw error;
+            const latestPayload = githubSyncCore.decryptSyncPayload(
+              JSON.parse(latest.content),
+              config.passphrase
+            );
+            const latestRemote = githubSyncCore.selectSyncData(
+              latestPayload.data,
+              config
+            );
+            const retryMerge = githubSyncCore.mergeSyncPayload(
+              baseData,
+              githubSyncCore.extractSyncPayload(state, config).data,
+              latestRemote,
+              config
+            );
+            mergedData = retryMerge.data;
+            conflicts += retryMerge.conflicts;
+            applied = githubSyncCore.applySyncPayload(
+              state,
+              { data: mergedData },
+              config
+            ) || applied;
+            if (!githubSyncCore.deepEqual(mergedData, latestRemote)) {
+              await writeMerged(latest, mergedData);
+            } else {
+              remoteCommit = latest.commitSha || remoteCommit;
+            }
+          }
+        }
+      }
+      const finishedAt = Date.now();
+      const summary = {
+        mode: config.mode,
+        uploaded,
+        applied: Boolean(applied),
+        conflicts,
+        remoteCommit,
+        scopes: { ...config.scopes },
+        finishedAt
+      };
+      const latestConfig = githubSyncConfig();
+      state.settings = {
+        ...(state.settings || {}),
+        githubSync: {
+          ...latestConfig,
+          lastSyncedAt: finishedAt,
+          lastResult: summary
+        }
+      };
+      persist();
+      saveGithubSyncState({
+        baseData: mergedData,
+        lastRemoteCommit: remoteCommit,
+        lastSyncedAt: finishedAt,
+        lastResult: summary
+      });
+      githubSyncRuntime.lastRunAt = finishedAt;
+      githubSyncRuntime.lastError = "";
+      githubSyncRuntime.lastSummary = summary;
+      return summary;
+    })();
+    githubSyncInFlight = task;
+    try {
+      return await task;
+    } catch (error) {
+      githubSyncRuntime.lastRunAt = Date.now();
+      githubSyncRuntime.lastError = error?.message || String(error);
+      throw error;
+    } finally {
+      githubSyncInFlight = null;
+      scheduleGithubSync();
+    }
   }
 
   function transferNow() {
@@ -9265,6 +9744,7 @@ function createLocalService(options) {
         state.passwordHash = hashPasswordScrypt(nextPassword);
         resetPasswordRateLimit();
         persist();
+        scheduleGithubSync();
         return response({ encrypted: true, open: true, locked: false });
       }
       const dataKey = wasProtected
@@ -9296,6 +9776,7 @@ function createLocalService(options) {
       hydrateSecrets();
       removeKeyFile();
       resetPasswordRateLimit();
+      scheduleGithubSync();
       return response({ encrypted: true, open: true, locked: false });
     }
 
@@ -9311,6 +9792,7 @@ function createLocalService(options) {
         delete state.vault;
         resetPasswordRateLimit();
         persist();
+        scheduleGithubSync();
         return response({ encrypted: false, open: true, locked: false });
       }
       let dataKey = null;
@@ -9349,6 +9831,7 @@ function createLocalService(options) {
       }
       hydrateSecrets();
       resetPasswordRateLimit();
+      scheduleGithubSync();
       return response({ encrypted: false, open: true, locked: false });
     }
 
@@ -9403,6 +9886,7 @@ function createLocalService(options) {
       }
       hydrateSecrets();
       resetPasswordRateLimit();
+      scheduleGithubSync();
       return response({ open: true, locked: false });
     }
 
@@ -9421,6 +9905,7 @@ function createLocalService(options) {
       vaultUnlocked = true;
       resetPasswordRateLimit();
       persist();
+      scheduleGithubSync();
       return response({ reset: true });
     }
 
@@ -11568,6 +12053,40 @@ function createLocalService(options) {
     return null;
   }
 
+  async function handleGithubSync(url, body) {
+    if (url === "/api/github_sync/status") {
+      return response(githubSyncStatus());
+    }
+    if (url === "/api/github_sync/save") {
+      try {
+        return response(saveGithubSyncConfig(body));
+      } catch (error) {
+        return response(null, 400, error?.message || "保存 GitHub 同步设置失败");
+      }
+    }
+    if (url === "/api/github_sync/test") {
+      try {
+        const result = await testGithubSync(body);
+        return response({ ...result, status: githubSyncStatus() });
+      } catch (error) {
+        return response(null, 400, error?.message || "GitHub 连接测试失败");
+      }
+    }
+    if (url === "/api/github_sync/run") {
+      try {
+        const result = await runGithubSync({ automatic: false });
+        return response({ result, status: githubSyncStatus() });
+      } catch (error) {
+        return response(null, 400, error?.message || "GitHub 同步失败");
+      }
+    }
+    if (url === "/api/github_sync/reset") {
+      clearGithubSyncState();
+      return response(githubSyncStatus());
+    }
+    return null;
+  }
+
   async function handleRoute(url, body) {
     const groupResult = url.startsWith("/group/") ? handleGroup(url, body) : null;
     if (groupResult) return groupResult;
@@ -11585,7 +12104,14 @@ function createLocalService(options) {
     }
 
     if (url === "/settings/get") {
-      return response(clone(state.settings));
+      const settings = clone(state.settings);
+      if (settings.githubSync && typeof settings.githubSync === "object") {
+        for (const field of CLOUD_SYNC_SECRET_FIELDS) {
+          delete settings.githubSync[field];
+          delete settings.githubSync[`${field}Enc`];
+        }
+      }
+      return response(settings);
     }
 
     const dataResult = url.startsWith("/data/") || url.startsWith("/orbit/desktop/")
@@ -11599,6 +12125,11 @@ function createLocalService(options) {
         cache: body.refresh !== true
       });
       return response(result);
+    }
+
+    if (url.startsWith("/api/github_sync/")) {
+      const syncResult = await handleGithubSync(url, body);
+      if (syncResult) return syncResult;
     }
 
     const commandResult = handleCommand(url, body);
@@ -11930,6 +12461,7 @@ function createLocalService(options) {
         privateControlSocket: privateToolSocket
       };
       startComposeScheduleScheduler();
+      scheduleGithubSync();
       startChunkUploadCleanupTimer();
       startTransferPartialCleanupTimer();
       let closePromise = null;
@@ -11959,6 +12491,7 @@ function createLocalService(options) {
         closed = true;
         activeDownloadProgress.clear();
         stopComposeScheduleScheduler();
+        stopGithubSyncScheduler();
         stopChunkUploadCleanupTimer();
         stopTransferPartialCleanupTimer();
         for (const control of taskControls.values()) {

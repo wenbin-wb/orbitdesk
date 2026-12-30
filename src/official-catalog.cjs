@@ -69,14 +69,22 @@ function fetchOnlineCatalog(kind, options = {}) {
   const url = `${options.baseUrl || REPO_RAW_BASE}/${file}`;
   return new Promise((resolve, reject) => {
     let settled = false;
+    let timer = null;
+    const timeoutMs = Number(options.timeoutMs) > 0
+      ? Number(options.timeoutMs)
+      : FETCH_TIMEOUT_MS;
     const finish = (callback, value) => {
       if (settled) return;
       settled = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       callback(value);
     };
     const getter = typeof options.get === "function" ? options.get : https.get;
     const request = getter(url, {
-      timeout: Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : FETCH_TIMEOUT_MS,
+      timeout: timeoutMs,
       headers: { "User-Agent": "OrbitDesk-OfficialCatalog" }
     }, (response) => {
       if (Number(response.statusCode) !== 200) {
@@ -110,6 +118,13 @@ function fetchOnlineCatalog(kind, options = {}) {
       finish(reject, new Error("官方模板请求超时"));
     });
     request.on("error", (error) => finish(reject, error));
+    timer = setTimeout(() => {
+      try {
+        request.destroy?.();
+      } catch {}
+      finish(reject, new Error("官方模板请求超时"));
+    }, timeoutMs);
+    if (typeof timer.unref === "function") timer.unref();
   });
 }
 

@@ -120,3 +120,29 @@ test("fleet cards keep a clear action hierarchy without empty note rows", () => 
   assert.match(stylesSource, /\.server-utility-row\s*\{[^}]*grid-template-columns:\s*repeat\(3/);
   assert.match(stylesSource, /\.server-card-actions\s*\{[^}]*margin-top:\s*auto/);
 });
+
+test("GitHub cloud sync settings expose modes, interval, scopes and actions", () => {
+  assert.match(appSource, /function renderGithubSyncSettings\(/);
+  assert.match(appSource, /data-form="github-sync-settings"/);
+  assert.match(appSource, /data-action="github-sync-test"/);
+  assert.match(appSource, /data-action="github-sync-now"/);
+  assert.match(appSource, /data-action="github-sync-reset"/);
+  assert.match(appSource, /name="intervalMinutes"/);
+  assert.match(appSource, /value="pull"/);
+  assert.match(appSource, /name="provider"/);
+  assert.match(appSource, /name="webdavUrl"/);
+  assert.match(appSource, /name="webdavPassword"/);
+  assert.match(appSource, /name="s3Endpoint"/);
+  assert.match(appSource, /name="s3Bucket"/);
+  assert.match(appSource, /name="s3SecretAccessKey"/);
+  assert.match(appSource, /data-sync-provider-panel/);
+  assert.match(appSource, /name="scope_\$\{scope\.key\}"/);
+  assert.match(appSource, /key: "aiProviders"/);
+  assert.match(appSource, /key: "aiKnowledge"/);
+  assert.match(appSource, /key: "credentials"/);
+  assert.match(appSource, /\/api\/github_sync\/save/);
+  assert.match(appSource, /\/api\/github_sync\/run/);
+  assert.match(stylesSource, /\.github-sync-grid\s*\{/);
+  assert.match(stylesSource, /\.github-sync-scope-grid\s*\{/);
+  assert.match(stylesSource, /\.github-sync-provider-panel\[hidden\]\s*\{/);
+});

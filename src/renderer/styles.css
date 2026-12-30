@@ -2838,6 +2838,283 @@ textarea:focus-visible {
   font-size: 10px;
 }
 
+.github-sync-settings-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.github-sync-settings-card::after {
+  content: "";
+  position: absolute;
+  top: -100px;
+  right: -60px;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(45, 212, 191, 0.11), transparent 68%);
+}
+
+.github-sync-form,
+.github-sync-status-panel {
+  position: relative;
+  z-index: 1;
+}
+
+.github-sync-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.github-sync-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 16px;
+}
+
+.github-sync-column {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: rgba(7, 18, 33, 0.36);
+}
+
+.github-sync-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 11px;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 680;
+}
+
+.github-sync-section-title .chip {
+  margin-left: auto;
+}
+
+.github-sync-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.github-sync-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.github-sync-field.is-wide {
+  grid-column: 1 / -1;
+}
+
+.github-sync-provider-panel {
+  display: contents;
+}
+
+.github-sync-provider-panel[hidden] {
+  display: none;
+}
+
+.github-sync-field > span {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 560;
+}
+
+.github-sync-field .field {
+  width: 100%;
+  min-width: 0;
+}
+
+.github-sync-hint {
+  margin: 10px 0 0;
+  line-height: 1.65;
+}
+
+.github-sync-enable {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.github-sync-scope-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.github-sync-scope {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.github-sync-scope:hover {
+  border-color: rgba(45, 212, 191, 0.24);
+  background: rgba(45, 212, 191, 0.04);
+}
+
+.github-sync-scope.is-danger {
+  border-color: rgba(251, 191, 36, 0.17);
+  background: rgba(251, 191, 36, 0.035);
+}
+
+.github-sync-scope input {
+  margin-top: 2px;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+
+.github-sync-scope-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.github-sync-scope.is-danger .github-sync-scope-icon {
+  color: var(--accent-3);
+  background: var(--warning-soft);
+}
+
+.github-sync-scope-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.github-sync-scope-copy strong {
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.github-sync-scope-copy small {
+  color: var(--muted);
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.github-sync-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.github-sync-actions-note {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.github-sync-status-panel {
+  margin-top: 14px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: rgba(7, 18, 33, 0.32);
+}
+
+.github-sync-status-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 11px;
+}
+
+.github-sync-status-head > div {
+  min-width: 0;
+}
+
+.github-sync-status-head strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 670;
+}
+
+.github-sync-status-head small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.github-sync-status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.github-sync-status-grid > div {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.1);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.022);
+}
+
+.github-sync-status-grid span {
+  display: block;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.github-sync-status-grid strong {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.github-sync-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(251, 113, 133, 0.24);
+  border-radius: 9px;
+  color: #ffc0ca;
+  background: rgba(251, 113, 133, 0.07);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.github-sync-alert.is-warning {
+  border-color: rgba(251, 191, 36, 0.22);
+  color: #f4d58b;
+  background: rgba(251, 191, 36, 0.06);
+}
+
+.github-sync-alert span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .backup-settings-card {
   position: relative;
   overflow: hidden;
@@ -4103,6 +4380,14 @@ textarea.field {
     grid-template-columns: 1fr;
   }
 
+  .github-sync-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .github-sync-status-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .advanced-card.is-wide,
   .settings-card.is-wide {
     grid-column: auto;
@@ -4179,6 +4464,11 @@ textarea.field {
   .command-grid,
   .tool-grid,
   .entity-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .github-sync-fields,
+  .github-sync-scope-grid {
     grid-template-columns: 1fr;
   }
 
