@@ -112,6 +112,8 @@ test("fleet disk metrics expose hover and click details for multiple mounts", ()
 test("fleet cards keep a clear action hierarchy without empty note rows", () => {
   assert.match(appSource, /class="server-card-actions"/);
   assert.match(appSource, /class="server-utility-row"/);
+  assert.match(appSource, /class="server-address-host"/);
+  assert.match(appSource, /class="server-address-user"/);
   assert.doesNotMatch(appSource, /尚未添加备注/);
   assert.match(stylesSource, /\.server-launch-row\s*\{[^}]*grid-template-columns:\s*repeat\(2/);
   assert.match(stylesSource, /\.server-utility-row\s*\{[^}]*grid-template-columns:\s*repeat\(3/);

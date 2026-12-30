@@ -1300,7 +1300,10 @@
             <h3 class="server-name">${escapeHtml(machine.name || l("未命名节点", "Unnamed node"))}</h3>
             ${machine.isTop ? `<span class="chip chip-warning">${icon("pin", 10)} ${l("置顶", "Pinned")}</span>` : ""}
           </div>
-          <div class="server-address">${escapeHtml(machineAddress(machine))} · ${escapeHtml(userName)}</div>
+          <div class="server-address">
+            <span class="server-address-host">${escapeHtml(machineAddress(machine))}</span>
+            <span class="server-address-user" title="${attr(l(`SSH 用户：${userName}`, `SSH user: ${userName}`))}">${escapeHtml(userName)}</span>
+          </div>
         </div>
         <div class="server-head-actions">
           <button class="btn btn-ghost btn-icon btn-sm" data-action="pin-machine" data-id="${attr(machine.id)}" title="${l("置顶/取消置顶", "Pin or unpin")}" aria-label="${l("置顶/取消置顶", "Pin or unpin")}">${icon("pin", 15)}</button>
