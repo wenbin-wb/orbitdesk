@@ -124,7 +124,6 @@ function fetchOnlineCatalog(kind, options = {}) {
       } catch {}
       finish(reject, new Error("官方模板请求超时"));
     }, timeoutMs);
-    if (typeof timer.unref === "function") timer.unref();
   });
 }
 

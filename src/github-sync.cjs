@@ -933,7 +933,6 @@ function createGithubClient(options = {}) {
   async function request(method, route, body) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    if (typeof timer.unref === "function") timer.unref();
     try {
       const response = await fetchImpl(`${apiBase}${route}`, {
         method,
@@ -1140,7 +1139,6 @@ function createWebdavClient(options = {}) {
   async function request(method, url, headers = {}, body) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    if (typeof timer.unref === "function") timer.unref();
     try {
       const response = await fetchImpl(url, {
         method,
@@ -1378,7 +1376,6 @@ function createS3Client(options = {}) {
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
-    if (typeof timer.unref === "function") timer.unref();
     try {
       const response = await fetchImpl(url.toString(), {
         method,
