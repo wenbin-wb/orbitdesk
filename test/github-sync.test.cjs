@@ -11,6 +11,7 @@ const {
   extractSyncPayload,
   mergeSyncPayload,
   applySyncPayload,
+  ensureProviderSyncIds,
   createGithubClient,
   createSyncClient,
   deepEqual
@@ -312,6 +313,7 @@ test("applying remote machines preserves runtime state and local credentials by 
   const config = syncConfig();
   const payload = extractSyncPayload(state, config);
   payload.data.machines[0].name = "远端改名";
+  payload.data.machines[0].authValue = "remote-secret-not-included";
   payload.data.machines.push({
     id: "machine-2",
     name: "新节点",
@@ -337,6 +339,101 @@ test("applying remote machines preserves runtime state and local credentials by 
   const updated = state.machines.find((machine) => machine.id === "machine-1");
   assert.equal(updated.authValue, "remote-password");
   assert.equal(updated.authValueEnc, undefined);
+});
+
+test("provider sync uses stable identity without leaking local API keys across id collisions", () => {
+  const providerOnly = syncConfig({
+    scopes: {
+      machines: false,
+      commands: false,
+      tasks: false,
+      aiProviders: true,
+      aiKnowledge: false,
+      settings: false,
+      credentials: false
+    }
+  });
+  const state = {
+    ...createSampleState(),
+    providers: [{
+      id: 1,
+      name: "Local Provider",
+      provider: "openai",
+      endpoint: "https://local.example/v1",
+      api_key: "local-secret-key",
+      created_at: "2026-01-01T00:00:00.000Z"
+    }]
+  };
+  const remotePayload = {
+    data: {
+      providers: [{
+        id: 1,
+        name: "Remote Provider",
+        provider: "anthropic",
+        endpoint: "https://remote.example/v1",
+        api_key: "remote-secret-not-included",
+        created_at: "2026-01-02T00:00:00.000Z"
+      }]
+    }
+  };
+  applySyncPayload(state, remotePayload, providerOnly);
+  assert.equal(state.providers.length, 1);
+  assert.equal(state.providers[0].name, "Remote Provider");
+  assert.notEqual(state.providers[0].id, 1);
+  assert.equal(state.providers[0].api_key, undefined);
+
+  const localDevice = {
+    ...createSampleState(),
+    providers: [{
+      id: 1,
+      name: "Local Added",
+      provider: "openai",
+      endpoint: "https://local.example/v1",
+      created_at: "2026-01-01T00:00:00.000Z"
+    }]
+  };
+  const remoteDevice = {
+    ...createSampleState(),
+    providers: [{
+      id: 1,
+      name: "Remote Added",
+      provider: "anthropic",
+      endpoint: "https://remote.example/v1",
+      created_at: "2026-01-02T00:00:00.000Z"
+    }]
+  };
+  const localData = extractSyncPayload(localDevice, providerOnly).data;
+  const remoteData = extractSyncPayload(remoteDevice, providerOnly).data;
+  const merged = mergeSyncPayload({}, localData, remoteData, providerOnly);
+  assert.equal(merged.data.providers.length, 2);
+  assert.deepEqual(
+    merged.data.providers.map((provider) => provider.name).sort(),
+    ["Local Added", "Remote Added"]
+  );
+  const appliedState = { ...localDevice, providers: [] };
+  applySyncPayload(appliedState, { data: merged.data }, providerOnly);
+  assert.equal(appliedState.providers.length, 2);
+  assert.equal(new Set(appliedState.providers.map((provider) => String(provider.id))).size, 2);
+  assert.equal(
+    new Set(appliedState.providers.map((provider) => provider.syncId)).size,
+    2
+  );
+
+  const stableState = {
+    providers: [{
+      id: 1,
+      name: "Before Rename",
+      provider: "openai",
+      endpoint: "https://stable.example/v1",
+      created_at: "2026-01-03T00:00:00.000Z"
+    }]
+  };
+  assert.equal(ensureProviderSyncIds(stableState), true);
+  const syncId = stableState.providers[0].syncId;
+  assert.ok(syncId);
+  stableState.providers[0].name = "After Rename";
+  assert.equal(ensureProviderSyncIds(stableState), false);
+  assert.equal(stableState.providers[0].syncId, syncId);
 });
 
 test("GitHub client reads and writes files through the Git Data API", async () => {
@@ -537,6 +634,95 @@ test("local service encrypts WebDAV credentials and validates provider config", 
   assert.equal(persisted.includes("dav-secret-password"), false);
   assert.equal(persisted.includes("sync-pass-123"), false);
   assert.match(persisted, /webdavPasswordEnc/);
+});
+
+test("WebDAV sync configuration survives service restart and uploads encrypted data", async (context) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbitdesk-webdav-sync-"));
+  context.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  let file = null;
+  let etag = "";
+  let version = 0;
+  const fetchImpl = async (_url, init = {}) => {
+    const method = init.method || "GET";
+    if (method === "PROPFIND") return new Response("<multistatus/>", { status: 207 });
+    if (method === "MKCOL") return new Response("", { status: 201 });
+    if (method === "GET") {
+      if (file === null) return new Response("not found", { status: 404 });
+      return new Response(file, { status: 200, headers: { etag } });
+    }
+    if (method === "PUT") {
+      file = String(init.body || "");
+      etag = `"v${++version}"`;
+      return new Response("", { status: 201, headers: { etag } });
+    }
+    return new Response("", { status: 405 });
+  };
+  async function startService() {
+    const service = createLocalService({
+      dataDir,
+      githubSyncFetch: fetchImpl,
+      githubSyncApiBase: "https://api.github.test",
+      composeScheduler: { autoStart: false }
+    });
+    const ports = await service.start(0);
+    return { service, ports };
+  }
+  async function api(ports, route, body = {}) {
+    const response = await fetch(`http://127.0.0.1:${ports.gmPort}${route}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Orbit-Token": ports.accessToken
+      },
+      body: JSON.stringify(body)
+    });
+    return response.json();
+  }
+
+  let instance = await startService();
+  await api(instance.ports, "/cmd/add", {
+    name: "重启后的命令",
+    type: "1",
+    content: "uname -a",
+    intro: "persisted"
+  });
+  const saved = await api(instance.ports, "/api/github_sync/save", {
+    enabled: true,
+    provider: "webdav",
+    webdavUrl: "https://dav.example.test/remote.php/dav/files/alice/",
+    webdavUsername: "alice",
+    webdavPassword: "dav-password-123",
+    passphrase: "sync-pass-123",
+    intervalMinutes: 30,
+    mode: "bidirectional",
+    path: "orbitdesk/workspace-sync.json",
+    scopes: {
+      machines: true,
+      commands: true,
+      tasks: true,
+      aiProviders: true,
+      aiKnowledge: true,
+      settings: false,
+      credentials: false
+    }
+  });
+  assert.equal(saved.code, 200, saved.msg);
+  await instance.ports.close();
+
+  instance = await startService();
+  context.after(() => instance.ports.close());
+  const status = await api(instance.ports, "/api/github_sync/status");
+  assert.equal(status.data.config.provider, "webdav");
+  assert.equal(status.data.config.hasWebdavPassword, true);
+  assert.equal(status.data.config.hasPassphrase, true);
+  const run = await api(instance.ports, "/api/github_sync/run");
+  assert.equal(run.code, 200, run.msg);
+  assert.equal(run.data.result.uploaded, true);
+  assert.ok(file);
+  assert.match(file, /"format":"orbitdesk-github-sync"/);
+  assert.equal(file.includes("重启后的命令"), false);
+  assert.equal(file.includes("uname -a"), false);
+  assert.equal(file.includes("dav-password-123"), false);
 });
 
 test("local service GitHub sync supports bidirectional upload and pull-only follow", async (context) => {

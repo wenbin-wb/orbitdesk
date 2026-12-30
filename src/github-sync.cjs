@@ -240,14 +240,20 @@ function validateGithubSyncConfig(config, options = {}) {
       throw syncError("INVALID_SYNC_BRANCH", "GitHub 分支名称格式无效");
     }
   } else if (normalized.provider === "webdav") {
-    validateHttpUrl(normalized.webdavUrl, "WebDAV 地址");
+    const webdavUrl = validateHttpUrl(normalized.webdavUrl, "WebDAV 地址");
+    if (webdavUrl.search || webdavUrl.hash) {
+      throw syncError("INVALID_SYNC_URL", "WebDAV 地址不能包含查询参数或锚点");
+    }
     if (!normalized.webdavUsername ||
         normalized.webdavUsername.length > 200 ||
         /[\u0000-\u001f\u007f]/.test(normalized.webdavUsername)) {
       throw syncError("INVALID_WEBDAV_USERNAME", "WebDAV 用户名无效");
     }
   } else if (normalized.provider === "s3") {
-    validateHttpUrl(normalized.s3Endpoint, "S3 Endpoint");
+    const s3Endpoint = validateHttpUrl(normalized.s3Endpoint, "S3 Endpoint");
+    if (s3Endpoint.search || s3Endpoint.hash) {
+      throw syncError("INVALID_SYNC_URL", "S3 Endpoint 不能包含查询参数或锚点");
+    }
     if (!S3_REGION_PATTERN.test(normalized.s3Region)) {
       throw syncError("INVALID_S3_REGION", "S3 区域格式无效");
     }
@@ -382,6 +388,8 @@ function sanitizeMachine(machine, includeCredentials) {
 
 function sanitizeProvider(provider, includeCredentials) {
   const out = clone(provider || {});
+  const syncId = providerSyncKey(out);
+  if (syncId) out.syncId = syncId;
   delete out.apiKey;
   if (includeCredentials) {
     delete out.api_key_enc;
@@ -390,6 +398,38 @@ function sanitizeProvider(provider, includeCredentials) {
     delete out.api_key_enc;
   }
   return out;
+}
+
+function providerSyncKey(provider) {
+  if (!isPlainObject(provider)) return "";
+  if (provider.syncId) return String(provider.syncId).slice(0, 100);
+  const parts = [
+    provider.provider,
+    provider.endpoint,
+    provider.name,
+    provider.created_at
+  ].map((value) => String(value ?? "").trim());
+  if (!parts.some(Boolean)) return "";
+  const digest = crypto
+    .createHash("sha256")
+    .update(parts.join("\u0000"), "utf8")
+    .digest("hex")
+    .slice(0, 24);
+  return `provider-${digest}`;
+}
+
+function ensureProviderSyncIds(state) {
+  if (!state || !Array.isArray(state.providers)) return false;
+  let changed = false;
+  for (const provider of state.providers) {
+    if (!isPlainObject(provider)) continue;
+    const syncId = providerSyncKey(provider);
+    if (syncId && provider.syncId !== syncId) {
+      provider.syncId = syncId;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function selectedFields(config) {
@@ -432,17 +472,29 @@ function extractSyncPayload(state, config = {}) {
 
 function selectSyncData(dataInput, config = {}) {
   const source = isPlainObject(dataInput) ? dataInput : {};
+  const scopes = normalizeScopes(config.scopes);
+  const includeCredentials = scopes.credentials === true;
   const data = {};
   for (const field of selectedFields(config)) {
     if (Object.prototype.hasOwnProperty.call(source, field)) {
-      data[field] = clone(source[field]);
+      if (field === "machines" && Array.isArray(source[field])) {
+        data[field] = source[field].map((machine) =>
+          sanitizeMachine(machine, includeCredentials)
+        );
+      } else if (field === "providers" && Array.isArray(source[field])) {
+        data[field] = source[field].map((provider) =>
+          sanitizeProvider(provider, includeCredentials)
+        );
+      } else {
+        data[field] = clone(source[field]);
+      }
     }
   }
   return data;
 }
 
 function entityKeyField(arrays) {
-  const candidates = ["id", "model_id", "key"];
+  const candidates = ["syncId", "id", "model_id", "key"];
   for (const candidate of candidates) {
     let sawObject = false;
     let valid = true;
@@ -690,18 +742,21 @@ function reconcileMachines(localMachines, remoteMachines, includeCredentials) {
       delete next.keyPassEnc;
       delete next.sudoPasswordEnc;
       delete next.password;
-    } else if (local) {
-      for (const key of MACHINE_SECRET_FIELDS) {
-        if (Object.prototype.hasOwnProperty.call(local, key)) next[key] = local[key];
-      }
     } else {
-      next.authValue = "";
-      next.keyPass = "";
-      next.sudoPassword = "";
-      delete next.authValueEnc;
-      delete next.keyPassEnc;
-      delete next.sudoPasswordEnc;
-      delete next.password;
+      for (const key of MACHINE_SECRET_FIELDS) delete next[key];
+      if (local) {
+        for (const key of MACHINE_SECRET_FIELDS) {
+          if (Object.prototype.hasOwnProperty.call(local, key)) next[key] = local[key];
+        }
+      } else {
+        next.authValue = "";
+        next.keyPass = "";
+        next.sudoPassword = "";
+        delete next.authValueEnc;
+        delete next.keyPassEnc;
+        delete next.sudoPasswordEnc;
+        delete next.password;
+      }
     }
     if (!local || connectionChanged(local, next)) {
       for (const key of MACHINE_RUNTIME_FIELDS) delete next[key];
@@ -720,30 +775,71 @@ function reconcileMachines(localMachines, remoteMachines, includeCredentials) {
 }
 
 function reconcileProviders(localProviders, remoteProviders, includeCredentials) {
-  const localMap = new Map(
-    (Array.isArray(localProviders) ? localProviders : [])
-      .filter((provider) => provider && provider.id !== undefined)
-      .map((provider) => [String(provider.id), provider])
-  );
+  const localList = (Array.isArray(localProviders) ? localProviders : [])
+    .filter((provider) => provider && typeof provider === "object");
+  const localBySyncId = new Map();
+  const localById = new Map();
+  let maxId = 0;
+  for (const provider of localList) {
+    const syncId = providerSyncKey(provider);
+    if (syncId) localBySyncId.set(syncId, provider);
+    if (provider.id !== undefined && provider.id !== null && provider.id !== "") {
+      localById.set(String(provider.id), provider);
+      const numeric = Number(provider.id);
+      if (Number.isFinite(numeric) && numeric > maxId) maxId = numeric;
+    }
+  }
+  const assignedIds = new Set();
+  const allocateId = () => {
+    do {
+      maxId += 1;
+    } while (assignedIds.has(String(maxId)) || localById.has(String(maxId)));
+    return maxId;
+  };
   return (Array.isArray(remoteProviders) ? remoteProviders : []).map((remoteProvider) => {
     const remote = clone(remoteProvider || {});
-    const local = localMap.get(String(remote.id));
-    const next = { ...(local || {}), ...remote };
+    const remoteSyncId = providerSyncKey(remote);
+    if (remoteSyncId) remote.syncId = remoteSyncId;
+    let local = remoteSyncId ? localBySyncId.get(remoteSyncId) : null;
+    if (!local && remote.id !== undefined && remote.id !== null && remote.id !== "") {
+      const candidate = localById.get(String(remote.id));
+      if (candidate &&
+          String(candidate.provider || "") === String(remote.provider || "") &&
+          String(candidate.endpoint || "") === String(remote.endpoint || "")) {
+        local = candidate;
+      }
+    }
+    let nextId = local?.id ?? remote.id;
+    if (nextId === undefined ||
+        nextId === null ||
+        nextId === "" ||
+        assignedIds.has(String(nextId)) ||
+        (!local && localById.has(String(nextId)))) {
+      nextId = allocateId();
+    }
+    assignedIds.add(String(nextId));
+    const numericNextId = Number(nextId);
+    if (Number.isFinite(numericNextId) && numericNextId > maxId) {
+      maxId = numericNextId;
+    }
+    const next = { ...(local || {}), ...remote, id: nextId };
     delete next.apiKey;
     if (includeCredentials) {
       next.api_key = String(remote.api_key ?? "");
       delete next.api_key_enc;
-    } else if (local) {
-      if (Object.prototype.hasOwnProperty.call(local, "api_key")) {
-        next.api_key = local.api_key;
-      }
-      if (Object.prototype.hasOwnProperty.call(local, "api_key_enc")) {
-        next.api_key_enc = local.api_key_enc;
-      }
     } else {
       delete next.api_key;
       delete next.api_key_enc;
+      if (local) {
+        if (Object.prototype.hasOwnProperty.call(local, "api_key")) {
+          next.api_key = local.api_key;
+        }
+        if (Object.prototype.hasOwnProperty.call(local, "api_key_enc")) {
+          next.api_key_enc = local.api_key_enc;
+        }
+      }
     }
+    if (remoteSyncId) next.syncId = remoteSyncId;
     return next;
   });
 }
@@ -1463,6 +1559,7 @@ module.exports = {
   mergeSyncPayload,
   applySyncPayload,
   deepEqual,
+  ensureProviderSyncIds,
   createGithubClient,
   createWebdavClient,
   createS3Client,

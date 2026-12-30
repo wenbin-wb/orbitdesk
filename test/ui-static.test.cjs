@@ -158,4 +158,7 @@ test("GitHub cloud sync settings expose modes, interval, scopes and actions", ()
   assert.match(stylesSource, /\.github-sync-grid\s*\{/);
   assert.match(stylesSource, /\.github-sync-scope-grid\s*\{/);
   assert.match(stylesSource, /\.github-sync-provider-panel\[hidden\]\s*\{/);
+  assert.match(appSource, /renderModal\(\{ preserveInputs: true \}\);/);
+  assert.match(appSource, /function captureModalInputState\(/);
+  assert.match(appSource, /function restoreModalInputState\(/);
 });

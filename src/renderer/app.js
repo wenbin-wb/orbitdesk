@@ -638,7 +638,7 @@
       state.modalReturnFocus = document.activeElement;
     }
     state.modal = modal;
-    renderModal();
+    renderModal({ preserveInputs: true });
     window.requestAnimationFrame(() => {
       const target = modalRoot.querySelector("[autofocus], input:not([type='hidden']), textarea, select");
       target?.focus?.();
@@ -5176,13 +5176,73 @@
     });
   }
 
+  function captureModalInputState() {
+    const fields = [...modalRoot.querySelectorAll("input, textarea, select")];
+    const active = document.activeElement;
+    const activeIndex = fields.indexOf(active);
+    return {
+      fields: fields.map((field) => ({
+        name: field.name || "",
+        type: field.type || field.tagName.toLowerCase(),
+        value: field.type === "checkbox" || field.type === "radio"
+          ? ""
+          : field.value,
+        checked: Boolean(field.checked)
+      })),
+      activeIndex: activeIndex >= 0 ? activeIndex : -1,
+      selectionStart: activeIndex >= 0 && typeof active.selectionStart === "number"
+        ? active.selectionStart
+        : null,
+      selectionEnd: activeIndex >= 0 && typeof active.selectionEnd === "number"
+        ? active.selectionEnd
+        : null
+    };
+  }
+
+  function restoreModalInputState(saved) {
+    if (!saved || !Array.isArray(saved.fields)) return false;
+    const fields = [...modalRoot.querySelectorAll("input, textarea, select")];
+    if (fields.length !== saved.fields.length) return false;
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index];
+      const previous = saved.fields[index];
+      if ((field.name || "") !== previous.name ||
+          (field.type || field.tagName.toLowerCase()) !== previous.type) {
+        continue;
+      }
+      if (previous.type === "file") continue;
+      if (previous.type === "checkbox" || previous.type === "radio") {
+        field.checked = previous.checked;
+      } else {
+        field.value = previous.value;
+      }
+    }
+    if (saved.activeIndex >= 0 && fields[saved.activeIndex]) {
+      const target = fields[saved.activeIndex];
+      target.focus?.();
+      if (saved.selectionStart !== null &&
+          typeof target.setSelectionRange === "function") {
+        try {
+          target.setSelectionRange(saved.selectionStart, saved.selectionEnd);
+        } catch {}
+      }
+      return true;
+    }
+    return false;
+  }
+
   function renderModal(options = {}) {
     if (!state.modal) {
       modalRoot.innerHTML = "";
       modalRoot.removeAttribute("data-open");
+      modalRoot.removeAttribute("data-modal-type");
       return;
     }
+    const preserveInputs = options.preserveInputs === true &&
+      modalRoot.getAttribute("data-modal-type") === state.modal.type;
+    const savedInputs = preserveInputs ? captureModalInputState() : null;
     modalRoot.setAttribute("data-open", "true");
+    modalRoot.setAttribute("data-modal-type", state.modal.type);
     const modal = state.modal;
     if (modal.type === "machine") modalRoot.innerHTML = renderMachineFormModal();
     else if (modal.type === "remote-tools") {
@@ -5227,7 +5287,10 @@
     else if (modal.type === "batch-add") modalRoot.innerHTML = renderBatchAddModal();
     else if (modal.type === "import-machines") modalRoot.innerHTML = renderImportModal();
     else if (modal.type === "ai-audit") modalRoot.innerHTML = renderAiAuditModal();
-    if (options.preserveFocus !== true) focusModal();
+    const focusRestored = savedInputs
+      ? restoreModalInputState(savedInputs)
+      : false;
+    if (options.preserveFocus !== true && !focusRestored) focusModal();
     bindRemoteToolsRoot();
   }
 

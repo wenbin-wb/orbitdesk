@@ -2842,6 +2842,16 @@ async function main() {
     await click('[data-action="navigate"][data-view="settings"]');
     await waitForText(/工作区设置/);
     await waitFor("Boolean(document.querySelector('#components-center .components-header'))");
+    await waitFor("Boolean(document.querySelector('[data-sync-provider-select]'))");
+    for (const provider of ["webdav", "s3", "github"]) {
+      await evaluate(`(() => {
+        const select = document.querySelector('[data-sync-provider-select]');
+        select.value = ${JSON.stringify(provider)};
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+      await waitFor(`document.querySelector('[data-sync-provider-panel="${provider}"]')?.hidden === false && [...document.querySelectorAll('[data-sync-provider-panel]')].filter((panel) => !panel.hidden).length === 1`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 600));
     await capture("37-classic-settings");
     const componentStatus = await evaluate("window.orbit.components.getStatus()");

@@ -1920,6 +1920,7 @@ function createLocalService(options) {
     });
     const task = (async () => {
       const syncState = loadGithubSyncState();
+      githubSyncCore.ensureProviderSyncIds(state);
       const localPayload = githubSyncCore.extractSyncPayload(state, config);
       const remote = await client.readFile();
       let remotePayload = null;
@@ -2003,7 +2004,7 @@ function createLocalService(options) {
           try {
             await writeMerged(remote, mergedData);
           } catch (error) {
-            if (error?.code !== "SYNC_CONFLICT" || trigger.automatic) throw error;
+            if (error?.code !== "SYNC_CONFLICT") throw error;
             const latest = await client.readFile();
             if (!latest.exists) throw error;
             const latestPayload = githubSyncCore.decryptSyncPayload(
@@ -11143,7 +11144,11 @@ function createLocalService(options) {
     if (route === "/api/gmai/provider_add") {
       const provider = {
         ...body,
-        id: state.providers.length + 1,
+        id: state.providers.reduce(
+          (max, item) => Math.max(max, Number(item?.id) || 0),
+          0
+        ) + 1,
+        syncId: createId("provider"),
         enable: body.enable ?? 1,
         models: Array.isArray(body.models) ? body.models : [],
         created_at: new Date().toISOString()

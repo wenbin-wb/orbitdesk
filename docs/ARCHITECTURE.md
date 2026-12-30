@@ -25,6 +25,7 @@
 │   ├── ai-backend.cjs     模型、知识库、会话与工具调用
 │   ├── component-manager.cjs 离线组件与签名信任
 │   ├── backup-manager.cjs 加密备份与安全快照
+│   ├── github-sync.cjs    云同步合并、加密与 GitHub/WebDAV/S3 客户端
 │   ├── tunnel-manager.cjs SSH SOCKS 与本地转发
 │   ├── server-browser.cjs 服务器浏览器窗口与代理
 │   ├── external-*.cjs     本机应用打开、缓存与分块回写
