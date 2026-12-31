@@ -24,6 +24,7 @@ use orbit_transport::{
     DirectTcpIpConnector, HostKeyProbe, SshConnection, SshTimeouts, probe_host_key,
     upsert_known_host_line,
 };
+use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
@@ -45,6 +46,16 @@ pub struct RuntimePaths {
     pub database: PathBuf,
     pub legacy_json: PathBuf,
     pub key_file: PathBuf,
+}
+
+const FILE_NAVIGATION_KEY: &str = "nativeFileNavigation";
+const MAX_FILE_BOOKMARKS: usize = 32;
+const MAX_RECENT_DIRECTORIES: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FileNavigationState {
+    pub bookmarks: Vec<String>,
+    pub recent: Vec<String>,
 }
 
 impl RuntimePaths {
@@ -98,6 +109,7 @@ impl RuntimeStatus {
 pub struct NativeRuntime {
     paths: RuntimePaths,
     state: Arc<Mutex<RuntimeState>>,
+    navigation_write: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl fmt::Debug for NativeRuntime {
@@ -144,6 +156,7 @@ impl NativeRuntime {
         Ok(Self {
             paths,
             state: Arc::new(Mutex::new(state)),
+            navigation_write: Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 
@@ -285,6 +298,43 @@ impl NativeRuntime {
         settings: WorkspaceSettings,
     ) -> Result<WorkspaceSettings, RuntimeError> {
         block_on(self.save_settings(settings))
+    }
+
+    pub async fn file_navigation(
+        &self,
+        machine_id: &str,
+    ) -> Result<FileNavigationState, RuntimeError> {
+        let machine = self.machine_for(machine_id).await?;
+        let settings = self.settings().await?;
+        Ok(read_file_navigation(&settings, machine.id.as_str()))
+    }
+
+    pub fn file_navigation_blocking(
+        &self,
+        machine_id: &str,
+    ) -> Result<FileNavigationState, RuntimeError> {
+        block_on(self.file_navigation(machine_id))
+    }
+
+    pub async fn save_file_navigation(
+        &self,
+        machine_id: &str,
+        state: FileNavigationState,
+    ) -> Result<(), RuntimeError> {
+        let _guard = self.navigation_write.lock().await;
+        let machine = self.machine_for(machine_id).await?;
+        let mut settings = self.settings().await?;
+        write_file_navigation(&mut settings, machine.id.as_str(), &state);
+        self.save_settings(settings).await?;
+        Ok(())
+    }
+
+    pub fn save_file_navigation_blocking(
+        &self,
+        machine_id: &str,
+        state: FileNavigationState,
+    ) -> Result<(), RuntimeError> {
+        block_on(self.save_file_navigation(machine_id, state))
     }
 
     pub async fn browser_info(&self) -> Result<BrowserInfo, RuntimeError> {
@@ -982,4 +1032,164 @@ fn now_ms() -> i64 {
         .ok()
         .and_then(|duration| i64::try_from(duration.as_millis()).ok())
         .unwrap_or(0)
+}
+
+fn read_file_navigation(settings: &WorkspaceSettings, machine_id: &str) -> FileNavigationState {
+    let root = settings
+        .extra
+        .get(FILE_NAVIGATION_KEY)
+        .and_then(Value::as_object);
+    FileNavigationState {
+        bookmarks: read_navigation_paths(root, "bookmarks", machine_id),
+        recent: read_navigation_paths(root, "recent", machine_id),
+    }
+}
+
+fn read_navigation_paths(
+    root: Option<&Map<String, Value>>,
+    field: &str,
+    machine_id: &str,
+) -> Vec<String> {
+    root.and_then(|root| root.get(field))
+        .and_then(Value::as_object)
+        .and_then(|paths| paths.get(machine_id))
+        .and_then(Value::as_array)
+        .map(|paths| {
+            paths
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|path| normalize_navigation_path(path).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_file_navigation(
+    settings: &mut WorkspaceSettings,
+    machine_id: &str,
+    state: &FileNavigationState,
+) {
+    let root = settings
+        .extra
+        .entry(FILE_NAVIGATION_KEY.to_owned())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !root.is_object() {
+        *root = Value::Object(Map::new());
+    }
+    let root = root.as_object_mut().expect("navigation root is an object");
+    write_navigation_field(
+        root,
+        "bookmarks",
+        machine_id,
+        &state.bookmarks,
+        MAX_FILE_BOOKMARKS,
+    );
+    write_navigation_field(
+        root,
+        "recent",
+        machine_id,
+        &state.recent,
+        MAX_RECENT_DIRECTORIES,
+    );
+}
+
+fn write_navigation_field(
+    root: &mut Map<String, Value>,
+    field: &str,
+    machine_id: &str,
+    paths: &[String],
+    limit: usize,
+) {
+    let field_value = root
+        .entry(field.to_owned())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !field_value.is_object() {
+        *field_value = Value::Object(Map::new());
+    }
+    let mut normalized = Vec::new();
+    for path in paths {
+        let Ok(path) = normalize_navigation_path(path) else {
+            continue;
+        };
+        if normalized.iter().any(|existing| existing == &path) {
+            continue;
+        }
+        normalized.push(path);
+        if normalized.len() == limit {
+            break;
+        }
+    }
+    field_value
+        .as_object_mut()
+        .expect("navigation field is an object")
+        .insert(machine_id.to_owned(), json!(normalized));
+}
+
+fn normalize_navigation_path(path: &str) -> Result<String, ()> {
+    let mut path = path.trim().trim_end_matches('/').to_owned();
+    if path.is_empty() {
+        path = "/".to_owned();
+    }
+    if !path.starts_with('/') || path.contains('\0') || path.split('/').any(|part| part == "..") {
+        return Err(());
+    }
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_navigation_round_trips_per_machine_and_filters_invalid_paths() {
+        let mut settings = WorkspaceSettings::default();
+        write_file_navigation(
+            &mut settings,
+            "node-a",
+            &FileNavigationState {
+                bookmarks: vec![
+                    "/srv/".to_owned(),
+                    "/srv".to_owned(),
+                    "/../escape".to_owned(),
+                    "relative".to_owned(),
+                ],
+                recent: vec!["/var/log".to_owned(), "/srv/".to_owned()],
+            },
+        );
+        write_file_navigation(
+            &mut settings,
+            "node-b",
+            &FileNavigationState {
+                bookmarks: vec!["/opt".to_owned()],
+                recent: Vec::new(),
+            },
+        );
+
+        let a = read_file_navigation(&settings, "node-a");
+        assert_eq!(a.bookmarks, vec!["/srv"]);
+        assert_eq!(a.recent, vec!["/var/log", "/srv"]);
+        let b = read_file_navigation(&settings, "node-b");
+        assert_eq!(b.bookmarks, vec!["/opt"]);
+        assert!(b.recent.is_empty());
+
+        let bookmarks = (0..40)
+            .map(|index| format!("/directory-{index}"))
+            .collect::<Vec<_>>();
+        write_file_navigation(
+            &mut settings,
+            "node-a",
+            &FileNavigationState {
+                bookmarks,
+                recent: Vec::new(),
+            },
+        );
+        assert_eq!(
+            read_file_navigation(&settings, "node-a").bookmarks.len(),
+            MAX_FILE_BOOKMARKS
+        );
+        assert_eq!(
+            read_file_navigation(&settings, "node-b").bookmarks,
+            vec!["/opt"]
+        );
+    }
 }

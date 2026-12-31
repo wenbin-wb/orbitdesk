@@ -21,10 +21,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use orbit_domain::{AuthMethod, MachineInput, SecretString};
 use orbit_runtime::{
-    ContainerInfo, FileRevision, HexPreview, HostKeyProbe, LineEnding, ListeningPort,
-    LocalUploadFile, NativeRuntime, ProcessInfo, RouteInfo, RuntimeError, RuntimePaths,
-    RuntimeStatus, SftpEntry, SystemInventory, TerminalSession, TerminalSessionEvent, TextEncoding,
-    TextFile, open_with_default_app, scan_upload_folder,
+    ContainerInfo, FileNavigationState, FileRevision, HexPreview, HostKeyProbe, LineEnding,
+    ListeningPort, LocalUploadFile, NativeRuntime, ProcessInfo, RouteInfo, RuntimeError,
+    RuntimePaths, RuntimeStatus, SftpEntry, SystemInventory, TerminalSession, TerminalSessionEvent,
+    TextEncoding, TextFile, open_with_default_app, scan_upload_folder,
 };
 use orbit_terminal::{
     CellFlags, TerminalColor, TerminalConfig, TerminalEmulator, TerminalNamedColor, TerminalSize,
@@ -140,6 +140,9 @@ struct FileBrowser {
     file_action: Option<FileAction>,
     clipboard: Option<FileClipboard>,
     sort: FileSort,
+    bookmarks: Vec<String>,
+    recent_directories: Vec<String>,
+    navigation_loaded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -918,6 +918,9 @@ fn files_upload_queue_picker_retries_failures_and_cancels_tasks(cx: &mut TestApp
                 file_action: None,
                 clipboard: None,
                 sort: FileSort::Name,
+                bookmarks: Vec::new(),
+                recent_directories: Vec::new(),
+                navigation_loaded: false,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1138,6 +1141,15 @@ fn file_sort_keeps_directories_first_and_cycles_name_size_time() {
     assert_eq!(FileSort::Name.next(), FileSort::Size);
     assert_eq!(FileSort::Size.next(), FileSort::Modified);
     assert_eq!(FileSort::Modified.next(), FileSort::Name);
+
+    let mut recent = vec!["/srv".to_owned(), "/var".to_owned()];
+    assert!(super::remember_recent_directory(&mut recent, "/etc"));
+    assert_eq!(recent, vec!["/etc", "/srv", "/var"]);
+    assert!(!super::remember_recent_directory(&mut recent, "/etc"));
+    for index in 0..20 {
+        super::remember_recent_directory(&mut recent, &format!("/path-{index}"));
+    }
+    assert_eq!(recent.len(), 16);
 }
 
 #[gpui_kit::test]
@@ -1171,6 +1183,9 @@ fn folder_upload_preserves_nested_paths_and_avoids_root_conflicts(cx: &mut TestA
                 file_action: None,
                 clipboard: None,
                 sort: FileSort::Name,
+                bookmarks: Vec::new(),
+                recent_directories: Vec::new(),
+                navigation_loaded: false,
             });
             shell.enqueue_upload_folder(
                 PathBuf::from("/local/bundle"),
@@ -1204,6 +1219,22 @@ fn folder_upload_preserves_nested_paths_and_avoids_root_conflicts(cx: &mut TestA
                 .unwrap_or_default()
                 .contains("文件夹 bundle (1)")
         );
+        view.update(app, |shell, cx| {
+            shell.toggle_current_directory_bookmark(cx);
+            assert_eq!(
+                shell.file_browser.as_ref().expect("browser").bookmarks,
+                vec!["/srv"]
+            );
+            shell.toggle_current_directory_bookmark(cx);
+            assert!(
+                shell
+                    .file_browser
+                    .as_ref()
+                    .expect("browser")
+                    .bookmarks
+                    .is_empty()
+            );
+        });
     });
 }
 
@@ -1283,6 +1314,9 @@ fn files_editor_loads_fails_saves_guards_unsaved_and_discards(cx: &mut TestAppCo
                 file_action: None,
                 clipboard: None,
                 sort: FileSort::Name,
+                bookmarks: Vec::new(),
+                recent_directories: Vec::new(),
+                navigation_loaded: false,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1485,6 +1519,9 @@ fn files_editor_save_as_prefills_path_and_reports_remote_errors(cx: &mut TestApp
                 file_action: None,
                 clipboard: None,
                 sort: FileSort::Name,
+                bookmarks: Vec::new(),
+                recent_directories: Vec::new(),
+                navigation_loaded: false,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1734,6 +1771,9 @@ fn files_actions_create_folder_rename_and_delete_report_remote_errors(cx: &mut T
                 file_action: None,
                 clipboard: None,
                 sort: FileSort::Name,
+                bookmarks: Vec::new(),
+                recent_directories: Vec::new(),
+                navigation_loaded: false,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();

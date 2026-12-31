@@ -39,9 +39,13 @@ impl OrbitShell {
             file_action: None,
             clipboard: None,
             sort: FileSort::Name,
+            bookmarks: Vec::new(),
+            recent_directories: Vec::new(),
+            navigation_loaded: false,
         });
         self.model.activity = format!("正在读取 {} 的文件目录…", node.name);
-        self.load_files_directory(node.id, ".".to_owned(), cx);
+        self.load_files_directory(node.id.clone(), ".".to_owned(), cx);
+        self.load_file_navigation(node.id, cx);
         cx.notify();
     }
 
@@ -70,6 +74,7 @@ impl OrbitShell {
             .spawn(async move { runtime.list_sftp_directory_blocking(&task_node_id, &path) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            let mut persist_node = None;
             let _ = this.update(cx, |this, cx| {
                 let Some(browser) = this.file_browser.as_mut() else {
                     return;
@@ -86,6 +91,14 @@ impl OrbitShell {
                         sort_file_entries(&mut entries, browser.sort);
                         browser.entries = entries;
                         browser.error = None;
+                        if browser.navigation_loaded
+                            && remember_recent_directory(
+                                &mut browser.recent_directories,
+                                &browser.path,
+                            )
+                        {
+                            persist_node = Some(expected_id.clone());
+                        }
                         this.model.activity = format!(
                             "{} · {} · {} 项",
                             browser.node_name,
@@ -102,6 +115,11 @@ impl OrbitShell {
                 }
                 cx.notify();
             });
+            if let Some(node_id) = persist_node {
+                let _ = this.update(cx, |this, cx| {
+                    this.persist_file_navigation(node_id, cx);
+                });
+            }
         })
         .detach();
     }
@@ -129,6 +147,119 @@ impl OrbitShell {
         browser.status = Some(message.clone());
         self.model.activity = message;
         cx.notify();
+    }
+
+    fn load_file_navigation(&mut self, node_id: String, cx: &mut Context<Self>) {
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
+        let task_node = node_id.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { runtime.file_navigation_blocking(&task_node) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(browser) = this.file_browser.as_mut() else {
+                    return;
+                };
+                if browser.node_id != node_id {
+                    return;
+                }
+                browser.navigation_loaded = true;
+                match result {
+                    Ok(state) => {
+                        browser.bookmarks = state.bookmarks;
+                        browser.recent_directories = state.recent;
+                        let current = browser.path.clone();
+                        if !current.is_empty()
+                            && remember_recent_directory(&mut browser.recent_directories, &current)
+                        {
+                            this.persist_file_navigation(node_id, cx);
+                        }
+                    }
+                    Err(error) => {
+                        browser.error =
+                            Some(format!("无法读取目录收藏 ({}): {error}", error.code()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn persist_file_navigation(&mut self, node_id: String, cx: &mut Context<Self>) {
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
+        let Some(browser) = self.file_browser.as_ref() else {
+            return;
+        };
+        if browser.node_id != node_id {
+            return;
+        }
+        let state = FileNavigationState {
+            bookmarks: browser.bookmarks.clone(),
+            recent: browser.recent_directories.clone(),
+        };
+        let task_node = node_id.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { runtime.save_file_navigation_blocking(&task_node, state) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(browser) = this.file_browser.as_mut()
+                        && browser.node_id == node_id
+                    {
+                        browser.error =
+                            Some(format!("无法保存目录收藏 ({}): {error}", error.code()));
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn toggle_current_directory_bookmark(&mut self, cx: &mut Context<Self>) {
+        let Some(browser) = self.file_browser.as_mut() else {
+            return;
+        };
+        if browser.path.is_empty() {
+            return;
+        }
+        let path = browser.path.clone();
+        let removed = browser
+            .bookmarks
+            .iter()
+            .position(|bookmark| bookmark == &path)
+            .map(|index| browser.bookmarks.remove(index))
+            .is_some();
+        if !removed {
+            browser.bookmarks.insert(0, path.clone());
+            browser.bookmarks.truncate(32);
+        }
+        let message = if removed {
+            format!("已取消收藏 {path}")
+        } else {
+            format!("已收藏 {path}")
+        };
+        browser.status = Some(message.clone());
+        self.model.activity = message;
+        let node_id = browser.node_id.clone();
+        cx.notify();
+        self.persist_file_navigation(node_id, cx);
+    }
+
+    pub(super) fn open_bookmarked_directory(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(browser) = self.file_browser.as_ref() else {
+            return;
+        };
+        let node_id = browser.node_id.clone();
+        self.load_files_directory(node_id, path, cx);
     }
 
     pub(super) fn enter_files_dir(&mut self, path: String, cx: &mut Context<Self>) {
@@ -3152,6 +3283,120 @@ impl OrbitShell {
             .into_any_element()
     }
 
+    pub(super) fn file_navigation_bar(
+        &self,
+        browser: &FileBrowser,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bookmarked = browser.bookmarks.iter().any(|path| path == &browser.path);
+        let mut row = h_flex()
+            .h(px(34.))
+            .flex_shrink_0()
+            .px(px(12.))
+            .gap(px(6.))
+            .items_center()
+            .border_b_1()
+            .border_color(theme::hairline_soft())
+            .bg(theme::sidebar())
+            .child(
+                Button::new("files-bookmark-toggle")
+                    .ghost()
+                    .h(px(24.))
+                    .px(px(7.))
+                    .rounded(px(5.))
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.toggle_current_directory_bookmark(cx)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_medium()
+                            .text_color(if bookmarked {
+                                theme::warning()
+                            } else {
+                                theme::text_muted()
+                            })
+                            .child(if bookmarked {
+                                "取消收藏"
+                            } else {
+                                "收藏当前目录"
+                            }),
+                    ),
+            );
+        if !browser.bookmarks.is_empty() {
+            row = row.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(9.5))
+                    .text_color(theme::text_faint())
+                    .child("收藏"),
+            );
+            for (index, path) in browser.bookmarks.iter().take(4).enumerate() {
+                let target = path.clone();
+                row = row.child(
+                    Button::new(format!("file-bookmark-{index}"))
+                        .ghost()
+                        .h(px(23.))
+                        .max_w(px(150.))
+                        .px(px(6.))
+                        .rounded(px(5.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_bookmarked_directory(target.clone(), cx);
+                        }))
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(10.))
+                                .text_color(theme::text_body())
+                                .child(path.clone()),
+                        ),
+                );
+            }
+        }
+        let recent = browser
+            .recent_directories
+            .iter()
+            .filter(|path| *path != &browser.path && !browser.bookmarks.contains(path))
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !recent.is_empty() {
+            row = row.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(9.5))
+                    .text_color(theme::text_faint())
+                    .child("最近"),
+            );
+            for (index, path) in recent.into_iter().enumerate() {
+                let target = path.clone();
+                row = row.child(
+                    Button::new(format!("file-recent-{index}"))
+                        .ghost()
+                        .h(px(23.))
+                        .max_w(px(126.))
+                        .px(px(6.))
+                        .rounded(px(5.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_bookmarked_directory(target.clone(), cx);
+                        }))
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(10.))
+                                .text_color(theme::text_faint())
+                                .child(path),
+                        ),
+                );
+            }
+        }
+        row.into_any_element()
+    }
+
     pub(super) fn files_browser_body(
         &self,
         browser: &FileBrowser,
@@ -3282,6 +3527,7 @@ impl OrbitShell {
                             .child("修改时间"),
                     ),
             )
+            .child(self.file_navigation_bar(browser, cx))
             .when_some(browser.file_action.as_ref(), |this, action| {
                 this.child(self.file_action_bar(action, cx))
             })
@@ -3813,6 +4059,17 @@ pub(super) fn sort_file_entries(entries: &mut [SftpEntry], sort: FileSort) {
                 .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase())),
         })
     });
+}
+
+pub(super) fn remember_recent_directory(list: &mut Vec<String>, path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    let before = list.clone();
+    list.retain(|existing| existing != path);
+    list.insert(0, path.to_owned());
+    list.truncate(16);
+    before != *list
 }
 
 pub(super) fn validate_entry_name(name: &str) -> Option<String> {
