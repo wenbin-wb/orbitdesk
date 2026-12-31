@@ -298,6 +298,55 @@ impl SftpClient {
         Ok((data, stat))
     }
 
+    pub async fn read_prefix(
+        &self,
+        remote_path: &str,
+        max_bytes: usize,
+    ) -> Result<(Vec<u8>, SftpFileStat, bool), TransportError> {
+        let mut remote = self.session.open(remote_path).await.map_err(sftp_error)?;
+        let stat = remote
+            .metadata()
+            .await
+            .ok()
+            .map(|metadata| file_stat(&metadata))
+            .unwrap_or(SftpFileStat {
+                size: 0,
+                modified_ms: None,
+                is_dir: false,
+                is_file: true,
+            });
+        if stat.is_dir {
+            let _ = remote.close().await;
+            return Err(TransportError::Ssh(
+                "目标是目录，无法作为文件读取".to_owned(),
+            ));
+        }
+        let mut data = Vec::with_capacity(max_bytes.min(64 * 1024));
+        let mut buffer = vec![0_u8; 16 * 1024];
+        let mut truncated = false;
+        while data.len() <= max_bytes {
+            let read = remote
+                .read(&mut buffer)
+                .await
+                .map_err(|error| TransportError::Ssh(format!("读取远程文件失败: {error}")))?;
+            if read == 0 {
+                break;
+            }
+            let remaining = max_bytes - data.len();
+            if read > remaining {
+                data.extend_from_slice(&buffer[..remaining]);
+                truncated = true;
+                break;
+            }
+            data.extend_from_slice(&buffer[..read]);
+        }
+        if !truncated && data.len() == max_bytes && stat.size > max_bytes as u64 {
+            truncated = true;
+        }
+        let _ = remote.close().await;
+        Ok((data, stat, truncated))
+    }
+
     pub async fn write_file(
         &self,
         remote_path: &str,

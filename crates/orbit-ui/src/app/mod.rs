@@ -21,10 +21,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use orbit_domain::{AuthMethod, MachineInput, SecretString};
 use orbit_runtime::{
-    ContainerInfo, FileRevision, HostKeyProbe, LineEnding, ListeningPort, LocalUploadFile,
-    NativeRuntime, ProcessInfo, RouteInfo, RuntimeError, RuntimePaths, RuntimeStatus, SftpEntry,
-    SystemInventory, TerminalSession, TerminalSessionEvent, TextEncoding, TextFile,
-    open_with_default_app, scan_upload_folder,
+    ContainerInfo, FileRevision, HexPreview, HostKeyProbe, LineEnding, ListeningPort,
+    LocalUploadFile, NativeRuntime, ProcessInfo, RouteInfo, RuntimeError, RuntimePaths,
+    RuntimeStatus, SftpEntry, SystemInventory, TerminalSession, TerminalSessionEvent, TextEncoding,
+    TextFile, open_with_default_app, scan_upload_folder,
 };
 use orbit_terminal::{
     CellFlags, TerminalColor, TerminalConfig, TerminalEmulator, TerminalNamedColor, TerminalSize,
@@ -80,6 +80,7 @@ pub struct OrbitShell {
     next_terminal_id: u64,
     file_browser: Option<FileBrowser>,
     file_editor: Option<FileEditor>,
+    hex_viewer: Option<HexViewer>,
     system_state: Option<SystemState>,
     command_palette: Option<CommandPalette>,
     shell_focus: Option<FocusHandle>,
@@ -227,6 +228,15 @@ struct SaveAsState {
     saving: bool,
 }
 
+struct HexViewer {
+    node_id: String,
+    path: String,
+    name: String,
+    loading: bool,
+    error: Option<String>,
+    preview: Option<HexPreview>,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 enum TerminalStatus {
     Connecting,
@@ -361,6 +371,7 @@ impl OrbitShell {
             next_terminal_id: 1,
             file_browser: None,
             file_editor: None,
+            hex_viewer: None,
             system_state: None,
             command_palette: None,
             shell_focus: None,
@@ -408,6 +419,7 @@ impl OrbitShell {
                     next_terminal_id: 1,
                     file_browser: None,
                     file_editor: None,
+                    hex_viewer: None,
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
@@ -433,6 +445,7 @@ impl OrbitShell {
                     next_terminal_id: 1,
                     file_browser: None,
                     file_editor: None,
+                    hex_viewer: None,
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
@@ -462,6 +475,7 @@ impl OrbitShell {
             next_terminal_id: 1,
             file_browser: None,
             file_editor: None,
+            hex_viewer: None,
             system_state: None,
             command_palette: None,
             shell_focus: None,
@@ -568,6 +582,7 @@ impl OrbitShell {
             if self.model.active_section == AppSection::Files && self.is_runtime_open() {
                 self.file_browser = None;
                 self.file_editor = None;
+                self.hex_viewer = None;
                 self.open_files_for_selected(cx);
             }
             if self.model.active_section == AppSection::System && self.is_runtime_open() {

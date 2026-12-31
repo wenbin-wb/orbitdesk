@@ -31,9 +31,10 @@ use crate::browser::{browser_runtime, build_browser_manager, build_ssh_config};
 use crate::error::RuntimeError;
 use crate::inspect::{Inspection, inspect_workspace, security_is_empty};
 use crate::sftp::{
-    DownloadedFile, FileRevision, LineEnding, SftpDirectory, TextEncoding, TextFile, UploadedFile,
-    copy_entry, create_directory, delete_entry, download_file, list_directory, read_text_file,
-    rename_entry, sanitize_download_name, save_text_file, set_permissions, upload_file,
+    DownloadedFile, FileRevision, HexPreview, LineEnding, SftpDirectory, TextEncoding, TextFile,
+    UploadedFile, copy_entry, create_directory, delete_entry, download_file, list_directory,
+    read_hex_preview, read_text_file, rename_entry, sanitize_download_name, save_text_file,
+    set_permissions, upload_file,
 };
 use crate::system::{SystemInventory, collect_inventory};
 use crate::terminal::{TerminalSession, start_terminal_session};
@@ -570,6 +571,28 @@ impl NativeRuntime {
         remote_path: &str,
     ) -> Result<TextFile, RuntimeError> {
         browser_runtime()?.block_on(self.read_sftp_text_file(machine_id, remote_path))
+    }
+
+    pub async fn read_sftp_hex_preview(
+        &self,
+        machine_id: &str,
+        remote_path: &str,
+    ) -> Result<HexPreview, RuntimeError> {
+        let machine = self.machine_for(machine_id).await?;
+        read_hex_preview(
+            &machine,
+            &self.paths.data_dir.join("known-hosts"),
+            remote_path,
+        )
+        .await
+    }
+
+    pub fn read_sftp_hex_preview_blocking(
+        &self,
+        machine_id: &str,
+        remote_path: &str,
+    ) -> Result<HexPreview, RuntimeError> {
+        browser_runtime()?.block_on(self.read_sftp_hex_preview(machine_id, remote_path))
     }
 
     pub async fn save_sftp_text_file(

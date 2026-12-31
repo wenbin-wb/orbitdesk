@@ -399,8 +399,113 @@ impl OrbitShell {
         } else if is_editable_text_file(&entry.name) {
             self.open_file_editor(entry, window, cx);
         } else {
-            self.download_and_open_file(entry.path, cx);
+            self.open_hex_viewer(entry, cx);
         }
+    }
+
+    pub(super) fn open_hex_viewer(&mut self, entry: SftpEntry, cx: &mut Context<Self>) {
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
+        let Some(browser) = self.file_browser.as_ref() else {
+            return;
+        };
+        if self.hex_viewer.as_ref().is_some_and(|viewer| {
+            viewer.node_id == browser.node_id
+                && viewer.path == entry.path
+                && !viewer.loading
+                && viewer.error.is_none()
+        }) {
+            return;
+        }
+        let node_id = browser.node_id.clone();
+        let path = entry.path.clone();
+        self.hex_viewer = Some(HexViewer {
+            node_id: node_id.clone(),
+            path: path.clone(),
+            name: entry.name.clone(),
+            loading: true,
+            error: None,
+            preview: None,
+        });
+        self.model.activity = format!("正在读取 {} 的十六进制预览…", entry.name);
+        cx.notify();
+        let task_node = node_id.clone();
+        let task_path = path.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { runtime.read_sftp_hex_preview_blocking(&task_node, &task_path) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_hex_viewer_load(node_id, path, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_hex_viewer_load(
+        &mut self,
+        node_id: String,
+        path: String,
+        result: Result<HexPreview, RuntimeError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(viewer) = self.hex_viewer.as_mut() else {
+            return;
+        };
+        if viewer.node_id != node_id || viewer.path != path {
+            return;
+        }
+        viewer.loading = false;
+        match result {
+            Ok(preview) => {
+                let message = format!(
+                    "已读取 {} · {} · 显示 {} 字节",
+                    viewer.name,
+                    format_size(preview.total_size),
+                    preview.bytes.len()
+                );
+                viewer.preview = Some(preview);
+                viewer.error = None;
+                self.model.activity = message;
+            }
+            Err(error) => {
+                let message = format!("十六进制预览失败 ({}): {error}", error.code());
+                viewer.preview = None;
+                viewer.error = Some(message.clone());
+                self.model.activity = message;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn retry_hex_viewer(&mut self, cx: &mut Context<Self>) {
+        let Some(viewer) = self.hex_viewer.as_ref() else {
+            return;
+        };
+        let entry = SftpEntry {
+            name: viewer.name.clone(),
+            path: viewer.path.clone(),
+            is_dir: false,
+            is_symlink: false,
+            size: 0,
+            modified_ms: None,
+            permissions: None,
+        };
+        self.open_hex_viewer(entry, cx);
+    }
+
+    pub(super) fn close_hex_viewer(&mut self, cx: &mut Context<Self>) {
+        self.hex_viewer = None;
+        cx.notify();
+    }
+
+    pub(super) fn download_hex_viewer_file(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.hex_viewer.as_ref().map(|viewer| viewer.path.clone()) else {
+            return;
+        };
+        self.download_and_open_file(path, cx);
     }
 
     pub(super) fn open_file_editor(
@@ -1695,7 +1800,12 @@ impl OrbitShell {
                 .as_ref()
                 .is_some_and(|node| node.id == editor.node_id)
         });
-        let editing = editor.is_some();
+        let hex_viewer = self.hex_viewer.as_ref().filter(|viewer| {
+            selected
+                .as_ref()
+                .is_some_and(|node| node.id == viewer.node_id)
+        });
+        let editing = editor.is_some() || hex_viewer.is_some();
 
         let toolbar = h_flex()
             .flex_shrink_0()
@@ -1866,6 +1976,8 @@ impl OrbitShell {
                     files_preview_panel()
                 } else if let Some(editor) = editor {
                     self.file_editor_body(editor, cx)
+                } else if let Some(viewer) = hex_viewer {
+                    self.hex_viewer_body(viewer, cx)
                 } else if let Some(browser) = browser {
                     self.files_browser_body(browser, cx)
                 } else {
@@ -2411,6 +2523,217 @@ impl OrbitShell {
                             )),
                     ),
             )
+            .into_any_element()
+    }
+
+    pub(super) fn hex_viewer_body(&self, viewer: &HexViewer, cx: &mut Context<Self>) -> AnyElement {
+        let detail = viewer
+            .preview
+            .as_ref()
+            .map(|preview| {
+                format!(
+                    "{} · {}",
+                    format_size(preview.total_size),
+                    if preview.truncated {
+                        format!("显示前 {} 字节", preview.bytes.len())
+                    } else {
+                        format!("{} 字节", preview.bytes.len())
+                    }
+                )
+            })
+            .unwrap_or_else(|| "只读十六进制预览".to_owned());
+        let header = h_flex()
+            .h(px(38.))
+            .flex_shrink_0()
+            .px(px(12.))
+            .gap(px(8.))
+            .items_center()
+            .border_b_1()
+            .border_color(theme::hairline_soft())
+            .child(theme::icon(IconName::FileText, 14., theme::accent()))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.))
+                    .font_semibold()
+                    .text_color(theme::text_strong())
+                    .child(viewer.name.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(px(10.))
+                    .text_color(theme::text_faint())
+                    .child(viewer.path.clone()),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(10.))
+                    .text_color(theme::text_faint())
+                    .child(detail),
+            )
+            .child(
+                Button::new("hex-download")
+                    .outline()
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .on_click(cx.listener(|this, _, _, cx| this.download_hex_viewer_file(cx)))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .font_medium()
+                            .text_color(theme::text_body())
+                            .child("下载并打开"),
+                    ),
+            )
+            .child(
+                Button::new("hex-close")
+                    .ghost()
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_hex_viewer(cx)))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme::text_body())
+                            .child("关闭"),
+                    ),
+            );
+
+        let body = if viewer.loading {
+            gate_panel(
+                "正在读取十六进制预览…",
+                "只读取文件开头 4 KiB，不修改远端文件。",
+                IconName::FileText,
+            )
+        } else if let Some(error) = &viewer.error {
+            v_flex()
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .items_center()
+                .justify_center()
+                .gap(px(10.))
+                .child(icon_tile(IconName::CircleAlert, theme::danger(), 42.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_semibold()
+                        .text_color(theme::text_strong())
+                        .child("无法读取十六进制预览"),
+                )
+                .child(
+                    div()
+                        .max_w(px(460.))
+                        .text_center()
+                        .text_size(px(10.5))
+                        .text_color(theme::danger())
+                        .child(error.clone()),
+                )
+                .child(
+                    Button::new("hex-retry")
+                        .outline()
+                        .h(px(28.))
+                        .px(px(10.))
+                        .rounded(px(6.))
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_hex_viewer(cx)))
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(theme::text_body())
+                                .child("重试"),
+                        ),
+                )
+                .into_any_element()
+        } else if let Some(preview) = &viewer.preview {
+            let mono = cx.theme().mono_font_family.clone();
+            if preview.bytes.is_empty() {
+                gate_panel("文件为空", "没有可显示的字节。", IconName::FileText)
+            } else {
+                let rows = preview
+                    .bytes
+                    .chunks(16)
+                    .enumerate()
+                    .map(|(row, chunk)| {
+                        let offset = row * 16;
+                        let hex = chunk
+                            .iter()
+                            .map(|byte| format!("{byte:02x}"))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let ascii = chunk
+                            .iter()
+                            .map(|byte| {
+                                if byte.is_ascii_graphic() || *byte == b' ' {
+                                    *byte as char
+                                } else {
+                                    '.'
+                                }
+                            })
+                            .collect::<String>();
+                        h_flex()
+                            .w_full()
+                            .h(px(18.))
+                            .flex_shrink_0()
+                            .gap(px(14.))
+                            .font_family(mono.clone())
+                            .text_size(px(10.5))
+                            .text_color(theme::text_muted())
+                            .child(
+                                div()
+                                    .w(px(72.))
+                                    .flex_shrink_0()
+                                    .text_color(theme::accent())
+                                    .child(format!("{offset:08x}")),
+                            )
+                            .child(div().w(px(380.)).flex_shrink_0().child(hex))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .whitespace_nowrap()
+                                    .child(ascii),
+                            )
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>();
+                v_flex()
+                    .id("hex-dump")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .overflow_y_scroll()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .children(rows)
+                    .test_support()
+                    .into_any_element()
+            }
+        } else {
+            gate_panel("没有预览数据", "请重新加载文件。", IconName::FileText)
+        };
+
+        v_flex()
+            .id("hex-viewer")
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::surface())
+            .overflow_hidden()
+            .child(header)
+            .child(body)
+            .test_support()
             .into_any_element()
     }
 

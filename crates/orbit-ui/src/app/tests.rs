@@ -13,8 +13,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Keystroke, Modifiers, ScrollDelta, point};
 use orbit_domain::{AuthMethod, MachineInput, MachineStatus, MachineStatusReport, SecretString};
 use orbit_runtime::{
-    FileRevision, LineEnding, LocalUploadFile, NativeRuntime, RuntimePaths, RuntimeStatus,
-    SftpEntry, TextEncoding,
+    FileRevision, HexPreview, LineEnding, LocalUploadFile, NativeRuntime, RuntimePaths,
+    RuntimeStatus, SftpEntry, TextEncoding,
 };
 use orbit_storage::Storage;
 use orbit_storage::VaultEnvelope;
@@ -786,6 +786,78 @@ fn files_view_shows_preview_in_demo_and_reports_host_key_gate_in_runtime(cx: &mu
             browser.error
         );
         assert!(window.try_find("files-retry").is_some());
+    });
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            let browser = shell.file_browser.as_mut().expect("file browser");
+            browser.entries = vec![SftpEntry {
+                name: "firmware.bin".to_owned(),
+                path: "/firmware.bin".to_owned(),
+                is_dir: false,
+                is_symlink: false,
+                size: 4096,
+                modified_ms: None,
+                permissions: Some(0o644),
+            }];
+            browser.error = None;
+            browser.status = None;
+            cx.notify();
+        });
+        window.render_frame(app);
+        window.click("file-entry-firmware.bin", app);
+        window.render_frame(app);
+        let viewer = view.read(app).hex_viewer.as_ref().expect("hex viewer");
+        assert!(viewer.loading);
+        assert_eq!(viewer.path, "/firmware.bin");
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app)
+                .hex_viewer
+                .as_ref()
+                .is_some_and(|viewer| !viewer.loading && viewer.error.is_some())
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hex preview error state timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("hex-viewer").is_some());
+        assert!(window.try_find("hex-retry").is_some());
+        let error = view
+            .read(app)
+            .hex_viewer
+            .as_ref()
+            .and_then(|viewer| viewer.error.as_deref())
+            .unwrap_or_default();
+        assert!(error.contains("SSH_HOST_KEY_UNKNOWN"), "{error}");
+        view.update(app, |shell, cx| {
+            let viewer = shell.hex_viewer.as_mut().expect("hex viewer");
+            viewer.error = None;
+            viewer.preview = Some(HexPreview {
+                path: "/firmware.bin".to_owned(),
+                bytes: vec![0, 1, b'A', 0xff],
+                total_size: 4,
+                truncated: false,
+            });
+            cx.notify();
+        });
+        window.render_frame(app);
+        assert!(window.try_find("hex-dump").is_some());
+        window.click("hex-close", app);
+        window.render_frame(app);
+        assert!(view.read(app).hex_viewer.is_none());
     });
 }
 

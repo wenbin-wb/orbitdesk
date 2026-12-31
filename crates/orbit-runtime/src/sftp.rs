@@ -36,6 +36,16 @@ pub struct LocalUploadFile {
     pub size: u64,
 }
 
+pub const MAX_HEX_PREVIEW_BYTES: usize = 4 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HexPreview {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub total_size: u64,
+    pub truncated: bool,
+}
+
 const MAX_FOLDER_UPLOAD_ENTRIES: usize = 10_000;
 const MAX_FOLDER_UPLOAD_DEPTH: usize = 64;
 
@@ -292,6 +302,30 @@ pub(crate) async fn read_text_file(
     let _ = connection.close().await;
     let (data, stat) = result?;
     decode_text_file(remote_path, data, stat)
+}
+
+pub(crate) async fn read_hex_preview(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    remote_path: &str,
+) -> Result<HexPreview, RuntimeError> {
+    let remote_path = validate_remote_path(remote_path)?;
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let result = client
+        .read_prefix(&remote_path, MAX_HEX_PREVIEW_BYTES)
+        .await;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    let (bytes, stat, truncated) = result?;
+    Ok(HexPreview {
+        path: remote_path,
+        bytes,
+        total_size: stat.size,
+        truncated: truncated || stat.size > MAX_HEX_PREVIEW_BYTES as u64,
+    })
 }
 
 pub(crate) async fn save_text_file(
@@ -1652,6 +1686,14 @@ mod tests {
                 .cloned()
         });
         assert_eq!(stored.as_deref(), Some(content.as_slice()));
+
+        let preview = runtime
+            .read_sftp_hex_preview_blocking(&node_id, "/upload-large.bin")
+            .expect("hex preview");
+        assert_eq!(preview.bytes.len(), MAX_HEX_PREVIEW_BYTES);
+        assert_eq!(preview.bytes, content[..MAX_HEX_PREVIEW_BYTES]);
+        assert_eq!(preview.total_size, content.len() as u64);
+        assert!(preview.truncated);
 
         runtime
             .upload_sftp_file_blocking(

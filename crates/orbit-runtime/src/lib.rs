@@ -12,8 +12,8 @@ pub use orbit_transport::HostKeyProbe;
 pub use orbit_transport::SftpEntry;
 pub use runtime::{NativeRuntime, RuntimePaths, RuntimeStatus};
 pub use sftp::{
-    DownloadedFile, FileRevision, LineEnding, LocalUploadFile, SftpDirectory, TextEncoding,
-    TextFile, UploadedFile, open_with_default_app, scan_upload_folder,
+    DownloadedFile, FileRevision, HexPreview, LineEnding, LocalUploadFile, SftpDirectory,
+    TextEncoding, TextFile, UploadedFile, open_with_default_app, scan_upload_folder,
 };
 pub use system::{ContainerInfo, ListeningPort, ProcessInfo, RouteInfo, SystemInventory};
 pub use terminal::{TerminalSession, TerminalSessionEvent};
