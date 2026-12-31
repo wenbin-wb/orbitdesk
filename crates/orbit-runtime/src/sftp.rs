@@ -43,6 +43,9 @@ pub enum TextEncoding {
     Utf16Le,
     Utf16Be,
     Gbk,
+    ShiftJis,
+    EucJp,
+    Big5,
 }
 
 impl TextEncoding {
@@ -53,6 +56,9 @@ impl TextEncoding {
             Self::Utf16Le => "UTF-16 LE",
             Self::Utf16Be => "UTF-16 BE",
             Self::Gbk => "GBK",
+            Self::ShiftJis => "Shift_JIS",
+            Self::EucJp => "EUC-JP",
+            Self::Big5 => "Big5",
         }
     }
 }
@@ -235,12 +241,104 @@ fn decode_text_bytes(data: &[u8]) -> Result<(TextEncoding, String), RuntimeError
         ensure_not_binary(text)?;
         return Ok((TextEncoding::Utf8, text.to_owned()));
     }
-    let (text, had_errors) = encoding_rs::GBK.decode_without_bom_handling(data);
-    if had_errors {
-        return Err(invalid_text_error());
+    let mut best: Option<(i64, TextEncoding, String)> = None;
+    for (encoding, decoder) in [
+        (TextEncoding::ShiftJis, encoding_rs::SHIFT_JIS),
+        (TextEncoding::EucJp, encoding_rs::EUC_JP),
+        (TextEncoding::Big5, encoding_rs::BIG5),
+        (TextEncoding::Gbk, encoding_rs::GBK),
+    ] {
+        let (text, had_errors) = decoder.decode_without_bom_handling(data);
+        if had_errors {
+            continue;
+        }
+        let text = text.into_owned();
+        if ensure_not_binary(&text).is_err() {
+            continue;
+        }
+        let score = legacy_text_score(&text, encoding);
+        if best
+            .as_ref()
+            .is_none_or(|(best_score, _, _)| score > *best_score)
+        {
+            best = Some((score, encoding, text));
+        }
     }
-    ensure_not_binary(&text)?;
-    Ok((TextEncoding::Gbk, text.into_owned()))
+    best.map(|(_, encoding, text)| (encoding, text))
+        .ok_or_else(invalid_text_error)
+}
+
+fn legacy_text_score(text: &str, encoding: TextEncoding) -> i64 {
+    const COMMON_CJK: &str = concat!(
+        "的一是不了人在有我他这們們中来來上大为為和国國地到以说說时時要就出会會可也你",
+        "对對生能而子那得于於着著下自之年过過发發后後作里裡用道行所然家种種事成方多经經",
+        "么麼去法学學如都同现現当當没沒动動面起看定天分还還进進好小部其些主样樣理心她本",
+        "前开開但因只从從想实實日军軍者意无力力它与與长長把机機十民第公此已工使情明性知",
+        "全三又关關点點正业業外将將两兩高间間由问問很最重并並物手应應战戰向头頭文体體政",
+        "美相见見被利什二等产產或新己制身果加西月话話合回特代内內信表化老给給世位次度门",
+        "門任常先海通教儿兒原东東声聲提立及比员員解水名真论論处處走义義各入几幾口认認条",
+        "條平系气氣题題活更别別打女变變四神总總何电電数數安少报報才结結反受目太量再感建",
+        "务務做接必场場件计計管期市直德资資命山金指克许許统統区區保至队隊形社便空决決治",
+        "展马馬科司五基眼书書非则則听聽白却卻界达達光放强強即像难難且权權思王象完设設式色",
+        "路记記南品住告类類求据據程北边邊死张張该該交规規万萬取拉格望觉覺术術领領共确確",
+        "传傳师師观觀清今切院让讓识識候带帶导導争爭运運笑飞飛风風步改收根干造言联聯持组",
+        "組每济濟车車亲親极極林服快办辦议議往元英士证證近失转轉夫令准布始怎呢存未远遠叫",
+        "台单單影具罗羅字爱愛击擊流备備兵连連调調深商算质質团團集百需价價花党黨华華城石",
+        "级級整府离離况況亚亞请請技际際约約示复復病息究线線似官火断斷精满滿支视視消越器",
+        "容照须須九增研写寫称稱企八功吗嗎包片史委乎查轻易易早曾除农農找装裝广廣显顯吧阿",
+        "李标標谈談吃图圖念六引历歷首医醫局突专專费費号號尽盡另周较較注语語仅僅考落青随",
+        "隨选選列武红紅响響虽雖推势勢参參希古众眾构構房半节節土投某案黑维維革划劃敌敵致",
+        "陈陳律足态態护護七兴興派孩验驗责責营營星够夠章音跟志底站严嚴巴例防族供效续續施",
+        "留讲講型料终終答紧緊黄黃绝絕奇察母京段依批群项項故按河米围圍江织織害斗双雙境客",
+        "纪紀采举舉杀殺攻父苏蘇密低朝友诉訴止细細愿願千值仍男钱錢破网網热熱助倒育属屬坐",
+        "帝限船脸臉职職速刻乐樂否刚剛威毛状狀率甚独獨球般普怕弹彈校苦创創假久错錯承印晚",
+        "兰蘭试試股拿脑腦预預谁誰益阳陽若哪微尼继繼送急血惊驚伤傷素药藥适適波夜省初喜卫",
+        "衛源食险險待述陆陸习習置居劳勞财財环環排福纳納欢歡雷警获獲模充负負云雲停木游龙",
+        "龍树樹疑层層冷洲冲沖射略范竟句室异異激汉漢村哈策演简簡卡罪判担擔州静靜退既衣",
+        "您宗积積余痛检檢差富灵靈协協角占配征修皮挥揮胜勝降阶階审審沉坚堅善妈媽刘劉读讀",
+        "啊超免压壓银銀买買皇养養伊怀懷执執副乱亂抗犯追帮幫宣佛岁歲航优優怪香著田铁鐵",
+        "控税稅左右份穿艺藝背阵陣草脚概恶惡块塊顿頓敢守酒岛島托央户戶烈洋哥索胡款靠评",
+        "評版宝寶座释釋景顾顧弟登货貨互付伯慢欧歐换換闻聞危忙核暗姐介坏壞讨討丽麗良序升",
+        "监監临臨亮露永呼味野架域沙掉括舰艦鱼魚杂雜误誤湾灣吉减減编編楚肯测測败敗屋跑梦",
+        "夢散温溫困剑劍渐漸封救贵貴枪槍缺楼樓县縣尚毫移娘朋画畫班智亦耳恩短掌恐遗遺固席",
+        "松秘谢謝鲁魯遇康虑慮幸均销銷钟鐘诗詩藏赶趕剧劇票损損忽巨炮旧舊端探湖录錄叶葉春",
+        "乡鄉附吸予礼禮港雨呀板庭妇婦归歸睛饭飯额額含顺順输輸摇搖招婚脱脫补補谓謂督毒油",
+        "疗療旅泽澤材灭滅逐莫笔筆亡鲜鮮词詞圣聖择擇寻尋厂廠睡博勒烟煙授诺諾伦倫岸奥奧唐",
+        "卖賣俄炸载載洛健堂旁宫宮喝借君禁阴陰园園谋謀宋避抓荣榮姑孙孫逃牙束跳顶頂玉镇鎮",
+        "雪午练練迫爷爺篇肉嘴馆館遍凡础礎洞卷坦牛宁寧纸紙诸諸训訓私庄莊祖丝絲翻暴森塔默",
+        "握戏戲隐隱熟骨访訪弱蒙歌店鬼软軟典欲萨薩伙遭盘盤爸扩擴盖蓋弄雄稳穩忘亿億刺拥擁",
+        "徒姆杨楊齐齊赛賽趣曲刀床迎冰虚虛玩析窗醒妻透购購替塞努休虎扬揚途侵刑绿綠兄迅套",
+        "贸貿毕畢唯谷轮輪库庫迹跡尤竞競街促延震弃棄甲伟偉麻川申缓緩潜潛闪閃售灯燈针針哲",
+        "络絡抵朱埃抱鼓植纯純夏忍页頁杰傑筑折郑鄭贝貝尊吴吳秀混臣雅振染盛怒舞圆圓搞狂措",
+        "姓残殘秋培迷诚誠宽寬宇猛摆擺梅毁毀伸摩盟末乃悲拍丁赵趙硬麦麥蒋蔣操耶阻订訂彩抽",
+        "赞讚魔纷紛沿喊违違妹浪汇匯币幣丰豐蓝藍殊献獻桌啦瓦莱萊援译譯夺奪汽烧燒距裁偏符",
+        "勇触觸课課敬尾仪儀旅"
+    );
+    let japanese = matches!(encoding, TextEncoding::ShiftJis | TextEncoding::EucJp);
+    let mut score = 0_i64;
+    for character in text.chars() {
+        if character.is_ascii() {
+            continue;
+        }
+        if matches!(character, '\u{3040}'..='\u{30FF}') {
+            score += if japanese { 12 } else { -8 };
+        } else if matches!(character, '\u{FF61}'..='\u{FF9F}') {
+            score += if japanese { 1 } else { -2 };
+        } else if matches!(character, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}') {
+            score += if COMMON_CJK.contains(character) {
+                4
+            } else {
+                -1
+            };
+        } else if matches!(character, '\u{3000}'..='\u{303F}' | '\u{FF01}'..='\u{FF60}') {
+            score += 1;
+        } else if character.is_control() || character == '\u{FFFD}' {
+            score -= 50;
+        } else {
+            score -= 1;
+        }
+    }
+    score
 }
 
 fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, RuntimeError> {
@@ -275,7 +373,8 @@ fn ensure_not_binary(text: &str) -> Result<(), RuntimeError> {
 
 fn invalid_text_error() -> RuntimeError {
     RuntimeError::InvalidArgument(
-        "文件不是可识别的文本编码（支持 UTF-8 / UTF-16 / GBK）".to_owned(),
+        "文件不是可识别的文本编码（支持 UTF-8 / UTF-16 / GBK / Shift_JIS / EUC-JP / Big5）"
+            .to_owned(),
     )
 }
 
@@ -324,6 +423,33 @@ fn encode_text_file(
             if had_errors {
                 return Err(RuntimeError::InvalidArgument(
                     "内容包含 GBK 无法表示的字符，请改用 UTF-8 另存".to_owned(),
+                ));
+            }
+            encoded.into_owned()
+        }
+        TextEncoding::ShiftJis => {
+            let (encoded, _, had_errors) = encoding_rs::SHIFT_JIS.encode(&body);
+            if had_errors {
+                return Err(RuntimeError::InvalidArgument(
+                    "内容包含 Shift_JIS 无法表示的字符，请改用 UTF-8 另存".to_owned(),
+                ));
+            }
+            encoded.into_owned()
+        }
+        TextEncoding::EucJp => {
+            let (encoded, _, had_errors) = encoding_rs::EUC_JP.encode(&body);
+            if had_errors {
+                return Err(RuntimeError::InvalidArgument(
+                    "内容包含 EUC-JP 无法表示的字符，请改用 UTF-8 另存".to_owned(),
+                ));
+            }
+            encoded.into_owned()
+        }
+        TextEncoding::Big5 => {
+            let (encoded, _, had_errors) = encoding_rs::BIG5.encode(&body);
+            if had_errors {
+                return Err(RuntimeError::InvalidArgument(
+                    "内容包含 Big5 无法表示的字符，请改用 UTF-8 另存".to_owned(),
                 ));
             }
             encoded.into_owned()
@@ -1457,6 +1583,23 @@ mod tests {
             assert!(!had_errors);
             encoded.into_owned()
         };
+        let shift_jis_bytes = {
+            let (encoded, _, had_errors) =
+                encoding_rs::SHIFT_JIS.encode("こんにちは世界\n日本語の設定ファイル\n");
+            assert!(!had_errors);
+            encoded.into_owned()
+        };
+        let euc_jp_bytes = {
+            let (encoded, _, had_errors) =
+                encoding_rs::EUC_JP.encode("こんにちは世界\n日本語の設定ファイル\n");
+            assert!(!had_errors);
+            encoded.into_owned()
+        };
+        let big5_bytes = {
+            let (encoded, _, had_errors) = encoding_rs::BIG5.encode("繁體中文設定檔\n測試資料\n");
+            assert!(!had_errors);
+            encoded.into_owned()
+        };
         let mut utf16le_bytes = vec![0xFF, 0xFE];
         for unit in "你好\r\nline2\r\n".encode_utf16() {
             utf16le_bytes.extend_from_slice(&unit.to_le_bytes());
@@ -1469,6 +1612,9 @@ mod tests {
             uploads.insert("/bom.txt".to_owned(), bom_bytes);
             uploads.insert("/utf16le.txt".to_owned(), utf16le_bytes);
             uploads.insert("/gbk.txt".to_owned(), gbk_bytes);
+            uploads.insert("/shift-jis.txt".to_owned(), shift_jis_bytes);
+            uploads.insert("/euc-jp.txt".to_owned(), euc_jp_bytes);
+            uploads.insert("/big5.txt".to_owned(), big5_bytes);
         });
 
         let crlf = runtime
@@ -1561,6 +1707,69 @@ mod tests {
             server_runtime.block_on(async { server.uploads.lock().await.get("/gbk.txt").cloned() });
         let (expected_gbk, _, _) = encoding_rs::GBK.encode("中文修改\n");
         assert_eq!(stored.as_deref(), Some(expected_gbk.as_ref()));
+
+        let shift_jis = runtime
+            .read_sftp_text_file_blocking(&node_id, "/shift-jis.txt")
+            .expect("read shift_jis");
+        assert_eq!(shift_jis.encoding, TextEncoding::ShiftJis);
+        assert_eq!(shift_jis.content, "こんにちは世界\n日本語の設定ファイル\n");
+        let saved = runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/shift-jis.txt",
+                "設定ファイルを更新\n",
+                Some(&shift_jis.revision),
+                shift_jis.encoding,
+                shift_jis.line_ending,
+            )
+            .expect("save shift_jis");
+        assert_eq!(saved.encoding, TextEncoding::ShiftJis);
+        let stored = server_runtime
+            .block_on(async { server.uploads.lock().await.get("/shift-jis.txt").cloned() });
+        let (expected_shift_jis, _, _) = encoding_rs::SHIFT_JIS.encode("設定ファイルを更新\n");
+        assert_eq!(stored.as_deref(), Some(expected_shift_jis.as_ref()));
+
+        let euc_jp = runtime
+            .read_sftp_text_file_blocking(&node_id, "/euc-jp.txt")
+            .expect("read euc-jp");
+        assert_eq!(euc_jp.encoding, TextEncoding::EucJp);
+        assert_eq!(euc_jp.content, "こんにちは世界\n日本語の設定ファイル\n");
+        let saved = runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/euc-jp.txt",
+                "設定ファイルを更新\n",
+                Some(&euc_jp.revision),
+                euc_jp.encoding,
+                euc_jp.line_ending,
+            )
+            .expect("save euc-jp");
+        assert_eq!(saved.encoding, TextEncoding::EucJp);
+        let stored = server_runtime
+            .block_on(async { server.uploads.lock().await.get("/euc-jp.txt").cloned() });
+        let (expected_euc_jp, _, _) = encoding_rs::EUC_JP.encode("設定ファイルを更新\n");
+        assert_eq!(stored.as_deref(), Some(expected_euc_jp.as_ref()));
+
+        let big5 = runtime
+            .read_sftp_text_file_blocking(&node_id, "/big5.txt")
+            .expect("read big5");
+        assert_eq!(big5.encoding, TextEncoding::Big5);
+        assert_eq!(big5.content, "繁體中文設定檔\n測試資料\n");
+        let saved = runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/big5.txt",
+                "繁體中文設定檔\n已更新\n",
+                Some(&big5.revision),
+                big5.encoding,
+                big5.line_ending,
+            )
+            .expect("save big5");
+        assert_eq!(saved.encoding, TextEncoding::Big5);
+        let stored = server_runtime
+            .block_on(async { server.uploads.lock().await.get("/big5.txt").cloned() });
+        let (expected_big5, _, _) = encoding_rs::BIG5.encode("繁體中文設定檔\n已更新\n");
+        assert_eq!(stored.as_deref(), Some(expected_big5.as_ref()));
 
         let error = runtime
             .save_sftp_text_file_blocking(
