@@ -1319,6 +1319,7 @@ fn files_editor_loads_fails_saves_guards_unsaved_and_discards(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn files_editor_save_as_prefills_path_and_reports_remote_errors(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
+    cx.update(super::bind_command_keys);
     let temp = tempfile::tempdir().expect("tempdir");
     let paths = RuntimePaths::for_data_dir(temp.path());
     let runtime = NativeRuntime::open(paths).expect("runtime");
@@ -1440,7 +1441,11 @@ fn files_editor_save_as_prefills_path_and_reports_remote_errors(cx: &mut TestApp
         assert_eq!(replaced, 2);
         assert_eq!(input.read(app).value().as_ref(), "value 42\nvalue 99\n");
         input.update(app, |state, cx| state.close_search(cx));
+        input.update(app, |state, cx| state.focus(window, cx));
         window.render_frame(app);
+        window.press("ctrl-shift-down", app);
+        window.render_frame(app);
+        assert_eq!(input.read(app).value().as_ref(), "value 99\nvalue 42\n");
 
         assert!(window.try_find("editor-save-as").is_some());
 

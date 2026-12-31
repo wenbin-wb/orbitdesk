@@ -359,6 +359,10 @@ impl OrbitShell {
 }
 
 pub(super) fn bind_command_keys(cx: &mut App) {
+    use gpui_kit::component::input::{
+        CopyLineDown, CopyLineUp, DeleteLine, MoveLineDown, MoveLineUp,
+    };
+
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("cmd-k", OpenCommandPalette, None)]);
     #[cfg(not(target_os = "macos"))]
@@ -381,5 +385,21 @@ pub(super) fn bind_command_keys(cx: &mut App) {
         KeyBinding::new("up", PaletteSelectPrevious, Some("Palette")),
         KeyBinding::new("ctrl-n", PaletteSelectNext, Some("Palette")),
         KeyBinding::new("ctrl-p", PaletteSelectPrevious, Some("Palette")),
+    ]);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-shift-up", MoveLineUp, Some("Input")),
+        KeyBinding::new("ctrl-shift-down", MoveLineDown, Some("Input")),
+    ]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-alt-shift-up", CopyLineUp, Some("Input")),
+        KeyBinding::new("cmd-shift-d", CopyLineDown, Some("Input")),
+        KeyBinding::new("cmd-shift-k", DeleteLine, Some("Input")),
+    ]);
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-alt-shift-up", CopyLineUp, Some("Input")),
+        KeyBinding::new("ctrl-shift-d", CopyLineDown, Some("Input")),
+        KeyBinding::new("ctrl-shift-k", DeleteLine, Some("Input")),
     ]);
 }
