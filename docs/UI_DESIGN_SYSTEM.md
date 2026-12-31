@@ -90,11 +90,12 @@
 
 ### 文件工作台（SFTP）
 
-- 顶部工具条：`file-up`（上级目录）、`files-refresh`（刷新）、`files-upload`（上传本地文件）、只读路径栏（等宽路径）、当前节点上下文、`返回主机`。
+- 顶部工具条：`file-up`（上级目录）、`files-refresh`（刷新）、`files-upload`（上传本地文件）、`files-new-folder`（新建文件夹）、只读路径栏（等宽路径）、当前节点上下文、`返回主机`。
 - 真实工作区：进入文件页时对选中在线节点打开 SFTP 会话读取当前目录；`start-files-browser` 就绪页、加载态、失败态（`files-retry`）与空目录提示齐全。
 - 文件列表：34px 行高，按目录优先、名称不区分大小写排序；目录/归档/图片/代码/文本使用对应 Lucide 图标，右侧显示大小与 UTC 修改时间（`MM-DD HH:MM`）。
 - 交互：点击目录进入并支持返回上级；点击文件下载到 `<data_dir>/downloads/<node_id>/<安全文件名>`（文件名清洗防路径穿越），完成后通过系统默认应用打开（macOS `open` / Windows `start` / Linux `xdg-open`），底部状态条展示下载进度文案与结果/错误。
 - 上传队列：`files-upload` 通过系统文件选择器选择一个或多个本地文件，加入当前目录的上传队列并串行执行；同名条目自动改名为 `name (1).ext`（同时避让目录中已有条目与队列内已占用的名字）。队列面板（`upload-queue`）顶部显示活动任务进度条与摘要（上传中/排队/完成/失败/已取消），每行（`upload-task-{id}`）显示状态图标、本地文件名/状态文案与远端路径，并提供 `upload-cancel-{id}`（上传中取消并清理远端 partial；排队中移除）、`upload-retry-{id}`（失败/已取消重试）与 `upload-dismiss-{id}`（移除非活动任务）；队列清空后刷新目录并提示结果。
+- 文件操作：`files-new-folder` 展开内联新建条（`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`）；每个文件行尾提供 `file-rename-{name}` 与 `file-delete-{name}`，分别展开内联重命名条（`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`）与删除确认条（`file-delete-confirm`、`file-delete-cancel`），错误统一显示在 `file-action-error`。名称校验拒绝空值、`/` 与 `..`；新建/重命名目标已存在时返回冲突且不覆盖；删除仅支持空文件夹，成功后刷新目录并在状态条提示。
 - 文本编辑：点击常见文本/配置/源码文件（txt/md/json/yaml/toml/conf/sh/rs/py/js/ts/go 等及 Dockerfile/.env 等文件名）在文件工作台内打开 gpui-component 代码编辑器（行号、选择、撤销）；顶栏显示文件名、未保存徽标（`editor-dirty`）、`editor-save-as`、`editor-save` 与 `editor-close`，底部状态条显示加载/保存/修改状态与当前编码/换行。保存写回前比较远端 size+mtime，远端已变化时拒绝覆盖并显示冲突横幅（`editor-error`）与 `editor-reload` 重新加载；关闭有未保存修改时弹出确认条（`editor-close-confirm`、`editor-keep-editing`、`editor-discard`）。编码与换行自动识别并原样写回（UTF-8 / UTF-8 BOM / UTF-16 LE / UTF-16 BE / GBK，LF / CRLF 在编辑器内归一为 LF、保存时恢复）；`editor-save-as` 展开内联另存为条（`editor-save-as-input` 预填当前路径、`editor-save-as-confirm` / `editor-save-as-cancel`，目标已存在时不覆盖并报错 `editor-save-as-error`）。最大 1 MiB，二进制、不支持的编码或超限文件显示错误与 `editor-retry`；其他文件继续下载后用系统默认应用打开。
 - 预览模式（无数据目录）：显示带「预览数据」说明的示例文件列表，不发起网络请求。
 - 选中节点离线或无选中节点时显示锁定/空状态。
@@ -136,7 +137,7 @@
 - 核心测试 ID：`node-{id}`、`nav-{section}`、`open-intranet`、`toggle-status`、`back-to-fleet`、`probe-host-key`、`workspace-password`、`unlock-workspace`、`unlock-error`、`refresh-workspace` / `reset-demo`。
 - 主机页：`node-search`、`quick-connect`、`new-node`、`filter-all`、`filter-group-{n}`、`edit-node`、`delete-node`。
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`。
-- 文件工作台：`file-up`、`files-refresh`、`files-upload`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`。
+- 文件工作台：`file-up`、`files-refresh`、`files-upload`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`。
 - 文本编辑器：`file-editor`、`editor-dirty`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
 - 系统中心：`system-refresh`、`start-system-inventory`、`system-dashboard`、`system-retry`、`system-preview`。
 - 命令面板：`open-command-palette`、`command-palette`、`palette-input`、`palette-command-{id}`。
