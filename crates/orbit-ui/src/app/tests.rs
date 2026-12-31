@@ -1303,18 +1303,42 @@ fn files_editor_save_as_prefills_path_and_reports_remote_errors(cx: &mut TestApp
             editor.loading = false;
             editor.error = None;
             editor.conflict = false;
-            editor.original = "alpha".to_owned();
+            editor.original = "alpha 42\nalpha 99\n".to_owned();
             editor.revision = Some(FileRevision {
-                size: 5,
+                size: 18,
                 modified_ms: None,
             });
             editor.encoding = TextEncoding::Utf16Le;
             editor.line_ending = LineEnding::Crlf;
             let input = editor.input.clone();
-            input.update(cx, |state, cx| state.set_value("alpha", window, cx));
+            input.update(cx, |state, cx| {
+                state.set_value("alpha 42\nalpha 99\n", window, cx)
+            });
             cx.notify();
         });
         window.render_frame(app);
+        assert!(window.try_find("editor-find-replace").is_some());
+        window.click("editor-find-replace", app);
+        window.render_frame(app);
+        let input = view
+            .read(app)
+            .file_editor
+            .as_ref()
+            .expect("editor")
+            .input
+            .clone();
+        assert!(input.read(app).search_session().open);
+        assert!(input.read(app).search_session().replace_mode);
+        let replaced = input.update(app, |state, cx| {
+            state.set_search_regex(true, cx);
+            state.set_search_query(r"alpha (\d+)", false, cx);
+            state.replace_all_search_matches("value $1", window, cx)
+        });
+        assert_eq!(replaced, 2);
+        assert_eq!(input.read(app).value().as_ref(), "value 42\nvalue 99\n");
+        input.update(app, |state, cx| state.close_search(cx));
+        window.render_frame(app);
+
         assert!(window.try_find("editor-save-as").is_some());
 
         window.click("editor-save-as", app);

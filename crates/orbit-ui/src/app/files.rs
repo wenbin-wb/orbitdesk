@@ -426,7 +426,7 @@ impl OrbitShell {
         let node_id = browser.node_id.clone();
         let path = entry.path.clone();
         let name = entry.name.clone();
-        let input = cx.new(|cx| EditorState::new(window, cx));
+        let input = cx.new(|cx| EditorState::new(window, cx).searchable(true));
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 if let Some(editor) = this.file_editor.as_mut() {
@@ -1811,6 +1811,26 @@ impl OrbitShell {
                             .text_size(px(10.5))
                             .text_color(theme::text_body())
                             .child("另存为"),
+                    ),
+            )
+            .child(
+                Button::new("editor-find-replace")
+                    .ghost()
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .disabled(editor.loading)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(editor) = this.file_editor.as_ref() {
+                            let input = editor.input.clone();
+                            input.update(cx, |state, cx| state.open_search(true, cx));
+                        }
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme::text_body())
+                            .child("查找替换"),
                     ),
             )
             .child(
