@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use orbit_domain::Machine;
@@ -27,6 +28,16 @@ pub struct UploadedFile {
     pub remote_path: String,
     pub bytes: u64,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalUploadFile {
+    pub local_path: PathBuf,
+    pub relative_path: String,
+    pub size: u64,
+}
+
+const MAX_FOLDER_UPLOAD_ENTRIES: usize = 10_000;
+const MAX_FOLDER_UPLOAD_DEPTH: usize = 64;
 
 pub const MAX_TEXT_FILE_BYTES: u64 = 1024 * 1024;
 
@@ -137,15 +148,134 @@ pub(crate) async fn upload_file<F>(
 where
     F: FnMut(u64, Option<u64>) + Send,
 {
+    let remote_path = validate_remote_path(remote_path)?;
     let config = build_ssh_config(machine, known_hosts_file)?;
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
-    let result = client
-        .upload(local_path, remote_path, &cancel, on_progress)
-        .await;
+    let result = async {
+        ensure_remote_parents(&client, &remote_path, &cancel).await?;
+        client
+            .upload(local_path, &remote_path, &cancel, on_progress)
+            .await
+            .map_err(RuntimeError::from)
+    }
+    .await;
     let _ = client.close().await;
     let _ = connection.close().await;
-    result.map_err(RuntimeError::from)
+    result
+}
+
+async fn ensure_remote_parents(
+    client: &orbit_transport::SftpClient,
+    remote_path: &str,
+    cancel: &CancellationToken,
+) -> Result<(), RuntimeError> {
+    let Some(parent) = parent_path(remote_path) else {
+        return Ok(());
+    };
+    let mut current = String::new();
+    for segment in parent.split('/').filter(|segment| !segment.is_empty()) {
+        current.push('/');
+        current.push_str(segment);
+        if cancel.is_cancelled() {
+            return Err(RuntimeError::Transport(TransportError::Cancelled));
+        }
+        match client.stat(&current).await? {
+            Some(stat) if stat.is_dir => {}
+            Some(_) => {
+                return Err(conflict_error(&format!(
+                    "远端路径 {} 已存在但不是目录",
+                    current
+                )));
+            }
+            None => {
+                client.create_dir(&current).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn scan_upload_folder(root: &Path) -> Result<Vec<LocalUploadFile>, RuntimeError> {
+    let root_name = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| RuntimeError::InvalidArgument("上传文件夹名称无效".to_owned()))?;
+    let metadata = fs::symlink_metadata(root)
+        .map_err(|error| RuntimeError::io("读取上传文件夹", root, error))?;
+    if metadata.file_type().is_symlink() {
+        return Err(RuntimeError::InvalidArgument(
+            "不接受符号链接作为上传文件夹".to_owned(),
+        ));
+    }
+    if !metadata.is_dir() {
+        return Err(RuntimeError::InvalidArgument(
+            "所选路径不是文件夹".to_owned(),
+        ));
+    }
+    let mut files = Vec::new();
+    let mut entries = 0_usize;
+    scan_folder_children(root, root_name, 0, &mut entries, &mut files)?;
+    files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    Ok(files)
+}
+
+fn scan_folder_children(
+    directory: &Path,
+    relative_directory: &str,
+    depth: usize,
+    entries: &mut usize,
+    files: &mut Vec<LocalUploadFile>,
+) -> Result<(), RuntimeError> {
+    if depth > MAX_FOLDER_UPLOAD_DEPTH {
+        return Err(RuntimeError::InvalidArgument(format!(
+            "上传文件夹层级超过上限 ({MAX_FOLDER_UPLOAD_DEPTH})"
+        )));
+    }
+    let read_dir = fs::read_dir(directory)
+        .map_err(|error| RuntimeError::io("读取上传文件夹", directory, error))?;
+    let mut children = Vec::new();
+    for entry in read_dir {
+        let entry = entry.map_err(|error| RuntimeError::io("读取上传文件夹", directory, error))?;
+        children.push(entry);
+    }
+    children.sort_by_key(|entry| entry.file_name());
+    for entry in children {
+        *entries += 1;
+        if *entries > MAX_FOLDER_UPLOAD_ENTRIES {
+            return Err(RuntimeError::InvalidArgument(format!(
+                "上传文件夹项目数超过上限 ({MAX_FOLDER_UPLOAD_ENTRIES})"
+            )));
+        }
+        let name = entry.file_name();
+        let name = name.to_str().ok_or_else(|| {
+            RuntimeError::InvalidArgument("上传文件夹包含非 UTF-8 文件名".to_owned())
+        })?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| RuntimeError::io("读取上传文件夹", &path, error))?;
+        if metadata.file_type().is_symlink() {
+            return Err(RuntimeError::InvalidArgument(format!(
+                "上传文件夹包含符号链接: {relative_directory}/{name}"
+            )));
+        }
+        let relative_path = format!("{relative_directory}/{name}");
+        if metadata.is_dir() {
+            scan_folder_children(&path, &relative_path, depth + 1, entries, files)?;
+        } else if metadata.is_file() {
+            files.push(LocalUploadFile {
+                local_path: path,
+                relative_path,
+                size: metadata.len(),
+            });
+        } else {
+            return Err(RuntimeError::InvalidArgument(format!(
+                "上传文件夹包含不支持的文件类型: {relative_path}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn read_text_file(
@@ -1419,6 +1549,35 @@ mod tests {
     }
 
     #[test]
+    fn scans_upload_folders_with_relative_paths_and_rejects_symlinks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("bundle");
+        std::fs::create_dir_all(root.join("nested")).expect("create directory");
+        std::fs::write(root.join("first.txt"), b"first").expect("write first");
+        std::fs::write(root.join("nested/second.txt"), b"second-file").expect("write second");
+
+        let files = scan_upload_folder(&root).expect("scan folder");
+        assert_eq!(
+            files
+                .iter()
+                .map(|file| file.relative_path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["bundle/first.txt", "bundle/nested/second.txt"]
+        );
+        assert_eq!(files[0].size, 5);
+        assert_eq!(files[1].size, 11);
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(temp.path().join("outside.txt"), root.join("outside-link"))
+                .expect("create symlink");
+            let error = scan_upload_folder(&root).expect_err("symlink must be rejected");
+            assert_eq!(error.code(), "INVALID_ARGUMENT");
+            assert!(error.to_string().contains("符号链接"));
+        }
+    }
+
+    #[test]
     fn download_names_are_sanitized() {
         assert_eq!(sanitize_download_name("/var/log/app.log"), "app.log");
         assert_eq!(sanitize_download_name("../../etc/passwd"), "passwd");
@@ -1490,6 +1649,29 @@ mod tests {
                 .lock()
                 .await
                 .get("/upload-large.bin")
+                .cloned()
+        });
+        assert_eq!(stored.as_deref(), Some(content.as_slice()));
+
+        runtime
+            .upload_sftp_file_blocking(
+                &node_id,
+                &local,
+                "/bundle/nested/upload-large.bin",
+                CancellationToken::new(),
+                |_, _| {},
+            )
+            .expect("upload nested path");
+        assert!(server_runtime.block_on(async {
+            let dirs = server.dirs.lock().await;
+            dirs.contains("/bundle") && dirs.contains("/bundle/nested")
+        }));
+        let stored = server_runtime.block_on(async {
+            server
+                .uploads
+                .lock()
+                .await
+                .get("/bundle/nested/upload-large.bin")
                 .cloned()
         });
         assert_eq!(stored.as_deref(), Some(content.as_slice()));

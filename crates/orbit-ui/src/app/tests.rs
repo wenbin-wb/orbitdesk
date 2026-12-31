@@ -12,7 +12,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Keystroke, Modifiers, ScrollDelta, point};
 use orbit_domain::{AuthMethod, MachineInput, MachineStatus, MachineStatusReport, SecretString};
 use orbit_runtime::{
-    FileRevision, LineEnding, NativeRuntime, RuntimePaths, RuntimeStatus, SftpEntry, TextEncoding,
+    FileRevision, LineEnding, LocalUploadFile, NativeRuntime, RuntimePaths, RuntimeStatus,
+    SftpEntry, TextEncoding,
 };
 use orbit_storage::Storage;
 use orbit_storage::VaultEnvelope;
@@ -997,6 +998,72 @@ fn upload_remote_paths_avoid_overwriting_existing_entries() {
         "notes (2).txt"
     );
     assert_eq!(super::unique_remote_name(&entries, &[], "fresh"), "fresh");
+}
+
+#[gpui_kit::test]
+fn folder_upload_preserves_nested_paths_and_avoids_root_conflicts(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|_, app| {
+        view.update(app, |shell, cx| {
+            shell.file_browser = Some(FileBrowser {
+                node_id: "folder-node".to_owned(),
+                node_name: "Folder Node".to_owned(),
+                path: "/srv".to_owned(),
+                parent: Some("/".to_owned()),
+                entries: vec![SftpEntry {
+                    name: "bundle".to_owned(),
+                    path: "/srv/bundle".to_owned(),
+                    is_dir: true,
+                    is_symlink: false,
+                    size: 0,
+                    modified_ms: None,
+                    permissions: Some(0o755),
+                }],
+                loading: false,
+                error: None,
+                status: None,
+                busy: None,
+                uploads: Vec::new(),
+                next_upload_id: 1,
+                active_upload: None,
+                file_action: None,
+                clipboard: None,
+            });
+            shell.enqueue_upload_folder(
+                PathBuf::from("/local/bundle"),
+                vec![
+                    LocalUploadFile {
+                        local_path: PathBuf::from("/local/bundle/a.txt"),
+                        relative_path: "bundle/a.txt".to_owned(),
+                        size: 10,
+                    },
+                    LocalUploadFile {
+                        local_path: PathBuf::from("/local/bundle/nested/b.txt"),
+                        relative_path: "bundle/nested/b.txt".to_owned(),
+                        size: 20,
+                    },
+                ],
+                cx,
+            );
+        });
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        assert_eq!(browser.uploads.len(), 2);
+        assert_eq!(browser.uploads[0].remote_path, "/srv/bundle (1)/a.txt");
+        assert_eq!(
+            browser.uploads[1].remote_path,
+            "/srv/bundle (1)/nested/b.txt"
+        );
+        assert_eq!(browser.uploads[1].local_name, "bundle/nested/b.txt");
+        assert!(
+            browser
+                .status
+                .as_deref()
+                .unwrap_or_default()
+                .contains("文件夹 bundle (1)")
+        );
+    });
 }
 
 #[test]

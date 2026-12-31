@@ -19,9 +19,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use orbit_domain::{AuthMethod, MachineInput, SecretString};
 use orbit_runtime::{
-    ContainerInfo, FileRevision, HostKeyProbe, LineEnding, ListeningPort, NativeRuntime,
-    ProcessInfo, RouteInfo, RuntimeError, RuntimePaths, RuntimeStatus, SftpEntry, SystemInventory,
-    TerminalSession, TerminalSessionEvent, TextEncoding, TextFile, open_with_default_app,
+    ContainerInfo, FileRevision, HostKeyProbe, LineEnding, ListeningPort, LocalUploadFile,
+    NativeRuntime, ProcessInfo, RouteInfo, RuntimeError, RuntimePaths, RuntimeStatus, SftpEntry,
+    SystemInventory, TerminalSession, TerminalSessionEvent, TextEncoding, TextFile,
+    open_with_default_app, scan_upload_folder,
 };
 use orbit_terminal::{
     CellFlags, TerminalColor, TerminalConfig, TerminalEmulator, TerminalNamedColor, TerminalSize,

@@ -911,6 +911,149 @@ impl OrbitShell {
         .detach();
     }
 
+    pub(super) fn pick_upload_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(browser) = self.file_browser.as_ref() else {
+            return;
+        };
+        if browser.loading || !self.is_runtime_open() {
+            return;
+        }
+        let node_id = browser.node_id.clone();
+        let directory = browser.path.clone();
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("选择要递归上传的文件夹".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                return;
+            };
+            let Some(root) = paths.pop() else {
+                return;
+            };
+            let scan_root = root.clone();
+            let task = cx
+                .background_executor()
+                .spawn(async move { scan_upload_folder(&scan_root) });
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_upload_folder_scan(node_id, directory, root, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_upload_folder_scan(
+        &mut self,
+        node_id: String,
+        directory: String,
+        root: PathBuf,
+        result: Result<Vec<LocalUploadFile>, RuntimeError>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .file_browser
+            .as_ref()
+            .is_some_and(|browser| browser.node_id == node_id && browser.path == directory)
+        {
+            self.model.activity = "目录或节点已切换，本次文件夹上传已取消".to_owned();
+            cx.notify();
+            return;
+        }
+        match result {
+            Ok(files) if files.is_empty() => {
+                if let Some(browser) = self.file_browser.as_mut() {
+                    browser.error = Some("所选文件夹没有可上传的文件".to_owned());
+                    browser.status = None;
+                }
+                self.model.activity = "所选文件夹没有可上传的文件".to_owned();
+                cx.notify();
+            }
+            Ok(files) => self.enqueue_upload_folder(root, files, cx),
+            Err(error) => {
+                let message = format!("无法读取上传文件夹 ({}): {error}", error.code());
+                if let Some(browser) = self.file_browser.as_mut() {
+                    browser.error = Some(message.clone());
+                    browser.status = None;
+                }
+                self.model.activity = message;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn enqueue_upload_folder(
+        &mut self,
+        root: PathBuf,
+        files: Vec<LocalUploadFile>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(browser) = self.file_browser.as_mut() else {
+            return;
+        };
+        let Some(root_name) = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+        else {
+            browser.error = Some("上传文件夹名称无效".to_owned());
+            browser.status = None;
+            cx.notify();
+            return;
+        };
+        let base = browser.path.clone();
+        let base_prefix = if base == "/" {
+            "/".to_owned()
+        } else {
+            format!("{}/", base.trim_end_matches('/'))
+        };
+        let reserved = browser
+            .uploads
+            .iter()
+            .filter(|task| !matches!(task.status, UploadTaskStatus::Cancelled))
+            .filter_map(|task| task.remote_path.strip_prefix(&base_prefix))
+            .map(|path| path.split('/').next().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>();
+        let remote_root_name = unique_remote_name(&browser.entries, &reserved, &root_name);
+        let relative_prefix = format!("{root_name}/");
+        let mut added = 0_usize;
+        for file in files {
+            let relative = file
+                .relative_path
+                .strip_prefix(&relative_prefix)
+                .unwrap_or(&file.relative_path);
+            let remote_path = join_remote_path(&base, &format!("{remote_root_name}/{relative}"));
+            let id = browser.next_upload_id;
+            browser.next_upload_id += 1;
+            browser.uploads.push(UploadTask {
+                id,
+                local_path: file.local_path,
+                local_name: file.relative_path,
+                remote_path,
+                progress: Arc::new(Mutex::new(UploadProgress {
+                    sent: 0,
+                    total: Some(file.size),
+                })),
+                cancel: CancellationToken::new(),
+                status: UploadTaskStatus::Queued,
+            });
+            added += 1;
+        }
+        if added == 0 {
+            return;
+        }
+        browser.error = None;
+        browser.status = Some(format!(
+            "已加入上传队列 · 文件夹 {remote_root_name} · {added} 个文件"
+        ));
+        self.model.activity = browser.status.clone().unwrap_or_default();
+        cx.notify();
+        self.start_next_upload(cx);
+    }
+
     pub(super) fn enqueue_uploads(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(browser) = self.file_browser.as_mut() else {
             return;
@@ -1598,6 +1741,28 @@ impl OrbitShell {
                                     .font_medium()
                                     .text_color(theme::text_body())
                                     .child("上传"),
+                            ),
+                    ),
+            )
+            .child(
+                Button::new("files-upload-folder")
+                    .outline()
+                    .h(px(28.))
+                    .px(px(9.))
+                    .rounded(px(7.))
+                    .disabled(editing || browser.is_none_or(|browser| browser.loading))
+                    .on_click(cx.listener(|this, _, _, cx| this.pick_upload_folder(cx)))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(theme::icon(IconName::FolderOpen, 12., theme::text_body()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_medium()
+                                    .text_color(theme::text_body())
+                                    .child("上传文件夹"),
                             ),
                     ),
             )
