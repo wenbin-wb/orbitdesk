@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::{
-    AuthMethodChoice, FileAction, FileBrowser, FileClipboardMode, LiveTerminal, OrbitShell,
-    TerminalSelection, TerminalStatus, UploadProgress, UploadTask, UploadTaskStatus,
+    AuthMethodChoice, FileAction, FileBrowser, FileClipboardMode, FileSort, LiveTerminal,
+    OrbitShell, TerminalSelection, TerminalStatus, UploadProgress, UploadTask, UploadTaskStatus,
     terminal_bytes_for_keystroke,
 };
 use crate::model::{AppSection, BrowserAction};
@@ -917,6 +917,7 @@ fn files_upload_queue_picker_retries_failures_and_cancels_tasks(cx: &mut TestApp
                 active_upload: None,
                 file_action: None,
                 clipboard: None,
+                sort: FileSort::Name,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1103,6 +1104,42 @@ fn upload_remote_paths_avoid_overwriting_existing_entries() {
     assert_eq!(super::unique_remote_name(&entries, &[], "fresh"), "fresh");
 }
 
+#[test]
+fn file_sort_keeps_directories_first_and_cycles_name_size_time() {
+    let entry = |name: &str, is_dir: bool, size: u64, modified_ms: i64| SftpEntry {
+        name: name.to_owned(),
+        path: format!("/srv/{name}"),
+        is_dir,
+        is_symlink: false,
+        size,
+        modified_ms: Some(modified_ms),
+        permissions: None,
+    };
+    let names = |entries: &[SftpEntry]| {
+        entries
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let mut entries = vec![
+        entry("zeta.txt", false, 10, 200),
+        entry("logs", true, 0, 100),
+        entry("alpha.txt", false, 30, 100),
+    ];
+    super::sort_file_entries(&mut entries, FileSort::Name);
+    assert_eq!(names(&entries), vec!["logs", "alpha.txt", "zeta.txt"]);
+
+    super::sort_file_entries(&mut entries, FileSort::Size);
+    assert_eq!(names(&entries), vec!["logs", "alpha.txt", "zeta.txt"]);
+
+    super::sort_file_entries(&mut entries, FileSort::Modified);
+    assert_eq!(names(&entries), vec!["logs", "zeta.txt", "alpha.txt"]);
+    assert_eq!(FileSort::Name.next(), FileSort::Size);
+    assert_eq!(FileSort::Size.next(), FileSort::Modified);
+    assert_eq!(FileSort::Modified.next(), FileSort::Name);
+}
+
 #[gpui_kit::test]
 fn folder_upload_preserves_nested_paths_and_avoids_root_conflicts(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
@@ -1133,6 +1170,7 @@ fn folder_upload_preserves_nested_paths_and_avoids_root_conflicts(cx: &mut TestA
                 active_upload: None,
                 file_action: None,
                 clipboard: None,
+                sort: FileSort::Name,
             });
             shell.enqueue_upload_folder(
                 PathBuf::from("/local/bundle"),
@@ -1244,6 +1282,7 @@ fn files_editor_loads_fails_saves_guards_unsaved_and_discards(cx: &mut TestAppCo
                 active_upload: None,
                 file_action: None,
                 clipboard: None,
+                sort: FileSort::Name,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1445,6 +1484,7 @@ fn files_editor_save_as_prefills_path_and_reports_remote_errors(cx: &mut TestApp
                 active_upload: None,
                 file_action: None,
                 clipboard: None,
+                sort: FileSort::Name,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1693,6 +1733,7 @@ fn files_actions_create_folder_rename_and_delete_report_remote_errors(cx: &mut T
                 active_upload: None,
                 file_action: None,
                 clipboard: None,
+                sort: FileSort::Name,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();

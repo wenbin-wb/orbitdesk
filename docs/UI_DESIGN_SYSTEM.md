@@ -91,7 +91,7 @@
 
 ### 文件工作台（SFTP）
 
-- 顶部工具条：`file-up`（上级目录）、`files-refresh`（刷新）、`files-upload`（上传本地文件）、`files-upload-folder`（递归上传文件夹）、`files-new-folder`（新建文件夹）、只读路径栏（等宽路径）、当前节点上下文、`返回主机`。
+- 顶部工具条：`file-up`（上级目录）、`files-refresh`（刷新）、`files-sort`（目录优先，名称/大小/时间循环排序）、`files-upload`（上传本地文件）、`files-upload-folder`（递归上传文件夹）、`files-new-folder`（新建文件夹）、只读路径栏（等宽路径）、当前节点上下文、`返回主机`。
 - 真实工作区：进入文件页时对选中在线节点打开 SFTP 会话读取当前目录；`start-files-browser` 就绪页、加载态、失败态（`files-retry`）与空目录提示齐全。
 - 文件列表：34px 行高，按目录优先、名称不区分大小写排序；目录/归档/图片/代码/文本使用对应 Lucide 图标，右侧显示大小与 UTC 修改时间（`MM-DD HH:MM`）。
 - 交互：点击目录进入并支持返回上级；文本/配置/源码文件进入内置编辑器；其他文件点击进入只读十六进制查看（`hex-viewer`、前 4 KiB、`hex-dump` 的偏移/HEX/ASCII 三列、截断提示、`hex-retry` 与 `hex-close`），可在查看器顶栏点击 `hex-download` 下载到 `<data_dir>/downloads/<node_id>/<安全文件名>`（文件名清洗防路径穿越）后通过系统默认应用打开（macOS `open` / Windows `start` / Linux `xdg-open`），底部状态条展示下载进度文案与结果/错误。
@@ -140,7 +140,7 @@
 - 核心测试 ID：`node-{id}`、`nav-{section}`、`open-intranet`、`toggle-status`、`back-to-fleet`、`probe-host-key`、`workspace-password`、`unlock-workspace`、`unlock-error`、`refresh-workspace` / `reset-demo`。
 - 主机页：`node-search`、`quick-connect`、`new-node`、`filter-all`、`filter-group-{n}`、`edit-node`、`delete-node`。
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`。
-- 文件工作台：`file-up`、`files-refresh`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。
+- 文件工作台：`file-up`、`files-refresh`、`files-sort`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。
 - 文本编辑器：`file-editor`、`editor-dirty`、`editor-find-replace`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
 - 系统中心：`system-refresh`、`start-system-inventory`、`system-dashboard`、`system-retry`、`system-preview`。
 - 命令面板：`open-command-palette`、`command-palette`、`palette-input`、`palette-command-{id}`。

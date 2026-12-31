@@ -139,6 +139,33 @@ struct FileBrowser {
     active_upload: Option<u64>,
     file_action: Option<FileAction>,
     clipboard: Option<FileClipboard>,
+    sort: FileSort,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum FileSort {
+    #[default]
+    Name,
+    Size,
+    Modified,
+}
+
+impl FileSort {
+    fn next(self) -> Self {
+        match self {
+            Self::Name => Self::Size,
+            Self::Size => Self::Modified,
+            Self::Modified => Self::Name,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "名称",
+            Self::Size => "大小",
+            Self::Modified => "时间",
+        }
+    }
 }
 
 enum FileAction {

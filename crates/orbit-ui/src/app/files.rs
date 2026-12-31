@@ -38,6 +38,7 @@ impl OrbitShell {
             active_upload: None,
             file_action: None,
             clipboard: None,
+            sort: FileSort::Name,
         });
         self.model.activity = format!("正在读取 {} 的文件目录…", node.name);
         self.load_files_directory(node.id, ".".to_owned(), cx);
@@ -81,7 +82,9 @@ impl OrbitShell {
                     Ok(directory) => {
                         browser.path = directory.path;
                         browser.parent = directory.parent;
-                        browser.entries = directory.entries;
+                        let mut entries = directory.entries;
+                        sort_file_entries(&mut entries, browser.sort);
+                        browser.entries = entries;
                         browser.error = None;
                         this.model.activity = format!(
                             "{} · {} · {} 项",
@@ -114,6 +117,18 @@ impl OrbitShell {
             browser.path.clone()
         };
         self.load_files_directory(node_id, path, cx);
+    }
+
+    pub(super) fn cycle_file_sort(&mut self, cx: &mut Context<Self>) {
+        let Some(browser) = self.file_browser.as_mut() else {
+            return;
+        };
+        browser.sort = browser.sort.next();
+        sort_file_entries(&mut browser.entries, browser.sort);
+        let message = format!("文件已按{}排序", browser.sort.label());
+        browser.status = Some(message.clone());
+        self.model.activity = message;
+        cx.notify();
     }
 
     pub(super) fn enter_files_dir(&mut self, path: String, cx: &mut Context<Self>) {
@@ -1831,6 +1846,27 @@ impl OrbitShell {
                     .disabled(editing || browser.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.refresh_files(cx)))
                     .child(theme::icon(IconName::RefreshCw, 13., theme::text_muted())),
+            )
+            .child(
+                Button::new("files-sort")
+                    .outline()
+                    .h(px(28.))
+                    .px(px(9.))
+                    .rounded(px(7.))
+                    .disabled(editing || browser.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.cycle_file_sort(cx)))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_medium()
+                            .text_color(theme::text_body())
+                            .child(format!(
+                                "排序 · {}",
+                                browser
+                                    .map(|browser| browser.sort.label())
+                                    .unwrap_or("名称")
+                            )),
+                    ),
             )
             .child(
                 Button::new("files-upload")
@@ -3761,6 +3797,22 @@ pub(super) fn unique_remote_name(
         }
     }
     format!("{stem}-upload{extension}")
+}
+
+pub(super) fn sort_file_entries(entries: &mut [SftpEntry], sort: FileSort) {
+    entries.sort_by(|left, right| {
+        right.is_dir.cmp(&left.is_dir).then_with(|| match sort {
+            FileSort::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+            FileSort::Size => right
+                .size
+                .cmp(&left.size)
+                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase())),
+            FileSort::Modified => right
+                .modified_ms
+                .cmp(&left.modified_ms)
+                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase())),
+        })
+    });
 }
 
 pub(super) fn validate_entry_name(name: &str) -> Option<String> {
