@@ -9,7 +9,7 @@ use russh::client;
 use russh::keys::{
     HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate, decode_secret_key,
 };
-use russh::{ChannelStream, Disconnect};
+use russh::{ChannelMsg, ChannelStream, Disconnect};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
@@ -433,7 +433,7 @@ impl SshConnection {
             _ = cancel.cancelled() => return Err(TransportError::Cancelled),
             handle = self.handle.lock() => handle,
         };
-        let channel = tokio::select! {
+        let mut channel = tokio::select! {
             _ = cancel.cancelled() => return Err(TransportError::Cancelled),
             result = timeout(
                 self.channel_open_timeout,
@@ -467,6 +467,7 @@ impl SshConnection {
                 Err(_) => return Err(TransportError::HandshakeTimeout),
             }
         };
+        await_channel_request(&mut channel, self.channel_open_timeout, &cancel).await?;
         tokio::select! {
             _ = cancel.cancelled() => return Err(TransportError::Cancelled),
             result = timeout(
@@ -480,6 +481,7 @@ impl SshConnection {
                 Err(_) => return Err(TransportError::HandshakeTimeout),
             }
         };
+        await_channel_request(&mut channel, self.channel_open_timeout, &cancel).await?;
         drop(handle);
         let (reader, writer) = channel.split();
         Ok(SshShellSession::start(reader, Arc::new(writer), cancel))
@@ -604,6 +606,32 @@ impl SshConnection {
             stdout,
             stderr,
         })
+    }
+}
+
+async fn await_channel_request(
+    channel: &mut russh::Channel<client::Msg>,
+    request_timeout: Duration,
+    cancel: &CancellationToken,
+) -> Result<(), TransportError> {
+    loop {
+        let message = tokio::select! {
+            _ = cancel.cancelled() => return Err(TransportError::Cancelled),
+            result = timeout(request_timeout, channel.wait()) => match result {
+                Ok(message) => message,
+                Err(_) => return Err(TransportError::HandshakeTimeout),
+            }
+        };
+        match message {
+            Some(ChannelMsg::Success) => return Ok(()),
+            Some(ChannelMsg::Failure) => {
+                return Err(TransportError::ChannelOpenFailed(
+                    "SSH 服务端拒绝了通道请求".to_string(),
+                ));
+            }
+            Some(ChannelMsg::Close) | None => return Err(TransportError::Closed),
+            Some(_) => {}
+        }
     }
 }
 
