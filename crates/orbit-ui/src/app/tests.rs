@@ -1,0 +1,1848 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use super::{
+    AuthMethodChoice, FileAction, FileBrowser, LiveTerminal, OrbitShell, TerminalStatus,
+    UploadProgress, UploadTask, UploadTaskStatus, terminal_bytes_for_keystroke,
+};
+use crate::model::{AppSection, BrowserAction};
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Keystroke, Modifiers, ScrollDelta, point};
+use orbit_domain::{AuthMethod, MachineInput, MachineStatus, MachineStatusReport, SecretString};
+use orbit_runtime::{
+    FileRevision, LineEnding, NativeRuntime, RuntimePaths, RuntimeStatus, SftpEntry, TextEncoding,
+};
+use orbit_storage::Storage;
+use orbit_storage::VaultEnvelope;
+use orbit_storage::vault::{hash_password_scrypt, read_key_file};
+use orbit_terminal::{TerminalConfig, TerminalEmulator, TerminalSize};
+use tokio_util::sync::CancellationToken;
+
+#[gpui_kit::test]
+fn native_shell_renders_and_drives_node_and_browser_state(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("nav-terminal").is_some());
+        assert!(window.try_find("node-gpu-lab-03").is_some());
+
+        window.click("node-gpu-lab-03", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).model.selected_node, Some(2));
+
+        window.click("open-intranet", app);
+        window.render_frame(app);
+        assert!(view.read(app).model.last_browser_action.is_none());
+
+        window.click("toggle-status", app);
+        window.render_frame(app);
+        assert!(view.read(app).model.selected().unwrap().is_online());
+
+        window.click("open-intranet", app);
+        window.render_frame(app);
+        assert_eq!(
+            view.read(app).model.last_browser_action,
+            Some(BrowserAction::Ready {
+                node_id: "gpu-lab-03".into(),
+                endpoint: "researcher@10.0.36.41:22".into(),
+            })
+        );
+
+        window.click("nav-terminal", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).model.active_section, AppSection::Terminal);
+        assert!(window.try_find("back-to-fleet").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn command_palette_opens_filters_selects_and_toggles(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(super::bind_command_keys);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+    let open_shortcut = if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-shift-p"
+    };
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let shell_focus = view
+            .read(app)
+            .shell_focus
+            .clone()
+            .expect("shell focus handle");
+        shell_focus.focus(window, app);
+        window.render_frame(app);
+        assert!(window.try_find("open-command-palette").is_some());
+        assert!(window.try_find("command-palette").is_none());
+
+        window.click("open-command-palette", app);
+        window.render_frame(app);
+        assert!(window.try_find("command-palette").is_some());
+        assert!(view.read(app).command_palette.is_some());
+
+        window.input("系统", app);
+        window.render_frame(app);
+        assert!(window.try_find("palette-command-nav-system").is_some());
+        assert!(window.try_find("palette-command-nav-fleet").is_none());
+
+        window.press("enter", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).model.active_section, AppSection::System);
+        assert!(view.read(app).command_palette.is_none());
+        assert!(window.try_find("command-palette").is_none());
+    });
+
+    cx.update(|window, app| {
+        window.press(open_shortcut, app);
+        window.render_frame(app);
+        assert!(window.try_find("command-palette").is_some());
+
+        window.press("escape", app);
+        window.render_frame(app);
+        assert!(view.read(app).command_palette.is_none());
+        assert!(window.try_find("command-palette").is_none());
+    });
+
+    cx.update(|window, app| {
+        window.press(open_shortcut, app);
+        window.render_frame(app);
+        assert!(window.try_find("command-palette").is_some());
+
+        window.press("down", app);
+        window.render_frame(app);
+        window.press("enter", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).model.active_section, AppSection::Terminal);
+        assert!(view.read(app).command_palette.is_none());
+    });
+
+    cx.update(|window, app| {
+        window.press(open_shortcut, app);
+        window.render_frame(app);
+        assert!(window.try_find("command-palette").is_some());
+        window.press(open_shortcut, app);
+        window.render_frame(app);
+        assert!(view.read(app).command_palette.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn native_shell_renders_real_sqlite_nodes(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths).expect("runtime");
+    let created = runtime
+        .create_node_blocking(MachineInput {
+            name: Some("SQLite Production".to_owned()),
+            host: Some("10.1.2.3".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    let expected_id = format!("node-{}", created.id);
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find(expected_id.clone()).is_some());
+        assert!(window.try_find("node-edge-gateway-01").is_none());
+        assert!(window.try_find("probe-host-key").is_some());
+        assert!(window.try_find("toggle-status").is_some());
+        assert_eq!(view.read(app).model.nodes.len(), 1);
+        assert_eq!(
+            view.read(app).runtime_status(),
+            Some(RuntimeStatus::Open {
+                has_password: false
+            })
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn group_filters_and_search_narrow_visible_rows_and_restore(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("node-gpu-lab-03").is_some());
+
+        window.click("filter-group-0", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).node_group_filter.as_deref(), Some("生产"));
+        assert!(window.try_find("node-gpu-lab-03").is_some());
+        assert!(window.try_find("node-staging-db-02").is_none());
+
+        window.click("filter-group-1", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).node_group_filter.as_deref(), Some("预发"));
+        assert!(window.try_find("node-gpu-lab-03").is_none());
+        assert!(window.try_find("node-staging-db-02").is_some());
+
+        window.click("filter-all", app);
+        window.render_frame(app);
+        assert!(view.read(app).node_group_filter.is_none());
+        assert!(window.try_find("node-gpu-lab-03").is_some());
+
+        let search = view.read(app).search_input.clone().expect("search input");
+        search.update(app, |state, cx| {
+            state.set_value("gpu", window, cx);
+        });
+        window.render_frame(app);
+        assert!(window.try_find("node-gpu-lab-03").is_some());
+        assert!(window.try_find("node-edge-gateway-01").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn node_editor_creates_edits_and_deletes_real_nodes(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths).expect("runtime");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("new-node").is_some());
+
+        window.click("new-node", app);
+        window.render_frame(app);
+        assert!(window.try_find("node-form-name").is_some());
+
+        window.click("node-form-submit", app);
+        window.render_frame(app);
+        assert!(window.try_find("node-form-error").is_some());
+        assert!(window.try_find("node-form-name").is_some());
+        assert!(view.read(app).model.nodes.is_empty());
+
+        let (name, host, port, user, password, group, remark) = {
+            let shell = view.read(app);
+            let editor = shell.node_editor.as_ref().expect("editor");
+            (
+                editor.name.clone(),
+                editor.host.clone(),
+                editor.port.clone(),
+                editor.user.clone(),
+                editor.password.clone(),
+                editor.group.clone(),
+                editor.remark.clone(),
+            )
+        };
+        name.update(app, |state, cx| {
+            state.set_value("Prod Gateway", window, cx);
+        });
+        host.update(app, |state, cx| {
+            state.set_value("10.20.30.40", window, cx);
+        });
+        port.update(app, |state, cx| state.set_value("2222", window, cx));
+        user.update(app, |state, cx| state.set_value("deploy", window, cx));
+        password.update(app, |state, cx| state.set_value("s3cret", window, cx));
+        group.update(app, |state, cx| state.set_value("prod", window, cx));
+        remark.update(app, |state, cx| {
+            state.set_value("primary edge", window, cx);
+        });
+        window.render_frame(app);
+        window.click("node-form-submit", app);
+        window.render_frame(app);
+
+        {
+            let shell = view.read(app);
+            assert!(shell.node_editor.is_none());
+            assert_eq!(shell.model.nodes.len(), 1);
+            let node = &shell.model.nodes[0];
+            assert_eq!(node.name, "Prod Gateway");
+            assert_eq!(node.host, "10.20.30.40");
+            assert_eq!(node.port, 2222);
+            assert_eq!(node.user, "deploy");
+            assert_eq!(node.auth_method, AuthMethod::Password);
+            assert!(node.has_credential);
+            assert_eq!(node.group, "prod");
+            assert_eq!(node.remark, "primary edge");
+            assert!(shell.model.activity.contains("已创建节点"));
+        }
+
+        window.click("edit-node", app);
+        window.render_frame(app);
+        assert!(window.try_find("node-form-name").is_some());
+        let (name, port) = {
+            let shell = view.read(app);
+            let editor = shell.node_editor.as_ref().expect("editor");
+            (editor.name.clone(), editor.port.clone())
+        };
+        assert_eq!(name.read(app).value().to_string(), "Prod Gateway");
+        name.update(app, |state, cx| {
+            state.set_value("Prod Gateway 2", window, cx);
+        });
+        port.update(app, |state, cx| state.set_value("2200", window, cx));
+        window.render_frame(app);
+        window.click("node-form-submit", app);
+        window.render_frame(app);
+        {
+            let shell = view.read(app);
+            let node = &shell.model.nodes[0];
+            assert_eq!(node.name, "Prod Gateway 2");
+            assert_eq!(node.port, 2200);
+            assert_eq!(node.auth_method, AuthMethod::Password);
+            assert!(node.has_credential);
+            assert!(shell.model.activity.contains("已保存节点"));
+        }
+
+        window.click("edit-node", app);
+        window.render_frame(app);
+        window.click("auth-key", app);
+        window.render_frame(app);
+        window.click("node-form-submit", app);
+        window.render_frame(app);
+        assert!(window.try_find("node-form-error").is_some());
+        let (key_path, key_material) = {
+            let shell = view.read(app);
+            let editor = shell.node_editor.as_ref().expect("editor");
+            assert_eq!(editor.auth_method, AuthMethodChoice::Key);
+            (editor.key_path.clone(), editor.key_material.clone())
+        };
+        key_material.update(app, |state, cx| {
+            state.set_value(
+                "-----BEGIN OPENSSH PRIVATE KEY-----\npreview\n-----END OPENSSH PRIVATE KEY-----",
+                window,
+                cx,
+            );
+        });
+        key_path.update(app, |state, cx| {
+            state.set_value("~/.ssh/id_ed25519", window, cx);
+        });
+        window.render_frame(app);
+        window.click("node-form-submit", app);
+        window.render_frame(app);
+        {
+            let shell = view.read(app);
+            assert!(shell.node_editor.is_none());
+            let node = &shell.model.nodes[0];
+            assert_eq!(node.auth_method, AuthMethod::Key);
+            assert!(node.has_credential);
+        }
+
+        window.click("delete-node", app);
+        window.render_frame(app);
+        assert!(window.try_find("delete-confirm").is_some());
+        window.click("delete-cancel", app);
+        window.render_frame(app);
+        assert!(window.try_find("delete-confirm").is_none());
+        assert_eq!(view.read(app).model.nodes.len(), 1);
+
+        window.click("delete-node", app);
+        window.render_frame(app);
+        window.click("delete-confirm", app);
+        window.render_frame(app);
+        {
+            let shell = view.read(app);
+            assert!(shell.model.nodes.is_empty());
+            assert!(shell.delete_confirm.is_none());
+            assert!(shell.model.activity.contains("已删除节点"));
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn preview_mode_node_editor_explains_that_changes_are_not_persisted(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("new-node", app);
+        window.render_frame(app);
+
+        let (host, password) = {
+            let shell = view.read(app);
+            let editor = shell.node_editor.as_ref().expect("editor");
+            (editor.host.clone(), editor.password.clone())
+        };
+        host.update(app, |state, cx| {
+            state.set_value("10.0.0.9", window, cx);
+        });
+        password.update(app, |state, cx| state.set_value("secret", window, cx));
+        window.render_frame(app);
+        window.click("node-form-submit", app);
+        window.render_frame(app);
+
+        let shell = view.read(app);
+        assert!(shell.node_editor.is_some());
+        assert!(
+            shell
+                .node_editor
+                .as_ref()
+                .and_then(|editor| editor.error.as_deref())
+                .unwrap_or_default()
+                .contains("预览工作区")
+        );
+        assert_eq!(shell.model.nodes.len(), 4);
+    });
+}
+
+fn stroke(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke {
+    Keystroke {
+        modifiers,
+        key: key.to_owned(),
+        key_char: key_char.map(str::to_owned),
+    }
+}
+
+#[test]
+fn terminal_keystrokes_map_to_pty_bytes() {
+    let plain = Modifiers::default();
+    assert_eq!(
+        terminal_bytes_for_keystroke(&stroke("a", Some("a"), plain), false),
+        Some(vec![b'a'])
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(&stroke("enter", None, plain), false),
+        Some(vec![b'\r'])
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(&stroke("backspace", None, plain), false),
+        Some(vec![0x7f])
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(&stroke("tab", None, plain), false),
+        Some(vec![b'\t'])
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(
+            &stroke(
+                "tab",
+                None,
+                Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            ),
+            false,
+        ),
+        Some(b"\x1b[Z".to_vec())
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(&stroke("up", None, plain), false),
+        Some(b"\x1b[A".to_vec())
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(&stroke("up", None, plain), true),
+        Some(b"\x1bOA".to_vec())
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(
+            &stroke(
+                "c",
+                Some("c"),
+                Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+            ),
+            false,
+        ),
+        Some(vec![0x03])
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(
+            &stroke(
+                "space",
+                Some(" "),
+                Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+            ),
+            false,
+        ),
+        Some(vec![0x00])
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(
+            &stroke(
+                "b",
+                Some("b"),
+                Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            ),
+            false,
+        ),
+        Some(vec![0x1b, b'b'])
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(&stroke("escape", None, plain), false),
+        Some(vec![0x1b])
+    );
+    assert_eq!(
+        terminal_bytes_for_keystroke(&stroke("delete", None, plain), false),
+        Some(b"\x1b[3~".to_vec())
+    );
+}
+
+#[gpui_kit::test]
+fn terminal_view_opens_live_session_gate_and_reconnect_state(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths).expect("runtime");
+    let mut ids = Vec::new();
+    for name in ["Terminal Alpha", "Terminal Beta"] {
+        let created = runtime
+            .create_node_blocking(MachineInput {
+                name: Some(name.to_owned()),
+                host: Some("127.0.0.1".to_owned()),
+                port: Some(22),
+                user: Some("ops".to_owned()),
+                auth_method: Some("password".to_owned()),
+                auth_value: Some(SecretString::from("secret")),
+                ..MachineInput::default()
+            })
+            .expect("create node");
+        let id = created.id.to_string();
+        runtime
+            .record_status_blocking(
+                &id,
+                MachineStatusReport {
+                    status: MachineStatus::Online,
+                    checked_at: Some(1),
+                    latency_ms: Some(12),
+                    refresh_error: None,
+                },
+            )
+            .expect("record online");
+        ids.push(id);
+    }
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+    let second_id = ids[1].clone();
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("nav-terminal", app);
+        window.render_frame(app);
+        let shell = view.read(app);
+        assert_eq!(shell.terminal_tabs.len(), 1);
+        assert_eq!(shell.terminal_tabs[0].node_id, ids[0]);
+        assert_eq!(shell.active_terminal, Some(shell.terminal_tabs[0].id));
+        assert!(window.try_find("terminal-surface").is_some());
+    });
+
+    cx.update(|window, app| {
+        window.click(format!("sidebar-node-{second_id}"), app);
+        window.render_frame(app);
+        let shell = view.read(app);
+        assert_eq!(shell.terminal_tabs.len(), 1);
+        assert_eq!(shell.terminal_tabs[0].node_id, ids[0]);
+        window.click("close-terminal-session", app);
+        window.render_frame(app);
+        let shell = view.read(app);
+        assert!(shell.terminal_tabs.is_empty());
+        assert!(shell.active_terminal.is_none());
+        assert!(window.try_find("start-terminal-session").is_some());
+    });
+
+    cx.update(|window, app| {
+        window.click("start-terminal-session", app);
+        window.render_frame(app);
+        let shell = view.read(app);
+        assert_eq!(shell.terminal_tabs.len(), 1);
+        assert_eq!(shell.terminal_tabs[0].node_id, ids[1]);
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app)
+                .terminal_tabs
+                .iter()
+                .any(|tab| tab.node_id == ids[1] && matches!(tab.status, TerminalStatus::Failed(_)))
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "terminal session failure state timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let shell = view.read(app);
+        let live = shell
+            .terminal_tabs
+            .iter()
+            .find(|tab| tab.node_id == ids[1])
+            .expect("live terminal");
+        match &live.status {
+            TerminalStatus::Failed(message) => {
+                assert!(message.contains("SSH_HOST_KEY_UNKNOWN"), "{message}");
+            }
+            _ => panic!("expected failed terminal state"),
+        }
+        assert!(window.try_find("reconnect-terminal").is_some());
+        assert!(shell.model.activity.contains("会话失败"));
+    });
+}
+
+#[gpui_kit::test]
+fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, vcx) = cx.add_window_view(|_, _| OrbitShell::new());
+    vcx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            let mut emulator = TerminalEmulator::new(TerminalConfig {
+                size: TerminalSize::new(40, 6).expect("terminal size"),
+                scrollback: 200,
+            })
+            .expect("terminal emulator");
+            for index in 0..200 {
+                emulator.feed(format!("history-{index}\r\n").as_bytes());
+            }
+            let snapshot = emulator.snapshot();
+            let focus = cx.focus_handle();
+            shell.terminal_tabs.push(LiveTerminal {
+                id: 99,
+                node_id: "scrollback-node".to_owned(),
+                node_name: "scrollback".to_owned(),
+                endpoint: "ops@scrollback:22".to_owned(),
+                emulator,
+                snapshot,
+                scroll_remainder: 0.,
+                session: None,
+                status: TerminalStatus::Connected,
+                focus,
+            });
+            shell.active_terminal = Some(99);
+            shell.model.select_section(AppSection::Terminal);
+            cx.notify();
+        });
+        window.render_frame(app);
+    });
+
+    vcx.update(|window, app| {
+        assert!(window.try_find("terminal-surface").is_some());
+        assert!(window.try_find("terminal-scroll-bottom").is_none());
+        let expected_size = super::terminal_size_for_window(window);
+        let resized = &view.read(app).terminal_tabs[0].snapshot.size;
+        assert_eq!((resized.cols, resized.rows), expected_size);
+
+        window.scroll("terminal-surface", ScrollDelta::Lines(point(0., 3.)), app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).terminal_tabs[0].snapshot.display_offset, 3);
+        assert!(window.try_find("terminal-scroll-bottom").is_some());
+
+        window.click("terminal-scroll-bottom", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).terminal_tabs[0].snapshot.display_offset, 0);
+        assert!(window.try_find("terminal-scroll-bottom").is_none());
+
+        window.click("terminal-surface", app);
+        window.render_frame(app);
+        window.press("shift-pageup", app);
+        window.render_frame(app);
+        let offset = view.read(app).terminal_tabs[0].snapshot.display_offset;
+        assert!(offset > 0, "shift-pageup should scroll back");
+
+        window.press("shift-end", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).terminal_tabs[0].snapshot.display_offset, 0);
+
+        window.press("shift-home", app);
+        window.render_frame(app);
+        let offset = view.read(app).terminal_tabs[0].snapshot.display_offset;
+        assert!(offset > 0, "shift-home should jump to the oldest output");
+    });
+}
+
+#[gpui_kit::test]
+fn files_view_shows_preview_in_demo_and_reports_host_key_gate_in_runtime(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+
+    {
+        let (demo_view, demo_cx) = cx.add_window_view(|_, _| OrbitShell::new());
+        demo_cx.update(|window, app| {
+            window.render_frame(app);
+            window.click("nav-files", app);
+            window.render_frame(app);
+            assert_eq!(demo_view.read(app).model.active_section, AppSection::Files);
+            assert!(window.try_find("file-list").is_some());
+            assert!(demo_view.read(app).file_browser.is_none());
+        });
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths).expect("runtime");
+    let created = runtime
+        .create_node_blocking(MachineInput {
+            name: Some("Files Node".to_owned()),
+            host: Some("127.0.0.1".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    let node_id = created.id.to_string();
+    runtime
+        .record_status_blocking(
+            &node_id,
+            MachineStatusReport {
+                status: MachineStatus::Online,
+                checked_at: Some(1),
+                latency_ms: Some(12),
+                refresh_error: None,
+            },
+        )
+        .expect("record online");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("nav-files", app);
+        window.render_frame(app);
+        assert!(view.read(app).file_browser.is_some());
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app)
+                .file_browser
+                .as_ref()
+                .and_then(|browser| browser.error.as_ref())
+                .is_some()
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "files browser error state timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let shell = view.read(app);
+        let browser = shell.file_browser.as_ref().expect("file browser");
+        assert!(
+            browser
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SSH_HOST_KEY_UNKNOWN"),
+            "{:?}",
+            browser.error
+        );
+        assert!(window.try_find("files-retry").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn files_upload_queue_picker_retries_failures_and_cancels_tasks(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths).expect("runtime");
+    let created = runtime
+        .create_node_blocking(MachineInput {
+            name: Some("Upload Node".to_owned()),
+            host: Some("127.0.0.1".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    let node_id = created.id.to_string();
+    runtime
+        .record_status_blocking(
+            &node_id,
+            MachineStatusReport {
+                status: MachineStatus::Online,
+                checked_at: Some(1),
+                latency_ms: Some(12),
+                refresh_error: None,
+            },
+        )
+        .expect("record online");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            shell.file_browser = Some(FileBrowser {
+                node_id: node_id.clone(),
+                node_name: "Upload Node".to_owned(),
+                path: "/srv".to_owned(),
+                parent: Some("/".to_owned()),
+                entries: vec![SftpEntry {
+                    name: "existing.txt".to_owned(),
+                    path: "/srv/existing.txt".to_owned(),
+                    is_dir: false,
+                    is_symlink: false,
+                    size: 12,
+                    modified_ms: Some(1_700_000_000_000),
+                }],
+                loading: false,
+                error: None,
+                status: None,
+                busy: None,
+                uploads: Vec::new(),
+                next_upload_id: 1,
+                active_upload: None,
+                file_action: None,
+            });
+            shell.model.select_section(AppSection::Files);
+            cx.notify();
+        });
+        window.render_frame(app);
+        assert!(window.try_find("files-upload").is_some());
+        window.click("files-upload", app);
+        window.render_frame(app);
+    });
+
+    assert!(cx.did_prompt_for_paths());
+    let local_a = temp.path().join("upload-a.txt");
+    let local_b = temp.path().join("upload-b.txt");
+    std::fs::write(&local_a, b"upload body a").expect("write local upload a");
+    std::fs::write(&local_b, b"upload body b").expect("write local upload b");
+    let selected = vec![local_a.clone(), local_b.clone()];
+    cx.simulate_path_prompt_response(move |options| {
+        assert!(options.files);
+        assert!(!options.directories);
+        assert!(options.multiple);
+        Some(selected.clone())
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app).file_browser.as_ref().is_some_and(|browser| {
+                browser.uploads.len() == 2
+                    && browser.active_upload.is_none()
+                    && browser
+                        .uploads
+                        .iter()
+                        .all(|task| matches!(task.status, UploadTaskStatus::Failed(_)))
+            })
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "upload queue failure state timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let shell = view.read(app);
+        let browser = shell.file_browser.as_ref().expect("file browser");
+        assert!(browser.error.is_none());
+        assert_eq!(browser.uploads.len(), 2);
+        assert_eq!(browser.uploads[0].id, 1);
+        assert_eq!(browser.uploads[0].remote_path, "/srv/upload-a.txt");
+        assert_eq!(browser.uploads[1].id, 2);
+        assert_eq!(browser.uploads[1].remote_path, "/srv/upload-b.txt");
+        for task in &browser.uploads {
+            let UploadTaskStatus::Failed(message) = &task.status else {
+                panic!("expected failed upload task");
+            };
+            assert!(message.contains("SSH_HOST_KEY_UNKNOWN"), "{message}");
+        }
+        assert_eq!(browser.status.as_deref(), Some("上传队列：0 完成 · 2 失败"));
+        assert!(window.try_find("upload-queue").is_some());
+        assert!(window.try_find("upload-retry-1").is_some());
+        assert!(window.try_find("upload-dismiss-1").is_some());
+        assert!(window.try_find("upload-cancel-1").is_none());
+
+        window.click("upload-dismiss-2", app);
+        window.render_frame(app);
+        assert_eq!(
+            view.read(app)
+                .file_browser
+                .as_ref()
+                .expect("browser")
+                .uploads
+                .len(),
+            1
+        );
+
+        window.click("upload-retry-1", app);
+        window.render_frame(app);
+        let task = &view
+            .read(app)
+            .file_browser
+            .as_ref()
+            .expect("browser")
+            .uploads[0];
+        assert!(matches!(
+            task.status,
+            UploadTaskStatus::Queued | UploadTaskStatus::Uploading
+        ));
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app).file_browser.as_ref().is_some_and(|browser| {
+                browser.active_upload.is_none()
+                    && browser
+                        .uploads
+                        .iter()
+                        .all(|task| matches!(task.status, UploadTaskStatus::Failed(_)))
+            })
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "upload retry failure state timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        let token = CancellationToken::new();
+        view.update(app, |shell, cx| {
+            let browser = shell.file_browser.as_mut().expect("file browser");
+            browser.uploads.push(UploadTask {
+                id: 3,
+                local_path: PathBuf::from("/tmp/upload-local.txt"),
+                local_name: "upload-local.txt".to_owned(),
+                remote_path: "/srv/upload-local.txt".to_owned(),
+                progress: Arc::new(Mutex::new(UploadProgress {
+                    sent: 512,
+                    total: Some(1024),
+                })),
+                cancel: token.clone(),
+                status: UploadTaskStatus::Uploading,
+            });
+            browser.active_upload = Some(3);
+            browser.status = Some("正在上传 upload-local.txt…".to_owned());
+            cx.notify();
+        });
+        window.render_frame(app);
+        assert!(window.try_find("upload-cancel-3").is_some());
+        window.click("upload-cancel-3", app);
+        window.render_frame(app);
+        assert!(token.is_cancelled());
+        let shell = view.read(app);
+        let browser = shell.file_browser.as_ref().expect("file browser");
+        assert_eq!(
+            browser.status.as_deref(),
+            Some("正在取消上传 upload-local.txt…")
+        );
+    });
+}
+
+#[test]
+fn upload_remote_paths_avoid_overwriting_existing_entries() {
+    let entries = vec![
+        SftpEntry {
+            name: "notes.txt".to_owned(),
+            path: "/srv/notes.txt".to_owned(),
+            is_dir: false,
+            is_symlink: false,
+            size: 10,
+            modified_ms: None,
+        },
+        SftpEntry {
+            name: "notes (1).txt".to_owned(),
+            path: "/srv/notes (1).txt".to_owned(),
+            is_dir: false,
+            is_symlink: false,
+            size: 10,
+            modified_ms: None,
+        },
+    ];
+    assert_eq!(super::join_remote_path("/", "a.txt"), "/a.txt");
+    assert_eq!(super::join_remote_path("/srv", "a.txt"), "/srv/a.txt");
+    assert_eq!(super::unique_remote_name(&[], &[], "a.txt"), "a.txt");
+    assert_eq!(
+        super::unique_remote_name(&[], &["a.txt".to_owned()], "a.txt"),
+        "a (1).txt"
+    );
+    assert_eq!(
+        super::unique_remote_name(&entries, &[], "notes.txt"),
+        "notes (2).txt"
+    );
+    assert_eq!(super::unique_remote_name(&entries, &[], "fresh"), "fresh");
+}
+
+#[test]
+fn editable_text_file_detection_covers_common_config_and_source_formats() {
+    for name in [
+        "notes.txt",
+        "README.md",
+        "compose.yaml",
+        "config.json",
+        "Dockerfile",
+        ".env",
+        "deploy.sh",
+        "main.rs",
+    ] {
+        assert!(super::is_editable_text_file(name), "{name}");
+    }
+    for name in ["release.tar.gz", "photo.png", "app.bin", "video.mp4"] {
+        assert!(!super::is_editable_text_file(name), "{name}");
+    }
+}
+
+#[gpui_kit::test]
+fn files_editor_loads_fails_saves_guards_unsaved_and_discards(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths).expect("runtime");
+    let created = runtime
+        .create_node_blocking(MachineInput {
+            name: Some("Editor Node".to_owned()),
+            host: Some("127.0.0.1".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    let node_id = created.id.to_string();
+    runtime
+        .record_status_blocking(
+            &node_id,
+            MachineStatusReport {
+                status: MachineStatus::Online,
+                checked_at: Some(1),
+                latency_ms: Some(12),
+                refresh_error: None,
+            },
+        )
+        .expect("record online");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            shell.file_browser = Some(FileBrowser {
+                node_id: node_id.clone(),
+                node_name: "Editor Node".to_owned(),
+                path: "/srv".to_owned(),
+                parent: Some("/".to_owned()),
+                entries: vec![SftpEntry {
+                    name: "notes.txt".to_owned(),
+                    path: "/srv/notes.txt".to_owned(),
+                    is_dir: false,
+                    is_symlink: false,
+                    size: 11,
+                    modified_ms: Some(1_700_000_000_000),
+                }],
+                loading: false,
+                error: None,
+                status: None,
+                busy: None,
+                uploads: Vec::new(),
+                next_upload_id: 1,
+                active_upload: None,
+                file_action: None,
+            });
+            shell.model.select_section(AppSection::Files);
+            cx.notify();
+        });
+        window.render_frame(app);
+        window.click("file-entry-notes.txt", app);
+        window.render_frame(app);
+        assert!(view.read(app).file_editor.is_some());
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app)
+                .file_editor
+                .as_ref()
+                .is_some_and(|editor| !editor.loading && editor.error.is_some())
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "editor load failure timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let shell = view.read(app);
+        let editor = shell.file_editor.as_ref().expect("editor state");
+        assert!(
+            editor
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SSH_HOST_KEY_UNKNOWN"),
+            "{:?}",
+            editor.error
+        );
+        assert!(window.try_find("editor-retry").is_some());
+        assert!(window.try_find("editor-close").is_some());
+
+        view.update(app, |shell, cx| {
+            let editor = shell.file_editor.as_mut().expect("editor state");
+            editor.loading = false;
+            editor.error = None;
+            editor.conflict = false;
+            editor.original = "hello".to_owned();
+            editor.revision = Some(FileRevision {
+                size: 5,
+                modified_ms: Some(1_700_000_000_000),
+            });
+            editor.status = Some("已加载 · 5 B".to_owned());
+            let input = editor.input.clone();
+            input.update(cx, |state, cx| state.set_value("hello", window, cx));
+            cx.notify();
+        });
+        window.render_frame(app);
+        assert!(window.try_find("file-editor").is_some());
+        assert!(window.try_find("editor-dirty").is_none());
+
+        let input = view
+            .read(app)
+            .file_editor
+            .as_ref()
+            .expect("editor")
+            .input
+            .clone();
+        input.update(app, |state, cx| state.set_value("hello edited", window, cx));
+        window.render_frame(app);
+        assert!(window.try_find("editor-dirty").is_some());
+
+        window.click("editor-save", app);
+        window.render_frame(app);
+        assert!(view.read(app).file_editor.as_ref().expect("editor").saving);
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app).file_editor.as_ref().is_some_and(|editor| {
+                !editor.saving
+                    && editor
+                        .error
+                        .as_deref()
+                        .unwrap_or_default()
+                        .contains("保存失败")
+            })
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "editor save failure timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let shell = view.read(app);
+        let editor = shell.file_editor.as_ref().expect("editor");
+        assert!(
+            editor
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SSH_HOST_KEY_UNKNOWN"),
+            "{:?}",
+            editor.error
+        );
+        assert!(window.try_find("editor-error").is_some());
+
+        window.click("editor-close", app);
+        window.render_frame(app);
+        assert!(window.try_find("editor-close-confirm").is_some());
+        assert!(
+            view.read(app)
+                .file_editor
+                .as_ref()
+                .expect("editor")
+                .confirm_close
+        );
+
+        window.click("editor-keep-editing", app);
+        window.render_frame(app);
+        assert!(window.try_find("editor-close-confirm").is_none());
+        assert!(view.read(app).file_editor.is_some());
+
+        window.click("editor-close", app);
+        window.render_frame(app);
+        assert!(window.try_find("editor-close-confirm").is_some());
+        window.click("editor-discard", app);
+        window.render_frame(app);
+        assert!(view.read(app).file_editor.is_none());
+        assert!(window.try_find("file-list").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn files_editor_save_as_prefills_path_and_reports_remote_errors(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths).expect("runtime");
+    let created = runtime
+        .create_node_blocking(MachineInput {
+            name: Some("Save As Node".to_owned()),
+            host: Some("127.0.0.1".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    let node_id = created.id.to_string();
+    runtime
+        .record_status_blocking(
+            &node_id,
+            MachineStatusReport {
+                status: MachineStatus::Online,
+                checked_at: Some(1),
+                latency_ms: Some(12),
+                refresh_error: None,
+            },
+        )
+        .expect("record online");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            shell.file_browser = Some(FileBrowser {
+                node_id: node_id.clone(),
+                node_name: "Save As Node".to_owned(),
+                path: "/srv".to_owned(),
+                parent: Some("/".to_owned()),
+                entries: vec![SftpEntry {
+                    name: "notes.txt".to_owned(),
+                    path: "/srv/notes.txt".to_owned(),
+                    is_dir: false,
+                    is_symlink: false,
+                    size: 5,
+                    modified_ms: Some(1_700_000_000_000),
+                }],
+                loading: false,
+                error: None,
+                status: None,
+                busy: None,
+                uploads: Vec::new(),
+                next_upload_id: 1,
+                active_upload: None,
+                file_action: None,
+            });
+            shell.model.select_section(AppSection::Files);
+            cx.notify();
+        });
+        window.render_frame(app);
+        window.click("file-entry-notes.txt", app);
+        window.render_frame(app);
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app)
+                .file_editor
+                .as_ref()
+                .is_some_and(|editor| !editor.loading && editor.error.is_some())
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "editor load timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            let editor = shell.file_editor.as_mut().expect("editor");
+            editor.loading = false;
+            editor.error = None;
+            editor.conflict = false;
+            editor.original = "alpha".to_owned();
+            editor.revision = Some(FileRevision {
+                size: 5,
+                modified_ms: None,
+            });
+            editor.encoding = TextEncoding::Utf16Le;
+            editor.line_ending = LineEnding::Crlf;
+            let input = editor.input.clone();
+            input.update(cx, |state, cx| state.set_value("alpha", window, cx));
+            cx.notify();
+        });
+        window.render_frame(app);
+        assert!(window.try_find("editor-save-as").is_some());
+
+        window.click("editor-save-as", app);
+        window.render_frame(app);
+        assert!(window.try_find("editor-save-as-input").is_some());
+        assert_eq!(
+            view.read(app)
+                .file_editor
+                .as_ref()
+                .and_then(|editor| editor.save_as.as_ref())
+                .map(|save_as| save_as.input.read(app).value().to_string()),
+            Some("/srv/notes.txt".to_owned())
+        );
+
+        let save_input = view
+            .read(app)
+            .file_editor
+            .as_ref()
+            .expect("editor")
+            .save_as
+            .as_ref()
+            .expect("save as")
+            .input
+            .clone();
+        save_input.update(app, |state, cx| state.set_value("/srv/", window, cx));
+        window.render_frame(app);
+        window.click("editor-save-as-confirm", app);
+        window.render_frame(app);
+        let error = view
+            .read(app)
+            .file_editor
+            .as_ref()
+            .and_then(|editor| editor.save_as.as_ref())
+            .and_then(|save_as| save_as.error.clone());
+        assert_eq!(error.as_deref(), Some("请输入完整的远端文件路径"));
+
+        save_input.update(app, |state, cx| {
+            state.set_value("/srv/notes-copy.txt", window, cx)
+        });
+        window.render_frame(app);
+        window.click("editor-save-as-confirm", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .file_editor
+                .as_ref()
+                .expect("editor")
+                .save_as
+                .as_ref()
+                .expect("save as")
+                .saving
+        );
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app)
+                .file_editor
+                .as_ref()
+                .and_then(|editor| editor.save_as.as_ref())
+                .is_some_and(|save_as| {
+                    !save_as.saving
+                        && save_as
+                            .error
+                            .as_deref()
+                            .unwrap_or_default()
+                            .contains("另存为失败")
+                })
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "save-as failure timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("editor-save-as-error").is_some());
+        let error = view
+            .read(app)
+            .file_editor
+            .as_ref()
+            .and_then(|editor| editor.save_as.as_ref())
+            .and_then(|save_as| save_as.error.clone())
+            .unwrap_or_default();
+        assert!(error.contains("SSH_HOST_KEY_UNKNOWN"), "{error}");
+
+        window.click("editor-save-as-cancel", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .file_editor
+                .as_ref()
+                .expect("editor")
+                .save_as
+                .is_none()
+        );
+        assert!(window.try_find("editor-save-as-input").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn files_actions_create_folder_rename_and_delete_report_remote_errors(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths).expect("runtime");
+    let created = runtime
+        .create_node_blocking(MachineInput {
+            name: Some("File Ops Node".to_owned()),
+            host: Some("127.0.0.1".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    let node_id = created.id.to_string();
+    runtime
+        .record_status_blocking(
+            &node_id,
+            MachineStatusReport {
+                status: MachineStatus::Online,
+                checked_at: Some(1),
+                latency_ms: Some(12),
+                refresh_error: None,
+            },
+        )
+        .expect("record online");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            shell.file_browser = Some(FileBrowser {
+                node_id: node_id.clone(),
+                node_name: "File Ops Node".to_owned(),
+                path: "/srv".to_owned(),
+                parent: Some("/".to_owned()),
+                entries: vec![
+                    SftpEntry {
+                        name: "logs".to_owned(),
+                        path: "/srv/logs".to_owned(),
+                        is_dir: true,
+                        is_symlink: false,
+                        size: 0,
+                        modified_ms: Some(1_700_000_000_000),
+                    },
+                    SftpEntry {
+                        name: "notes.txt".to_owned(),
+                        path: "/srv/notes.txt".to_owned(),
+                        is_dir: false,
+                        is_symlink: false,
+                        size: 5,
+                        modified_ms: Some(1_700_000_000_000),
+                    },
+                ],
+                loading: false,
+                error: None,
+                status: None,
+                busy: None,
+                uploads: Vec::new(),
+                next_upload_id: 1,
+                active_upload: None,
+                file_action: None,
+            });
+            shell.model.select_section(AppSection::Files);
+            cx.notify();
+        });
+        window.render_frame(app);
+        assert!(window.try_find("files-new-folder").is_some());
+
+        window.click("files-new-folder", app);
+        window.render_frame(app);
+        assert!(window.try_find("file-new-folder-input").is_some());
+        let input = action_input(app, &view, true);
+        input.update(app, |state, cx| state.set_value("bad/name", window, cx));
+        window.render_frame(app);
+        window.click("file-new-folder-confirm", app);
+        window.render_frame(app);
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        let Some(FileAction::NewFolder { error, busy, .. }) = browser.file_action.as_ref() else {
+            panic!("expected new folder action");
+        };
+        assert!(!*busy);
+        assert!(
+            error.as_deref().unwrap_or_default().contains("名称无效"),
+            "{error:?}"
+        );
+        window.click("file-new-folder-cancel", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .file_browser
+                .as_ref()
+                .expect("browser")
+                .file_action
+                .is_none()
+        );
+    });
+
+    cx.update(|window, app| {
+        window.click("files-new-folder", app);
+        window.render_frame(app);
+        let input = action_input(app, &view, true);
+        input.update(app, |state, cx| state.set_value("newdir", window, cx));
+        window.render_frame(app);
+        window.click("file-new-folder-confirm", app);
+        window.render_frame(app);
+    });
+    wait_for_action_error(cx, &view);
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("file-action-error").is_some());
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        let Some(FileAction::NewFolder { error, busy, .. }) = browser.file_action.as_ref() else {
+            panic!("expected new folder action");
+        };
+        assert!(!*busy);
+        assert!(
+            error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SSH_HOST_KEY_UNKNOWN"),
+            "{error:?}"
+        );
+        window.click("file-new-folder-cancel", app);
+        window.render_frame(app);
+    });
+
+    cx.update(|window, app| {
+        window.click("file-rename-notes.txt", app);
+        window.render_frame(app);
+        assert!(window.try_find("file-rename-input").is_some());
+        assert_eq!(
+            action_input(app, &view, false)
+                .read(app)
+                .value()
+                .to_string(),
+            "notes.txt"
+        );
+        let input = action_input(app, &view, false);
+        input.update(app, |state, cx| state.set_value("renamed.txt", window, cx));
+        window.render_frame(app);
+        window.click("file-rename-confirm", app);
+        window.render_frame(app);
+    });
+    wait_for_action_error(cx, &view);
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        let Some(FileAction::Rename { error, busy, .. }) = browser.file_action.as_ref() else {
+            panic!("expected rename action");
+        };
+        assert!(!*busy);
+        assert!(
+            error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SSH_HOST_KEY_UNKNOWN"),
+            "{error:?}"
+        );
+        window.click("file-rename-cancel", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .file_browser
+                .as_ref()
+                .expect("browser")
+                .file_action
+                .is_none()
+        );
+    });
+
+    cx.update(|window, app| {
+        window.click("file-delete-logs", app);
+        window.render_frame(app);
+        assert!(window.try_find("file-delete-confirm").is_some());
+        window.click("file-delete-confirm", app);
+        window.render_frame(app);
+    });
+    wait_for_action_error(cx, &view);
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        let Some(FileAction::Delete { error, busy, .. }) = browser.file_action.as_ref() else {
+            panic!("expected delete action");
+        };
+        assert!(!*busy);
+        assert!(
+            error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SSH_HOST_KEY_UNKNOWN"),
+            "{error:?}"
+        );
+        window.click("file-delete-cancel", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .file_browser
+                .as_ref()
+                .expect("browser")
+                .file_action
+                .is_none()
+        );
+    });
+}
+
+fn action_input(
+    app: &gpui_kit::App,
+    view: &gpui_kit::Entity<OrbitShell>,
+    new_folder: bool,
+) -> gpui_kit::Entity<gpui_kit::component::input::InputState> {
+    let browser = view.read(app).file_browser.as_ref().expect("browser");
+    match (&browser.file_action, new_folder) {
+        (Some(FileAction::NewFolder { input, .. }), true) => input.clone(),
+        (Some(FileAction::Rename { input, .. }), false) => input.clone(),
+        _ => panic!("unexpected file action"),
+    }
+}
+
+fn wait_for_action_error(
+    cx: &mut gpui_kit::VisualTestContext,
+    view: &gpui_kit::Entity<OrbitShell>,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            let browser = view.read(app).file_browser.as_ref();
+            browser
+                .and_then(|browser| browser.file_action.as_ref())
+                .is_some_and(|action| match action {
+                    FileAction::NewFolder { error, busy, .. }
+                    | FileAction::Rename { error, busy, .. }
+                    | FileAction::Delete { error, busy, .. } => !*busy && error.is_some(),
+                })
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "file action error state timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[gpui_kit::test]
+fn system_view_shows_preview_in_demo_and_reports_host_key_gate_in_runtime(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+
+    {
+        let (demo_view, demo_cx) = cx.add_window_view(|_, _| OrbitShell::new());
+        demo_cx.update(|window, app| {
+            window.render_frame(app);
+            window.click("nav-system", app);
+            window.render_frame(app);
+            assert_eq!(demo_view.read(app).model.active_section, AppSection::System);
+            assert!(window.try_find("system-preview").is_some());
+            assert!(demo_view.read(app).system_state.is_none());
+        });
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths).expect("runtime");
+    let created = runtime
+        .create_node_blocking(MachineInput {
+            name: Some("System Node".to_owned()),
+            host: Some("127.0.0.1".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    let node_id = created.id.to_string();
+    runtime
+        .record_status_blocking(
+            &node_id,
+            MachineStatusReport {
+                status: MachineStatus::Online,
+                checked_at: Some(1),
+                latency_ms: Some(12),
+                refresh_error: None,
+            },
+        )
+        .expect("record online");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("nav-system", app);
+        window.render_frame(app);
+        assert!(view.read(app).system_state.is_some());
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app)
+                .system_state
+                .as_ref()
+                .and_then(|state| state.error.as_ref())
+                .is_some()
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "system inventory error state timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let shell = view.read(app);
+        let state = shell.system_state.as_ref().expect("system state");
+        assert!(
+            state
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SSH_HOST_KEY_UNKNOWN"),
+            "{:?}",
+            state.error
+        );
+        assert!(state.inventory.is_none());
+        assert!(window.try_find("system-retry").is_some());
+        assert!(window.try_find("system-dashboard").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn locked_workspace_rejects_wrong_password_then_unlocks_real_nodes(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = RuntimePaths::for_data_dir(temp.path());
+    let runtime = NativeRuntime::open(paths.clone()).expect("runtime");
+    let created = runtime
+        .create_node_blocking(MachineInput {
+            name: Some("Locked SQLite Node".to_owned()),
+            host: Some("10.9.8.7".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    let expected_id = format!("node-{}", created.id);
+    drop(runtime);
+
+    let key = read_key_file(&paths.key_file)
+        .expect("read key")
+        .expect("key file");
+    let vault = VaultEnvelope::wrap(&key, "correct-password").expect("vault");
+    let password_hash = hash_password_scrypt("correct-password").expect("hash");
+    let mut storage = Storage::open(&paths.database).expect("storage");
+    storage
+        .replace_security_sections(Some(&password_hash), Some(&vault))
+        .expect("lock workspace");
+    drop(storage);
+
+    let locked = NativeRuntime::open(paths).expect("locked runtime");
+    assert_eq!(
+        locked.status().expect("status"),
+        RuntimeStatus::Locked {
+            has_password: true,
+            has_vault: true
+        }
+    );
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(locked, window, cx));
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("workspace-password").is_some());
+        assert!(window.try_find("unlock-workspace").is_some());
+        assert!(window.try_find(expected_id.clone()).is_none());
+        assert_eq!(
+            view.read(app).runtime_status(),
+            Some(RuntimeStatus::Locked {
+                has_password: true,
+                has_vault: true
+            })
+        );
+
+        let input = view
+            .read(app)
+            .password_input
+            .clone()
+            .expect("password input");
+        input.update(app, |input, cx| {
+            input.set_value("wrong-password", window, cx);
+        });
+        window.render_frame(app);
+        window.click("unlock-workspace", app);
+        window.render_frame(app);
+        assert!(
+            window.try_find("unlock-error").is_some(),
+            "unlock_error={:?} input={:?} status={:?}",
+            view.read(app).unlock_error,
+            input.read(app).value(),
+            view.read(app).runtime_status()
+        );
+        assert!(view.read(app).runtime_status().expect("status").is_locked());
+
+        input.update(app, |input, cx| {
+            input.set_value("correct-password", window, cx);
+        });
+        window.render_frame(app);
+        window.click("unlock-workspace", app);
+        window.render_frame(app);
+        assert!(window.try_find("unlock-error").is_none());
+        assert!(window.try_find(expected_id.clone()).is_some());
+        assert_eq!(
+            view.read(app).runtime_status(),
+            Some(RuntimeStatus::Open { has_password: true })
+        );
+    });
+}

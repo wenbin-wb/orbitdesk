@@ -1,0 +1,29 @@
+{
+  "parameters": {
+    "N": 16384,
+    "r": 8,
+    "p": 1,
+    "passwordHashLength": 64,
+    "vaultKeyLength": 32
+  },
+  "password": "NodeVaultPass12",
+  "fixedSaltHex": "000102030405060708090a0b0c0d0e0f",
+  "passwordHash": "scrypt$000102030405060708090a0b0c0d0e0f$e4b8b2d28aac8779fdb7fc18dc5f714a0c4e6b38d43152ae033b8fc8eb5a062fd720a6ecced09ee6b25fa6bf124204c3a4b119660d7810a8a3be862ab48bf606",
+  "legacyPasswordSha256": "14b62a9ef24276f892df6ed9d895ebd529dd8ba3ed7109e3bd4871fdd76bfd2a",
+  "dataKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "secretPlaintext": "machine-secret-中文-🔐",
+  "secretNonceHex": "101112131415161718191a1b",
+  "secretCiphertextBase64": "EBESExQVFhcYGRobdODQgBK/gLaqxa3q9mYCmxCf+34gp1+euRBrb2oNRLdv/aiYnO+nLnNp",
+  "vaultPassword": "NodeVaultPass12",
+  "vaultSaltHex": "202122232425262728292a2b2c2d2e2f",
+  "vaultIvHex": "303132333435363738393a3b",
+  "vault": {
+    "version": 1,
+    "algorithm": "scrypt",
+    "N": 16384,
+    "r": 8,
+    "p": 1,
+    "salt": "202122232425262728292a2b2c2d2e2f",
+    "wrappedKey": "MDEyMzQ1Njc4OTo7CbTOu36JMFOyLfJuEQahlOAv/9OH9A+UpAOsLzpwV80TurulsReaPvVSI6sgzzh8"
+  }
+}

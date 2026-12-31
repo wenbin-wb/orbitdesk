@@ -1,0 +1,1391 @@
+//! 原生终端工作区：多标签会话、滚动回看、尺寸同步与渲染。
+
+use super::*;
+
+impl OrbitShell {
+    pub(super) fn open_terminal_for_selected(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(node) = self.model.selected().cloned() else {
+            return;
+        };
+        if !node.is_online() {
+            self.model.activity = format!("{} 当前离线，无法建立 SSH 会话", node.name);
+            cx.notify();
+            return;
+        }
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
+        if let Some(index) = self
+            .terminal_tabs
+            .iter()
+            .position(|tab| tab.node_id == node.id)
+        {
+            let tab = &self.terminal_tabs[index];
+            if matches!(
+                tab.status,
+                TerminalStatus::Connecting | TerminalStatus::Connected
+            ) {
+                let tab_id = tab.id;
+                let focus = tab.focus.clone();
+                self.active_terminal = Some(tab_id);
+                window.focus(&focus, cx);
+                cx.notify();
+                return;
+            }
+            self.restart_terminal_tab(index, &node, window, cx);
+            return;
+        }
+
+        let (cols, rows) = terminal_size_for_window(window);
+        let Some((emulator, snapshot)) = new_terminal_emulator(cols, rows) else {
+            return;
+        };
+        let focus = cx.focus_handle();
+        let tab_id = self.next_terminal_id;
+        self.next_terminal_id += 1;
+        self.terminal_tabs.push(LiveTerminal {
+            id: tab_id,
+            node_id: node.id.clone(),
+            node_name: node.name.clone(),
+            endpoint: node.endpoint(),
+            emulator,
+            snapshot,
+            scroll_remainder: 0.,
+            session: None,
+            status: TerminalStatus::Connecting,
+            focus: focus.clone(),
+        });
+        self.active_terminal = Some(tab_id);
+        window.focus(&focus, cx);
+        self.start_terminal_io(tab_id, node.id.clone(), (cols, rows), runtime, cx);
+        cx.notify();
+    }
+
+    pub(super) fn restart_terminal_tab(
+        &mut self,
+        index: usize,
+        node: &NodeSummary,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
+        let (cols, rows) = terminal_size_for_window(window);
+        let Some((emulator, snapshot)) = new_terminal_emulator(cols, rows) else {
+            return;
+        };
+        let (tab_id, focus) = {
+            let tab = &mut self.terminal_tabs[index];
+            if let Some(session) = tab.session.take() {
+                session.close();
+            }
+            tab.node_name = node.name.clone();
+            tab.endpoint = node.endpoint();
+            tab.emulator = emulator;
+            tab.snapshot = snapshot;
+            tab.scroll_remainder = 0.;
+            tab.status = TerminalStatus::Connecting;
+            (tab.id, tab.focus.clone())
+        };
+        self.active_terminal = Some(tab_id);
+        window.focus(&focus, cx);
+        self.start_terminal_io(tab_id, node.id.clone(), (cols, rows), runtime, cx);
+        cx.notify();
+    }
+
+    pub(super) fn start_terminal_io(
+        &mut self,
+        tab_id: u64,
+        node_id: String,
+        size: (u16, u16),
+        runtime: NativeRuntime,
+        cx: &mut Context<Self>,
+    ) {
+        let node_name = self
+            .terminal_tabs
+            .iter()
+            .find(|tab| tab.id == tab_id)
+            .map(|tab| tab.node_name.clone())
+            .unwrap_or_default();
+        self.model.activity = format!("正在建立 {node_name} 的 SSH 会话…");
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { runtime.open_terminal_blocking(&node_id, size.0, size.1) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let started = this.update(cx, |this, cx| {
+                let Some(tab) = this.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+                    return false;
+                };
+                match result {
+                    Ok(session) => {
+                        tab.session = Some(session);
+                        true
+                    }
+                    Err(error) => {
+                        tab.status = TerminalStatus::Failed(format!(
+                            "无法建立 SSH 会话 ({}): {error}",
+                            error.code()
+                        ));
+                        this.model.activity =
+                            format!("{node_name} 会话失败 ({}): {error}", error.code());
+                        cx.notify();
+                        false
+                    }
+                }
+            });
+            if let Ok(true) = started {
+                let _ = this.update(cx, |this, cx| {
+                    this.start_terminal_pump(tab_id, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn start_terminal_pump(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(25))
+                    .await;
+                let Ok(keep_going) =
+                    this.update(cx, |this, cx| this.pump_terminal_events(tab_id, cx))
+                else {
+                    break;
+                };
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn pump_terminal_events(&mut self, tab_id: u64, cx: &mut Context<Self>) -> bool {
+        let (events, closed, node_name) = {
+            let Some(tab) = self.terminal_tabs.iter().find(|tab| tab.id == tab_id) else {
+                return false;
+            };
+            let Some(session) = tab.session.as_ref() else {
+                return true;
+            };
+            (session.drain(), session.is_closed(), tab.node_name.clone())
+        };
+        let Some(live) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return false;
+        };
+
+        let mut changed = false;
+        let mut activity: Option<String> = None;
+        let mut terminal_ended = false;
+        for event in events {
+            match event {
+                TerminalSessionEvent::Connected => {
+                    live.status = TerminalStatus::Connected;
+                    activity = Some(format!("{node_name} 已连接 · SSH 会话就绪"));
+                    changed = true;
+                }
+                TerminalSessionEvent::Data(data) => {
+                    live.emulator.feed(&data);
+                    changed = true;
+                }
+                TerminalSessionEvent::Exited(code) => {
+                    live.status = TerminalStatus::Closed;
+                    activity = Some(match code {
+                        Some(code) => format!("{node_name} 会话已退出 · exit {code}"),
+                        None => format!("{node_name} 会话已退出"),
+                    });
+                    changed = true;
+                }
+                TerminalSessionEvent::Error(message) => {
+                    live.status = TerminalStatus::Failed(message.clone());
+                    activity = Some(format!("{node_name} 终端错误: {message}"));
+                    changed = true;
+                    terminal_ended = true;
+                }
+                TerminalSessionEvent::Closed => {
+                    if !matches!(live.status, TerminalStatus::Failed(_)) {
+                        live.status = TerminalStatus::Closed;
+                        activity = Some(format!("{node_name} 会话已结束"));
+                    }
+                    changed = true;
+                    terminal_ended = true;
+                }
+            }
+        }
+        if changed {
+            live.snapshot = live.emulator.snapshot();
+        }
+        if let Some(message) = activity {
+            self.model.activity = message;
+        }
+        if changed {
+            cx.notify();
+        }
+        !terminal_ended && !closed
+    }
+
+    pub(super) fn close_terminal_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        if let Some(index) = self.terminal_tabs.iter().position(|tab| tab.id == tab_id) {
+            let removed = self.terminal_tabs.remove(index);
+            if let Some(session) = removed.session.as_ref() {
+                session.close();
+            }
+            if self.active_terminal == Some(tab_id) {
+                self.active_terminal = self
+                    .terminal_tabs
+                    .get(index)
+                    .or_else(|| self.terminal_tabs.last())
+                    .map(|tab| tab.id);
+            }
+            self.model.activity = format!("已关闭 {} 的终端标签", removed.node_name);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_terminal_session(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.active_terminal {
+            self.close_terminal_tab(tab_id, cx);
+        }
+    }
+
+    pub(super) fn reconnect_terminal_tab(
+        &mut self,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.terminal_tabs.iter().position(|tab| tab.id == tab_id) else {
+            return;
+        };
+        let node_id = self.terminal_tabs[index].node_id.clone();
+        let Some(node) = self
+            .model
+            .nodes
+            .iter()
+            .find(|node| node.id == node_id)
+            .cloned()
+        else {
+            if let Some(tab) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) {
+                tab.status = TerminalStatus::Failed("节点已从工作区删除".to_owned());
+            }
+            cx.notify();
+            return;
+        };
+        self.restart_terminal_tab(index, &node, window, cx);
+    }
+
+    pub(super) fn handle_terminal_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_terminal else {
+            return;
+        };
+        let Some(live) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        let modifiers = event.keystroke.modifiers;
+        let key = event.keystroke.key.to_ascii_lowercase();
+        if modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform {
+            let handled = match key.as_str() {
+                "pageup" => {
+                    live.emulator.scroll_page_up();
+                    true
+                }
+                "pagedown" => {
+                    live.emulator.scroll_page_down();
+                    true
+                }
+                "home" => {
+                    live.emulator.scroll_to_top();
+                    true
+                }
+                "end" => {
+                    live.emulator.scroll_to_bottom();
+                    true
+                }
+                _ => false,
+            };
+            if handled {
+                live.scroll_remainder = 0.;
+                live.snapshot = live.emulator.snapshot();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+        if !matches!(
+            live.status,
+            TerminalStatus::Connected | TerminalStatus::Connecting
+        ) {
+            return;
+        }
+        let paste_shortcut = (modifiers.platform && key == "v")
+            || (modifiers.control && modifiers.shift && key == "v");
+        if paste_shortcut {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                snap_terminal_to_bottom(live);
+                let mut payload = text.replace("\r\n", "\r").replace('\n', "\r");
+                if live.snapshot.bracketed_paste {
+                    payload = format!("\x1b[200~{payload}\x1b[201~");
+                }
+                if let Some(session) = live.session.as_ref() {
+                    session.send_input(payload.into_bytes());
+                }
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if modifiers.platform {
+            return;
+        }
+        if let Some(bytes) =
+            terminal_bytes_for_keystroke(&event.keystroke, live.snapshot.application_cursor)
+        {
+            snap_terminal_to_bottom(live);
+            if let Some(session) = live.session.as_ref() {
+                session.send_input(bytes);
+            }
+            cx.stop_propagation();
+        }
+    }
+
+    pub(super) fn handle_terminal_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_terminal else {
+            return;
+        };
+        let Some(live) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        if live.snapshot.alternate_screen
+            || !matches!(
+                live.status,
+                TerminalStatus::Connected | TerminalStatus::Connecting
+            )
+        {
+            return;
+        }
+        let pixels = match event.delta {
+            ScrollDelta::Pixels(delta) => delta.y.as_f32(),
+            ScrollDelta::Lines(delta) => delta.y * TERMINAL_ROW_HEIGHT,
+        };
+        if pixels == 0. {
+            return;
+        }
+        if live.snapshot.display_offset == 0 && pixels < 0. {
+            live.scroll_remainder = 0.;
+            return;
+        }
+        let total = live.scroll_remainder + pixels;
+        let lines = (total / TERMINAL_ROW_HEIGHT).trunc();
+        if lines == 0. {
+            live.scroll_remainder = total;
+            return;
+        }
+        let lines = lines as i32;
+        live.scroll_remainder = total - lines as f32 * TERMINAL_ROW_HEIGHT;
+        let before = live.snapshot.display_offset;
+        live.emulator.scroll_display(lines);
+        live.snapshot = live.emulator.snapshot();
+        if live.snapshot.display_offset == before
+            || (live.snapshot.display_offset == 0 && lines < 0)
+        {
+            live.scroll_remainder = 0.;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn scroll_active_terminal_to_bottom(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_terminal else {
+            return;
+        };
+        let Some(live) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        snap_terminal_to_bottom(live);
+        cx.notify();
+    }
+
+    pub(super) fn sync_terminal_sizes(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (cols, rows) = terminal_size_for_window(window);
+        let mut changed = false;
+        for tab in &mut self.terminal_tabs {
+            if tab.snapshot.size.cols == cols && tab.snapshot.size.rows == rows {
+                continue;
+            }
+            let Ok(size) = TerminalSize::new(cols, rows) else {
+                continue;
+            };
+            if tab.emulator.resize(size).is_err() {
+                continue;
+            }
+            if let Some(session) = tab.session.as_ref() {
+                let _ = session.resize(cols, rows);
+            }
+            tab.snapshot = tab.emulator.snapshot();
+            tab.scroll_remainder = 0.;
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn terminal_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.model.selected().cloned();
+        let online = selected.as_ref().is_some_and(NodeSummary::is_online);
+        let active = self
+            .active_terminal
+            .and_then(|id| self.terminal_tabs.iter().find(|tab| tab.id == id));
+
+        let body = if let Some(tab) = active {
+            self.terminal_window(&tab.node_name, &tab.endpoint, &tab.snapshot, Some(tab), cx)
+        } else if let Some(node) = selected.as_ref() {
+            if !online {
+                offline_terminal_gate()
+            } else if self.is_runtime_open() {
+                self.terminal_ready_panel(node, cx)
+            } else {
+                self.terminal_window(
+                    &node.name,
+                    &node.endpoint(),
+                    &self.terminal_preview,
+                    None,
+                    cx,
+                )
+            }
+        } else {
+            offline_terminal_gate()
+        };
+
+        v_flex()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .bg(theme::canvas())
+            .child(
+                v_flex()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(16.))
+                    .pt(px(10.))
+                    .pb(px(12.))
+                    .gap(px(8.))
+                    .child(self.terminal_tab_bar(online, cx))
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn terminal_tab_bar(
+        &self,
+        selected_online: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let can_open = selected_online && self.is_runtime_open();
+        let mut bar = h_flex()
+            .flex_shrink_0()
+            .h(px(30.))
+            .items_center()
+            .gap(px(4.));
+        if self.terminal_tabs.is_empty() {
+            bar = bar.child(
+                div()
+                    .px(px(8.))
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .rounded(px(6.))
+                    .bg(theme::surface())
+                    .child(div().size(px(6.)).rounded(px(999.)).bg(theme::success()))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme::text_muted())
+                            .child(if self.is_runtime_open() {
+                                "尚无活动会话"
+                            } else {
+                                "终端预览"
+                            }),
+                    ),
+            );
+        } else {
+            for tab in &self.terminal_tabs {
+                let active = self.active_terminal == Some(tab.id);
+                let status = match &tab.status {
+                    TerminalStatus::Connecting => theme::warning(),
+                    TerminalStatus::Connected => theme::success(),
+                    TerminalStatus::Closed => theme::text_faint(),
+                    TerminalStatus::Failed(_) => theme::danger(),
+                };
+                let tab_id = tab.id;
+                let node_id = tab.node_id.clone();
+                bar = bar.child(
+                    div()
+                        .id(format!("terminal-tab-{node_id}"))
+                        .h(px(28.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(7.))
+                        .border_1()
+                        .border_color(if active {
+                            theme::hairline()
+                        } else {
+                            theme::transparent()
+                        })
+                        .bg(if active {
+                            theme::surface_hover()
+                        } else {
+                            theme::transparent()
+                        })
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme::surface_raised()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(tab) =
+                                this.terminal_tabs.iter().find(|tab| tab.id == tab_id)
+                            {
+                                let focus = tab.focus.clone();
+                                this.active_terminal = Some(tab_id);
+                                window.focus(&focus, cx);
+                            }
+                            cx.notify();
+                        }))
+                        .child(div().size(px(6.)).rounded(px(999.)).bg(status))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_medium()
+                                .text_color(if active {
+                                    theme::text_strong()
+                                } else {
+                                    theme::text_muted()
+                                })
+                                .child(tab.node_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .id(format!("terminal-tab-close-{node_id}"))
+                                .size(px(16.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme::surface_raised()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.close_terminal_tab(tab_id, cx);
+                                    cx.stop_propagation();
+                                }))
+                                .child(theme::icon(IconName::X, 10., theme::text_faint()))
+                                .test_support(),
+                        )
+                        .test_support(),
+                );
+            }
+            bar = bar.child(
+                div()
+                    .id("new-terminal-tab")
+                    .size(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::surface_raised()))
+                    .when(can_open, |this| {
+                        this.on_click(cx.listener(|this, _, window, cx| {
+                            this.open_terminal_for_selected(window, cx);
+                        }))
+                    })
+                    .child(theme::icon(
+                        IconName::Plus,
+                        13.,
+                        if can_open {
+                            theme::text_muted()
+                        } else {
+                            theme::text_faint()
+                        },
+                    ))
+                    .test_support(),
+            );
+        }
+        bar = bar.child(div().flex_1());
+        if self.active_terminal.is_some() {
+            bar = bar.child(
+                Button::new("close-terminal-session")
+                    .ghost()
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(7.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_terminal_session(cx);
+                    }))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(theme::icon(IconName::X, 12., theme::text_muted()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_body())
+                                    .child("关闭标签"),
+                            ),
+                    ),
+            );
+        }
+        bar = bar.child(
+            Button::new("back-to-fleet")
+                .outline()
+                .h(px(28.))
+                .px(px(9.))
+                .rounded(px(7.))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.model.select_section(AppSection::Fleet);
+                    cx.notify();
+                }))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .child(theme::icon(IconName::ArrowLeft, 12., theme::text_body()))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .font_medium()
+                                .text_color(theme::text_body())
+                                .child("返回主机"),
+                        ),
+                ),
+        );
+        bar.into_any_element()
+    }
+
+    pub(super) fn terminal_ready_panel(
+        &self,
+        node: &NodeSummary,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .rounded(px(14.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::gradient(160., theme::surface_raised(), theme::surface()))
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .child(icon_tile(IconName::SquareTerminal, theme::accent(), 48.))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_semibold()
+                    .text_color(theme::text_strong())
+                    .child(format!("连接 {}", node.name)),
+            )
+            .child(
+                div()
+                    .max_w(px(430.))
+                    .text_center()
+                    .text_size(px(11.5))
+                    .text_color(theme::text_muted())
+                    .child("将通过已固定的主机指纹建立 SSH PTY 会话。连接后点击终端即可输入，支持方向键、Tab、Ctrl 组合键与粘贴。"),
+            )
+            .child(
+                Button::new("start-terminal-session")
+                    .primary()
+                    .h(px(34.))
+                    .px(px(14.))
+                    .rounded(px(9.))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_terminal_for_selected(window, cx);
+                    }))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(theme::icon(
+                                IconName::SquareTerminal,
+                                14.,
+                                theme::accent_ink(),
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_semibold()
+                                    .text_color(theme::accent_ink())
+                                    .child("启动 SSH 会话"),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn terminal_window(
+        &self,
+        node_name: &str,
+        endpoint: &str,
+        snapshot: &TerminalSnapshot,
+        live: Option<&LiveTerminal>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mono = cx.theme().mono_font_family.clone();
+        let reconnect_tab = live.map(|tab| tab.id);
+        let lines = terminal_lines(snapshot, &mono);
+        let cols = usize::from(snapshot.size.cols);
+        let rows = usize::from(snapshot.size.rows);
+        let cell_width = mono_cell_width(mono.as_ref(), 12.5);
+        let cursor_row = snapshot.cursor.line + i32::try_from(snapshot.display_offset).unwrap_or(0);
+        let show_cursor = snapshot.cursor.visible
+            && cursor_row >= 0
+            && (cursor_row as usize) < rows
+            && snapshot.cursor.column < cols
+            && live.is_none_or(|live| {
+                matches!(
+                    live.status,
+                    TerminalStatus::Connecting | TerminalStatus::Connected
+                )
+            });
+        let (tab_dot, footer_dot, footer_text, footer_failed) = match live {
+            None => (
+                theme::success(),
+                theme::success(),
+                "alacritty_terminal · GPUI 原生渲染".to_owned(),
+                false,
+            ),
+            Some(live) => match &live.status {
+                TerminalStatus::Connecting => (
+                    theme::warning(),
+                    theme::warning(),
+                    "正在建立 SSH 会话…".to_owned(),
+                    false,
+                ),
+                TerminalStatus::Connected => (
+                    theme::success(),
+                    theme::success(),
+                    "SSH 已连接 · 点击终端后可直接输入".to_owned(),
+                    false,
+                ),
+                TerminalStatus::Closed => (
+                    theme::text_faint(),
+                    theme::text_faint(),
+                    "会话已结束".to_owned(),
+                    false,
+                ),
+                TerminalStatus::Failed(message) => {
+                    (theme::danger(), theme::danger(), message.clone(), true)
+                }
+            },
+        };
+        let status_overlay = match live.map(|live| &live.status) {
+            Some(TerminalStatus::Connecting) => Some((
+                IconName::SquareTerminal,
+                theme::warning(),
+                "正在建立 SSH 会话…".to_owned(),
+                "正在通过已固定的主机指纹连接节点。".to_owned(),
+                false,
+            )),
+            Some(TerminalStatus::Closed) => Some((
+                IconName::SquareTerminal,
+                theme::text_muted(),
+                "会话已结束".to_owned(),
+                "终端输出保持不变，可重新连接后继续操作。".to_owned(),
+                true,
+            )),
+            Some(TerminalStatus::Failed(message)) => Some((
+                IconName::CircleAlert,
+                theme::danger(),
+                "无法建立 SSH 会话".to_owned(),
+                message
+                    .strip_prefix("无法建立 SSH 会话 ")
+                    .unwrap_or(message)
+                    .to_owned(),
+                true,
+            )),
+            _ => None,
+        };
+
+        let surface = div()
+            .id("terminal-surface")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .p(px(16.));
+        let surface = if let Some(live) = live {
+            let focus = live.focus.clone();
+            surface
+                .track_focus(&focus)
+                .key_context("Terminal")
+                .cursor_text()
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                    this.handle_terminal_key(event, cx);
+                }))
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                    this.handle_terminal_scroll(event, cx);
+                    cx.stop_propagation();
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_this, _, window, cx| {
+                        window.focus(&focus, cx);
+                        cx.notify();
+                    }),
+                )
+        } else {
+            surface
+        };
+
+        v_flex()
+            .id("terminal-preview")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .rounded(px(14.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::terminal_bg())
+            .child(
+                h_flex()
+                    .h(px(36.))
+                    .flex_shrink_0()
+                    .px(px(12.))
+                    .gap(px(10.))
+                    .items_center()
+                    .bg(theme::terminal_chrome())
+                    .border_b_1()
+                    .border_color(theme::hairline())
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .size(px(9.))
+                                    .rounded(px(999.))
+                                    .bg(theme::danger().opacity(0.7)),
+                            )
+                            .child(
+                                div()
+                                    .size(px(9.))
+                                    .rounded(px(999.))
+                                    .bg(theme::warning().opacity(0.7)),
+                            )
+                            .child(
+                                div()
+                                    .size(px(9.))
+                                    .rounded(px(999.))
+                                    .bg(theme::success().opacity(0.7)),
+                            ),
+                    )
+                    .child(div().w(px(1.)).h(px(14.)).bg(theme::hairline()))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().size(px(6.)).rounded(px(999.)).bg(tab_dot))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_medium()
+                                    .text_color(theme::text_body())
+                                    .child(node_name.to_owned()),
+                            )
+                            .child(
+                                div()
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .rounded(px(4.))
+                                    .bg(theme::accent().opacity(0.12))
+                                    .text_size(px(9.))
+                                    .font_medium()
+                                    .text_color(theme::accent())
+                                    .child("SSH"),
+                            ),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme::text_faint())
+                            .child(format!(
+                                "xterm-256color · {}×{}",
+                                snapshot.size.cols, snapshot.size.rows
+                            )),
+                    ),
+            )
+            .child(
+                surface
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .children(lines)
+                            .when(show_cursor, |this| {
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .left(px(snapshot.cursor.column as f32 * cell_width))
+                                        .top(px(cursor_row as f32 * TERMINAL_ROW_HEIGHT))
+                                        .w(px(cell_width))
+                                        .h(px(20.))
+                                        .rounded(px(2.))
+                                        .bg(theme::accent().opacity(0.22))
+                                        .border_1()
+                                        .border_color(theme::accent()),
+                                )
+                            })
+                            .when_some(
+                                status_overlay,
+                                |this, (icon, tone, title, detail, retry)| {
+                                    this.child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                v_flex()
+                                                    .items_center()
+                                                    .gap(px(8.))
+                                                    .max_w(px(480.))
+                                                    .child(icon_tile(icon, tone, 40.))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(14.))
+                                                            .font_semibold()
+                                                            .text_color(theme::text_strong())
+                                                            .child(title),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_center()
+                                                            .text_size(px(10.5))
+                                                            .text_color(theme::text_muted())
+                                                            .child(detail),
+                                                    )
+                                                    .when(retry, |this| {
+                                                        this.child(
+                                                            Button::new("reconnect-terminal")
+                                                                .outline()
+                                                                .h(px(30.))
+                                                                .px(px(12.))
+                                                                .rounded(px(8.))
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, window, cx| {
+                                                                        if let Some(tab_id) =
+                                                                            reconnect_tab
+                                                                        {
+                                                                            this.reconnect_terminal_tab(
+                                                                                tab_id, window, cx,
+                                                                            );
+                                                                        }
+                                                                    },
+                                                                ))
+                                                                .child(
+                                                                    h_flex()
+                                                                        .items_center()
+                                                                        .gap(px(6.))
+                                                                        .child(theme::icon(
+                                                                            IconName::RefreshCw,
+                                                                            12.,
+                                                                            theme::text_body(),
+                                                                        ))
+                                                                        .child(
+                                                                            div()
+                                                                                .text_size(px(11.5))
+                                                                                .font_medium()
+                                                                                .text_color(
+                                                                                    theme::text_body(),
+                                                                                )
+                                                                                .child("重新连接"),
+                                                                        ),
+                                                                ),
+                                                        )
+                                                    }),
+                                            ),
+                                    )
+                                },
+                            ),
+                    )
+                    .test_support(),
+            )
+            .child(
+                h_flex()
+                    .h(px(28.))
+                    .flex_shrink_0()
+                    .px(px(12.))
+                    .gap(px(12.))
+                    .items_center()
+                    .bg(theme::sidebar())
+                    .border_t_1()
+                    .border_color(theme::hairline())
+                    .child(
+                        div()
+                            .font_family(mono)
+                            .text_size(px(10.))
+                            .text_color(theme::text_faint())
+                            .child(endpoint.to_owned()),
+                    )
+                    .child(div().size(px(6.)).rounded(px(999.)).bg(footer_dot))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(10.))
+                            .text_color(if footer_failed {
+                                theme::danger()
+                            } else {
+                                theme::text_faint()
+                            })
+                            .child(footer_text),
+                    )
+                    .when(snapshot.display_offset > 0, |this| {
+                        this.child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .font_medium()
+                                        .text_color(theme::accent())
+                                        .child(format!(
+                                            "回看 · 距最新 {} 行",
+                                            snapshot.display_offset
+                                        )),
+                                )
+                                .child(
+                                    Button::new("terminal-scroll-bottom")
+                                        .ghost()
+                                        .h(px(22.))
+                                        .px(px(6.))
+                                        .rounded(px(5.))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.scroll_active_terminal_to_bottom(cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(theme::text_body())
+                                                .child("回到最新"),
+                                        ),
+                                ),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
+pub(super) fn demo_terminal_snapshot() -> TerminalSnapshot {
+    let mut terminal = TerminalEmulator::new(TerminalConfig {
+        size: TerminalSize::new(100, 18).expect("terminal size"),
+        scrollback: 2_000,
+    })
+    .expect("terminal");
+    terminal.feed(
+        concat!(
+            "\x1b[32mops@edge-gateway-01\x1b[0m:~$ uname -a\r\n",
+            "Linux edge-gateway-01 6.8.0-orbitdesk #1 SMP x86_64 GNU/Linux\r\n",
+            "\x1b[32mops@edge-gateway-01\x1b[0m:~$ systemctl --failed\r\n",
+            "  UNIT LOAD ACTIVE SUB DESCRIPTION\r\n",
+            "0 loaded units listed.\r\n",
+            "\x1b[32mops@edge-gateway-01\x1b[0m:~$ docker ps --format 'table {{.Names}}\\t{{.Status}}'\r\n",
+            "NAMES              STATUS\r\n",
+            "gateway-proxy      Up 18 days\r\n",
+            "metrics-agent      Up 18 days\r\n",
+            "\x1b[32mops@edge-gateway-01\x1b[0m:~$ df -h /\r\n",
+            "Filesystem      Size  Used Avail Use% Mounted on\r\n",
+            "/dev/vda1        80G   31G   49G  39% /\r\n",
+            "\x1b[32mops@edge-gateway-01\x1b[0m:~$ _",
+        )
+        .as_bytes(),
+    );
+    terminal.snapshot()
+}
+
+pub(super) fn terminal_size_for_window(window: &Window) -> (u16, u16) {
+    let bounds = window.bounds();
+    let available_width = f32::from(bounds.size.width) - 208.0 - 32.0 - 32.0;
+    let available_height =
+        f32::from(bounds.size.height) - 42.0 - 28.0 - 32.0 - 30.0 - 10.0 - 36.0 - 28.0 - 32.0;
+    let cols = ((available_width / 7.6).floor() as i64).clamp(60, 200) as u16;
+    let rows = ((available_height / TERMINAL_ROW_HEIGHT).floor() as i64).clamp(8, 60) as u16;
+    (cols, rows)
+}
+
+pub(super) const TERMINAL_ROW_HEIGHT: f32 = 21.0;
+
+pub(super) fn new_terminal_emulator(
+    cols: u16,
+    rows: u16,
+) -> Option<(TerminalEmulator, TerminalSnapshot)> {
+    let size = TerminalSize::new(cols, rows).ok()?;
+    let emulator = TerminalEmulator::new(TerminalConfig {
+        size,
+        scrollback: 10_000,
+    })
+    .ok()?;
+    let snapshot = emulator.snapshot();
+    Some((emulator, snapshot))
+}
+
+pub(super) fn snap_terminal_to_bottom(live: &mut LiveTerminal) {
+    if live.snapshot.display_offset == 0 {
+        return;
+    }
+    live.emulator.scroll_to_bottom();
+    live.scroll_remainder = 0.;
+    live.snapshot = live.emulator.snapshot();
+}
+
+pub(super) fn terminal_bytes_for_keystroke(
+    keystroke: &Keystroke,
+    application_cursor: bool,
+) -> Option<Vec<u8>> {
+    let modifiers = keystroke.modifiers;
+    let key = keystroke.key.as_str();
+    let lower = key.to_ascii_lowercase();
+
+    if modifiers.control && !modifiers.alt {
+        let control = match lower.as_str() {
+            "space" | "@" | "2" => Some(0x00),
+            "[" | "3" => Some(0x1b),
+            "\\" | "4" => Some(0x1c),
+            "]" | "5" => Some(0x1d),
+            "^" | "6" => Some(0x1e),
+            "_" | "-" | "7" => Some(0x1f),
+            "?" | "/" | "8" => Some(0x7f),
+            _ if lower.len() == 1 => {
+                let byte = lower.as_bytes()[0];
+                byte.is_ascii_lowercase().then_some(byte - b'a' + 1)
+            }
+            _ => None,
+        };
+        if let Some(byte) = control {
+            return Some(vec![byte]);
+        }
+    }
+
+    let arrow_prefix: &[u8] = if application_cursor {
+        b"\x1bO"
+    } else {
+        b"\x1b["
+    };
+    match lower.as_str() {
+        "enter" => return Some(vec![b'\r']),
+        "backspace" => return Some(vec![0x7f]),
+        "tab" if modifiers.shift => return Some(b"\x1b[Z".to_vec()),
+        "tab" => return Some(vec![b'\t']),
+        "escape" => return Some(vec![0x1b]),
+        "delete" => return Some(b"\x1b[3~".to_vec()),
+        "insert" => return Some(b"\x1b[2~".to_vec()),
+        "up" => return Some([arrow_prefix, b"A"].concat()),
+        "down" => return Some([arrow_prefix, b"B"].concat()),
+        "right" => return Some([arrow_prefix, b"C"].concat()),
+        "left" => return Some([arrow_prefix, b"D"].concat()),
+        "home" => return Some(b"\x1b[H".to_vec()),
+        "end" => return Some(b"\x1b[F".to_vec()),
+        "pageup" => return Some(b"\x1b[5~".to_vec()),
+        "pagedown" => return Some(b"\x1b[6~".to_vec()),
+        _ => {}
+    }
+
+    if let Some(text) = keystroke.key_char.as_deref()
+        && !text.is_empty()
+    {
+        if modifiers.control {
+            return None;
+        }
+        if modifiers.alt && text == key {
+            let mut bytes = vec![0x1b];
+            bytes.extend_from_slice(text.as_bytes());
+            return Some(bytes);
+        }
+        return Some(text.as_bytes().to_vec());
+    }
+    None
+}
+
+pub(super) fn terminal_lines(snapshot: &TerminalSnapshot, mono: &SharedString) -> Vec<AnyElement> {
+    let rows = usize::from(snapshot.size.rows);
+    let cols = usize::from(snapshot.size.cols);
+    let cell_width = mono_cell_width(mono.as_ref(), 12.5);
+    let mut lines = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let mut runs: Vec<(usize, usize, Hsla, String)> = Vec::new();
+        let mut column = 0usize;
+        while column < cols {
+            let Some(cell) = snapshot.cell(row, column) else {
+                break;
+            };
+            if normalized_cell_char(cell) == ' ' {
+                column += 1;
+                continue;
+            }
+            let color = terminal_color(cell.foreground);
+            let start = column;
+            let mut text = String::new();
+            while column < cols {
+                let Some(cell) = snapshot.cell(row, column) else {
+                    break;
+                };
+                let character = normalized_cell_char(cell);
+                if character == ' ' || terminal_color(cell.foreground) != color {
+                    break;
+                }
+                if !cell.flags.contains(CellFlags::WIDE_CHAR_SPACER) {
+                    text.push(character);
+                    text.extend(cell.zerowidth.iter());
+                }
+                column += 1;
+            }
+            runs.push((start, column - start, color, text));
+        }
+
+        // GPUI collapses whitespace inside text runs, so terminal columns are
+        // rebuilt from run start offsets with fixed-width spacer elements.
+        let mut children: Vec<AnyElement> = Vec::new();
+        let mut cursor = 0usize;
+        for (start, width, color, text) in runs {
+            if start > cursor {
+                children.push(
+                    div()
+                        .flex_shrink_0()
+                        .w(px((start - cursor) as f32 * cell_width))
+                        .into_any_element(),
+                );
+            }
+            children.push(
+                div()
+                    .font_family(mono.clone())
+                    .text_size(px(12.5))
+                    .text_color(color)
+                    .whitespace_nowrap()
+                    .child(text)
+                    .into_any_element(),
+            );
+            cursor = start + width;
+        }
+        lines.push(
+            h_flex()
+                .h(px(20.))
+                .flex_shrink_0()
+                .items_center()
+                .children(children)
+                .into_any_element(),
+        );
+    }
+    lines
+}
+
+pub(super) fn normalized_cell_char(cell: &orbit_terminal::TerminalCell) -> char {
+    if cell.character == '\0' {
+        ' '
+    } else {
+        cell.character
+    }
+}
+
+pub(super) fn mono_cell_width(family: &str, font_size: f32) -> f32 {
+    let ratio = if family.contains("Menlo") || family.contains("DejaVu") {
+        0.602
+    } else if family.contains("Consolas") {
+        0.55
+    } else {
+        0.60
+    };
+    font_size * ratio
+}
+
+pub(super) fn terminal_color(color: TerminalColor) -> Hsla {
+    match color {
+        TerminalColor::Named(named) => match named {
+            TerminalNamedColor::Black => theme::hex(0x1B2434FF),
+            TerminalNamedColor::Red => theme::danger(),
+            TerminalNamedColor::Green => theme::hex(0x62E29FFF),
+            TerminalNamedColor::Yellow => theme::warning(),
+            TerminalNamedColor::Blue => theme::hex(0x6CA8FFFF),
+            TerminalNamedColor::Magenta => theme::hex(0xC39BFFFF),
+            TerminalNamedColor::Cyan => theme::accent(),
+            TerminalNamedColor::White => theme::text_body(),
+            TerminalNamedColor::BrightBlack => theme::text_faint(),
+            TerminalNamedColor::BrightRed => theme::hex(0xFF9AAFFF),
+            TerminalNamedColor::BrightGreen => theme::hex(0x8CF3BEFF),
+            TerminalNamedColor::BrightYellow => theme::hex(0xFFD983FF),
+            TerminalNamedColor::BrightBlue => theme::hex(0x96C1FFFF),
+            TerminalNamedColor::BrightMagenta => theme::hex(0xD8BCFFFF),
+            TerminalNamedColor::BrightCyan => theme::accent_bright(),
+            TerminalNamedColor::BrightWhite => theme::text_strong(),
+            _ => theme::text_body(),
+        },
+        TerminalColor::Spec(rgb) => theme::hex(
+            (u32::from(rgb.r) << 24) | (u32::from(rgb.g) << 16) | (u32::from(rgb.b) << 8) | 0xFF,
+        ),
+        TerminalColor::Indexed(index) => indexed_color(index),
+    }
+}
+
+pub(super) fn indexed_color(index: u8) -> Hsla {
+    const ANSI: [u32; 16] = [
+        0x1B2434FF, 0xFF7189FF, 0x62E29FFF, 0xF4C35AFF, 0x6CA8FFFF, 0xC39BFFFF, 0x4FD8E8FF,
+        0xD3E0F0FF, 0x5C708DFF, 0xFF9AAFFF, 0x8CF3BEFF, 0xFFD983FF, 0x96C1FFFF, 0xD8BCFFFF,
+        0x86EEF7FF, 0xF2F7FDFF,
+    ];
+    match index {
+        0..=15 => theme::hex(ANSI[usize::from(index)]),
+        16..=231 => {
+            let value = index - 16;
+            let red = value / 36;
+            let green = (value % 36) / 6;
+            let blue = value % 6;
+            let level = |channel: u8| {
+                if channel == 0 { 0 } else { 55 + channel * 40 }
+            };
+            theme::hex(
+                (u32::from(level(red)) << 24)
+                    | (u32::from(level(green)) << 16)
+                    | (u32::from(level(blue)) << 8)
+                    | 0xFF,
+            )
+        }
+        _ => {
+            let gray = 8 + (index - 232) * 10;
+            theme::hex(
+                (u32::from(gray) << 24) | (u32::from(gray) << 16) | (u32::from(gray) << 8) | 0xFF,
+            )
+        }
+    }
+}
+
+pub(super) fn offline_terminal_gate() -> AnyElement {
+    gate_panel_tinted(
+        IconName::Lock,
+        theme::danger(),
+        "终端已锁定",
+        "当前节点处于离线状态，无法建立 SSH 会话。可返回机群总览恢复节点在线。",
+    )
+}

@@ -1,0 +1,349 @@
+use std::path::Path;
+
+use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::{FileAttributes, StatusCode};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
+
+use crate::error::TransportError;
+use crate::ssh::ConnectionGuard;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SftpEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub size: u64,
+    pub modified_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SftpFileStat {
+    pub size: u64,
+    pub modified_ms: Option<i64>,
+    pub is_dir: bool,
+    pub is_file: bool,
+}
+
+pub struct SftpClient {
+    session: SftpSession,
+    _guard: ConnectionGuard,
+}
+
+impl SftpClient {
+    pub(crate) fn new(session: SftpSession, guard: ConnectionGuard) -> Self {
+        Self {
+            session,
+            _guard: guard,
+        }
+    }
+
+    pub async fn canonicalize(&self, path: &str) -> Result<String, TransportError> {
+        self.session.canonicalize(path).await.map_err(sftp_error)
+    }
+
+    pub async fn list_dir(&self, path: &str) -> Result<Vec<SftpEntry>, TransportError> {
+        let root = self.session.canonicalize(path).await.map_err(sftp_error)?;
+        let read_dir = self
+            .session
+            .read_dir(root.as_str())
+            .await
+            .map_err(sftp_error)?;
+        let mut entries = Vec::new();
+        for entry in read_dir {
+            let name = entry.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            let metadata = entry.metadata();
+            entries.push(SftpEntry {
+                path: join_remote(&root, &name),
+                name,
+                is_dir: metadata.is_dir(),
+                is_symlink: metadata.is_symlink(),
+                size: metadata.len(),
+                modified_ms: file_modified_ms(&metadata),
+            });
+        }
+        entries.sort_by(|left, right| {
+            right
+                .is_dir
+                .cmp(&left.is_dir)
+                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+        });
+        Ok(entries)
+    }
+
+    pub async fn download<F>(
+        &self,
+        remote_path: &str,
+        local_path: &Path,
+        cancel: &CancellationToken,
+        mut on_progress: F,
+    ) -> Result<u64, TransportError>
+    where
+        F: FnMut(u64, Option<u64>) + Send,
+    {
+        let mut remote = self.session.open(remote_path).await.map_err(sftp_error)?;
+        let total = remote.metadata().await.ok().map(|metadata| metadata.len());
+        if let Some(parent) = local_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|error| TransportError::Ssh(format!("创建下载目录失败: {error}")))?;
+        }
+        let mut local = tokio::fs::File::create(local_path)
+            .await
+            .map_err(|error| TransportError::Ssh(format!("创建本地文件失败: {error}")))?;
+        let mut buffer = vec![0_u8; 64 * 1024];
+        let mut written = 0_u64;
+        loop {
+            let read = tokio::select! {
+                _ = cancel.cancelled() => {
+                    let _ = remote.close().await;
+                    drop(local);
+                    let _ = tokio::fs::remove_file(local_path).await;
+                    return Err(TransportError::Cancelled);
+                }
+                read = remote.read(&mut buffer) => read
+                    .map_err(|error| TransportError::Ssh(format!("读取远程文件失败: {error}")))?,
+            };
+            if read == 0 {
+                break;
+            }
+            local
+                .write_all(&buffer[..read])
+                .await
+                .map_err(|error| TransportError::Ssh(format!("写入本地文件失败: {error}")))?;
+            written += read as u64;
+            on_progress(written, total);
+        }
+        local
+            .flush()
+            .await
+            .map_err(|error| TransportError::Ssh(format!("刷新本地文件失败: {error}")))?;
+        Ok(written)
+    }
+
+    pub async fn upload<F>(
+        &self,
+        local_path: &Path,
+        remote_path: &str,
+        cancel: &CancellationToken,
+        mut on_progress: F,
+    ) -> Result<u64, TransportError>
+    where
+        F: FnMut(u64, Option<u64>) + Send,
+    {
+        let mut local = tokio::fs::File::open(local_path)
+            .await
+            .map_err(|error| TransportError::Ssh(format!("打开本地文件失败: {error}")))?;
+        let total = local.metadata().await.ok().map(|metadata| metadata.len());
+        let mut remote = self.session.create(remote_path).await.map_err(sftp_error)?;
+        let mut buffer = vec![0_u8; 64 * 1024];
+        let mut sent = 0_u64;
+        loop {
+            if cancel.is_cancelled() {
+                let _ = remote.close().await;
+                let _ = self.session.remove_file(remote_path).await;
+                return Err(TransportError::Cancelled);
+            }
+            let read = tokio::select! {
+                _ = cancel.cancelled() => {
+                    let _ = remote.close().await;
+                    let _ = self.session.remove_file(remote_path).await;
+                    return Err(TransportError::Cancelled);
+                }
+                read = local.read(&mut buffer) => read
+                    .map_err(|error| TransportError::Ssh(format!("读取本地文件失败: {error}")))?,
+            };
+            if read == 0 {
+                break;
+            }
+            remote
+                .write_all(&buffer[..read])
+                .await
+                .map_err(|error| TransportError::Ssh(format!("写入远程文件失败: {error}")))?;
+            sent += read as u64;
+            on_progress(sent, total);
+        }
+        remote
+            .flush()
+            .await
+            .map_err(|error| TransportError::Ssh(format!("刷新远程文件失败: {error}")))?;
+        remote
+            .close()
+            .await
+            .map_err(|error| TransportError::Ssh(format!("关闭远程文件失败: {error}")))?;
+        Ok(sent)
+    }
+
+    pub async fn stat(&self, remote_path: &str) -> Result<Option<SftpFileStat>, TransportError> {
+        match self.session.metadata(remote_path).await {
+            Ok(metadata) => Ok(Some(file_stat(&metadata))),
+            Err(russh_sftp::client::error::Error::Status(status))
+                if status.status_code == StatusCode::NoSuchFile =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(sftp_error(error)),
+        }
+    }
+
+    pub async fn read_file(
+        &self,
+        remote_path: &str,
+        max_bytes: u64,
+    ) -> Result<(Vec<u8>, SftpFileStat), TransportError> {
+        let mut remote = self.session.open(remote_path).await.map_err(sftp_error)?;
+        let stat = remote
+            .metadata()
+            .await
+            .ok()
+            .map(|metadata| file_stat(&metadata))
+            .unwrap_or(SftpFileStat {
+                size: 0,
+                modified_ms: None,
+                is_dir: false,
+                is_file: true,
+            });
+        if stat.is_dir {
+            let _ = remote.close().await;
+            return Err(TransportError::Ssh(
+                "目标是目录，无法作为文本文件打开".to_owned(),
+            ));
+        }
+        if stat.size > max_bytes {
+            let _ = remote.close().await;
+            return Err(TransportError::SftpTooLarge(max_bytes));
+        }
+        let mut data = Vec::new();
+        let mut buffer = vec![0_u8; 64 * 1024];
+        loop {
+            let read = remote
+                .read(&mut buffer)
+                .await
+                .map_err(|error| TransportError::Ssh(format!("读取远程文件失败: {error}")))?;
+            if read == 0 {
+                break;
+            }
+            if (data.len() + read) as u64 > max_bytes {
+                let _ = remote.close().await;
+                return Err(TransportError::SftpTooLarge(max_bytes));
+            }
+            data.extend_from_slice(&buffer[..read]);
+        }
+        let _ = remote.close().await;
+        Ok((data, stat))
+    }
+
+    pub async fn write_file(
+        &self,
+        remote_path: &str,
+        bytes: &[u8],
+        expected: Option<&SftpFileStat>,
+    ) -> Result<SftpFileStat, TransportError> {
+        let current = self.stat(remote_path).await?;
+        match (current.as_ref(), expected) {
+            (None, None) => {}
+            (Some(actual), Some(expected)) => {
+                if actual.size != expected.size || actual.modified_ms != expected.modified_ms {
+                    return Err(TransportError::SftpConflict(format!(
+                        "期望 {} 字节 / {:?}，远端为 {} 字节 / {:?}",
+                        expected.size, expected.modified_ms, actual.size, actual.modified_ms
+                    )));
+                }
+            }
+            (Some(_), None) => {
+                return Err(TransportError::SftpConflict(
+                    "远端已存在同名文件".to_owned(),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(TransportError::SftpConflict(
+                    "远端文件已被删除或移动".to_owned(),
+                ));
+            }
+        }
+        let mut remote = self.session.create(remote_path).await.map_err(sftp_error)?;
+        remote
+            .write_all(bytes)
+            .await
+            .map_err(|error| TransportError::Ssh(format!("写入远程文件失败: {error}")))?;
+        remote
+            .flush()
+            .await
+            .map_err(|error| TransportError::Ssh(format!("刷新远程文件失败: {error}")))?;
+        remote
+            .close()
+            .await
+            .map_err(|error| TransportError::Ssh(format!("关闭远程文件失败: {error}")))?;
+        Ok(self.stat(remote_path).await?.unwrap_or(SftpFileStat {
+            size: bytes.len() as u64,
+            modified_ms: None,
+            is_dir: false,
+            is_file: true,
+        }))
+    }
+
+    pub async fn create_dir(&self, remote_path: &str) -> Result<(), TransportError> {
+        self.session
+            .create_dir(remote_path)
+            .await
+            .map_err(sftp_error)
+    }
+
+    pub async fn remove_file(&self, remote_path: &str) -> Result<(), TransportError> {
+        self.session
+            .remove_file(remote_path)
+            .await
+            .map_err(sftp_error)
+    }
+
+    pub async fn remove_dir(&self, remote_path: &str) -> Result<(), TransportError> {
+        self.session
+            .remove_dir(remote_path)
+            .await
+            .map_err(sftp_error)
+    }
+
+    pub async fn rename(&self, old_path: &str, new_path: &str) -> Result<(), TransportError> {
+        self.session
+            .rename(old_path, new_path)
+            .await
+            .map_err(sftp_error)
+    }
+
+    pub async fn close(self) -> Result<(), TransportError> {
+        self.session.close().await.map_err(sftp_error)
+    }
+}
+
+fn file_modified_ms(metadata: &FileAttributes) -> Option<i64> {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+}
+
+fn file_stat(metadata: &FileAttributes) -> SftpFileStat {
+    SftpFileStat {
+        size: metadata.len(),
+        modified_ms: file_modified_ms(metadata),
+        is_dir: metadata.is_dir(),
+        is_file: metadata.file_type().is_file(),
+    }
+}
+
+fn join_remote(root: &str, name: &str) -> String {
+    if root == "/" {
+        format!("/{name}")
+    } else {
+        format!("{}/{}", root.trim_end_matches('/'), name)
+    }
+}
+
+fn sftp_error(error: russh_sftp::client::error::Error) -> TransportError {
+    TransportError::Ssh(format!("SFTP: {error}"))
+}

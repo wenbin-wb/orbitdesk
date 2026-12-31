@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "groups": [
+    {
+      "id": "group_prod",
+      "name": "Production"
+    }
+  ],
+  "machines": [
+    {
+      "id": "machine_prod",
+      "name": "Production Gateway",
+      "ip": "10.20.0.10",
+      "port": 22,
+      "userName": "ops",
+      "user": "ops",
+      "authType": "password",
+      "authValueEnc": "bm9kZS1lbmNyeXB0ZWQtcGFzc3dvcmQ=",
+      "sudoPasswordEnc": "bm9kZS1lbmNyeXB0ZWQtc3Vkbw==",
+      "proxyJump": "bastion.internal:2222",
+      "groupId": "group_prod",
+      "isTop": true,
+      "position": 0,
+      "status": 0,
+      "statusState": "unchecked",
+      "unknownMachineField": {
+        "keep": true
+      }
+    },
+    {
+      "id": "machine_edge",
+      "name": "Edge Worker",
+      "host": "edge.internal",
+      "port": "2222",
+      "user": "deploy",
+      "authType": "publickey",
+      "keyPath": "~/.ssh/id_ed25519",
+      "authValueEnc": "bm9kZS1lbmNyeXB0ZWQta2V5",
+      "hostKeyFingerprint": "SHA256:fixture",
+      "position": 1
+    }
+  ],
+  "commands": [
+    {
+      "id": "cmd_disk",
+      "name": "Disk usage",
+      "content": "df -h"
+    }
+  ],
+  "batchTasks": [],
+  "providers": [
+    {
+      "id": "provider_local",
+      "name": "Local model",
+      "api_key_enc": "bm9kZS1lbmNyeXB0ZWQtYXBpLWtleQ=="
+    }
+  ],
+  "trashPolicy": {
+    "maxItems": 100,
+    "retentionDays": 30,
+    "autoTrim": true,
+    "maxBytes": 0
+  },
+  "settings": {
+    "autoRefresh": true,
+    "autoRefreshConfigured": true,
+    "githubSync": {
+      "provider": "webdav",
+      "tokenEnc": "bm9kZS1lbmNyeXB0ZWQtc3luYy10b2tlbg==",
+      "intervalMinutes": 30
+    }
+  },
+  "futureSection": {
+    "featureFlag": true,
+    "nested": [
+      1,
+      2,
+      3
+    ]
+  }
+}

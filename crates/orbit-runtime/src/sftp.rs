@@ -1,0 +1,1531 @@
+use std::path::{Path, PathBuf};
+
+use orbit_domain::Machine;
+use orbit_transport::{
+    DirectTcpIpConnector, SftpEntry, SftpFileStat, SshConnection, TransportError,
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::browser::build_ssh_config;
+use crate::error::RuntimeError;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SftpDirectory {
+    pub path: String,
+    pub parent: Option<String>,
+    pub entries: Vec<SftpEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadedFile {
+    pub local_path: PathBuf,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadedFile {
+    pub remote_path: String,
+    pub bytes: u64,
+}
+
+pub const MAX_TEXT_FILE_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRevision {
+    pub size: u64,
+    pub modified_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextEncoding {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+    Gbk,
+}
+
+impl TextEncoding {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Utf8Bom => "UTF-8 BOM",
+            Self::Utf16Le => "UTF-16 LE",
+            Self::Utf16Be => "UTF-16 BE",
+            Self::Gbk => "GBK",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+}
+
+impl LineEnding {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Lf => "LF",
+            Self::Crlf => "CRLF",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextFile {
+    pub path: String,
+    pub content: String,
+    pub revision: FileRevision,
+    pub encoding: TextEncoding,
+    pub line_ending: LineEnding,
+}
+
+pub(crate) async fn list_directory(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    path: &str,
+) -> Result<SftpDirectory, RuntimeError> {
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let requested = if path.trim().is_empty() { "." } else { path };
+    let canonical = client.canonicalize(requested).await?;
+    let entries = client.list_dir(&canonical).await?;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    Ok(SftpDirectory {
+        parent: parent_path(&canonical),
+        path: canonical,
+        entries,
+    })
+}
+
+pub(crate) async fn download_file(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    remote_path: &str,
+    local_path: &Path,
+) -> Result<u64, RuntimeError> {
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let written = client
+        .download(remote_path, local_path, &cancel, |_, _| {})
+        .await?;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    Ok(written)
+}
+
+pub(crate) async fn upload_file<F>(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    local_path: &Path,
+    remote_path: &str,
+    cancel: CancellationToken,
+    on_progress: F,
+) -> Result<u64, RuntimeError>
+where
+    F: FnMut(u64, Option<u64>) + Send,
+{
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let result = client
+        .upload(local_path, remote_path, &cancel, on_progress)
+        .await;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    result.map_err(RuntimeError::from)
+}
+
+pub(crate) async fn read_text_file(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    remote_path: &str,
+) -> Result<TextFile, RuntimeError> {
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let result = client.read_file(remote_path, MAX_TEXT_FILE_BYTES).await;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    let (data, stat) = result?;
+    decode_text_file(remote_path, data, stat)
+}
+
+pub(crate) async fn save_text_file(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    remote_path: &str,
+    content: &str,
+    expected: Option<&FileRevision>,
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+) -> Result<TextFile, RuntimeError> {
+    let bytes = encode_text_file(content, encoding, line_ending)?;
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let expected_stat = expected.map(|expected| SftpFileStat {
+        size: expected.size,
+        modified_ms: expected.modified_ms,
+        is_dir: false,
+        is_file: true,
+    });
+    let result = client
+        .write_file(remote_path, &bytes, expected_stat.as_ref())
+        .await;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    let stat = result?;
+    Ok(TextFile {
+        path: remote_path.to_owned(),
+        content: content.to_owned(),
+        revision: FileRevision {
+            size: stat.size,
+            modified_ms: stat.modified_ms,
+        },
+        encoding,
+        line_ending,
+    })
+}
+
+fn decode_text_file(
+    remote_path: &str,
+    data: Vec<u8>,
+    stat: SftpFileStat,
+) -> Result<TextFile, RuntimeError> {
+    let (encoding, text) = decode_text_bytes(&data)?;
+    let (line_ending, content) = normalize_line_endings(&text);
+    Ok(TextFile {
+        path: remote_path.to_owned(),
+        content,
+        revision: FileRevision {
+            size: stat.size,
+            modified_ms: stat.modified_ms,
+        },
+        encoding,
+        line_ending,
+    })
+}
+
+fn decode_text_bytes(data: &[u8]) -> Result<(TextEncoding, String), RuntimeError> {
+    if let Some(rest) = data.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        let text = std::str::from_utf8(rest).map_err(|_| invalid_text_error())?;
+        ensure_not_binary(text)?;
+        return Ok((TextEncoding::Utf8Bom, text.to_owned()));
+    }
+    if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE]) {
+        let text = decode_utf16(rest, true)?;
+        ensure_not_binary(&text)?;
+        return Ok((TextEncoding::Utf16Le, text));
+    }
+    if let Some(rest) = data.strip_prefix(&[0xFE, 0xFF]) {
+        let text = decode_utf16(rest, false)?;
+        ensure_not_binary(&text)?;
+        return Ok((TextEncoding::Utf16Be, text));
+    }
+    if let Ok(text) = std::str::from_utf8(data) {
+        ensure_not_binary(text)?;
+        return Ok((TextEncoding::Utf8, text.to_owned()));
+    }
+    let (text, had_errors) = encoding_rs::GBK.decode_without_bom_handling(data);
+    if had_errors {
+        return Err(invalid_text_error());
+    }
+    ensure_not_binary(&text)?;
+    Ok((TextEncoding::Gbk, text.into_owned()))
+}
+
+fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, RuntimeError> {
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(invalid_text_error());
+    }
+    let units: Vec<u16> = pairs
+        .iter()
+        .map(|pair| {
+            if little_endian {
+                u16::from_le_bytes(*pair)
+            } else {
+                u16::from_be_bytes(*pair)
+            }
+        })
+        .collect();
+    String::from_utf16(&units).map_err(|_| invalid_text_error())
+}
+
+fn ensure_not_binary(text: &str) -> Result<(), RuntimeError> {
+    let suspicious = text
+        .chars()
+        .any(|ch| ch == '\0' || (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t')));
+    if suspicious {
+        return Err(RuntimeError::InvalidArgument(
+            "文件包含二进制内容，无法用文本编辑器打开".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn invalid_text_error() -> RuntimeError {
+    RuntimeError::InvalidArgument(
+        "文件不是可识别的文本编码（支持 UTF-8 / UTF-16 / GBK）".to_owned(),
+    )
+}
+
+fn normalize_line_endings(text: &str) -> (LineEnding, String) {
+    let crlf = text.matches("\r\n").count();
+    let lf = text.matches('\n').count() - crlf;
+    let line_ending = if crlf > 0 && crlf >= lf {
+        LineEnding::Crlf
+    } else {
+        LineEnding::Lf
+    };
+    let normalized = if text.contains("\r\n") {
+        text.replace("\r\n", "\n")
+    } else {
+        text.to_owned()
+    };
+    (line_ending, normalized)
+}
+
+fn encode_text_file(
+    content: &str,
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+) -> Result<Vec<u8>, RuntimeError> {
+    if content.contains('\0') {
+        return Err(RuntimeError::InvalidArgument(
+            "文本内容包含 NUL 字符，拒绝保存".to_owned(),
+        ));
+    }
+    let normalized = content.replace("\r\n", "\n");
+    let body = match line_ending {
+        LineEnding::Lf => normalized,
+        LineEnding::Crlf => normalized.replace('\n', "\r\n"),
+    };
+    let bytes = match encoding {
+        TextEncoding::Utf8 => body.into_bytes(),
+        TextEncoding::Utf8Bom => {
+            let mut bytes = vec![0xEF, 0xBB, 0xBF];
+            bytes.extend_from_slice(body.as_bytes());
+            bytes
+        }
+        TextEncoding::Utf16Le => encode_utf16(&body, true),
+        TextEncoding::Utf16Be => encode_utf16(&body, false),
+        TextEncoding::Gbk => {
+            let (encoded, _, had_errors) = encoding_rs::GBK.encode(&body);
+            if had_errors {
+                return Err(RuntimeError::InvalidArgument(
+                    "内容包含 GBK 无法表示的字符，请改用 UTF-8 另存".to_owned(),
+                ));
+            }
+            encoded.into_owned()
+        }
+    };
+    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
+        return Err(RuntimeError::InvalidArgument(format!(
+            "文件超过编辑器上限 ({MAX_TEXT_FILE_BYTES} 字节)"
+        )));
+    }
+    Ok(bytes)
+}
+
+fn encode_utf16(text: &str, little_endian: bool) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(2 + text.len() * 2);
+    if little_endian {
+        bytes.extend_from_slice(&[0xFF, 0xFE]);
+    } else {
+        bytes.extend_from_slice(&[0xFE, 0xFF]);
+    }
+    for unit in text.encode_utf16() {
+        let encoded = if little_endian {
+            unit.to_le_bytes()
+        } else {
+            unit.to_be_bytes()
+        };
+        bytes.extend_from_slice(&encoded);
+    }
+    bytes
+}
+
+pub(crate) async fn create_directory(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    remote_path: &str,
+) -> Result<String, RuntimeError> {
+    let path = validate_remote_path(remote_path)?;
+    if path == "/" {
+        return Err(RuntimeError::InvalidArgument("目录路径无效".to_owned()));
+    }
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let outcome = async {
+        if client.stat(&path).await?.is_some() {
+            return Err(conflict_error("目标路径已存在"));
+        }
+        client.create_dir(&path).await.map_err(RuntimeError::from)?;
+        Ok(path.clone())
+    }
+    .await;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    outcome
+}
+
+pub(crate) async fn rename_entry(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    old_path: &str,
+    new_path: &str,
+) -> Result<String, RuntimeError> {
+    let old_path = validate_remote_path(old_path)?;
+    let new_path = validate_remote_path(new_path)?;
+    if old_path == "/" || new_path == "/" {
+        return Err(RuntimeError::InvalidArgument("不能重命名根目录".to_owned()));
+    }
+    if old_path == new_path {
+        return Ok(new_path);
+    }
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let outcome = async {
+        if client.stat(&old_path).await?.is_none() {
+            return Err(conflict_error("源路径不存在"));
+        }
+        if client.stat(&new_path).await?.is_some() {
+            return Err(conflict_error("目标路径已存在"));
+        }
+        client
+            .rename(&old_path, &new_path)
+            .await
+            .map_err(RuntimeError::from)?;
+        Ok(new_path.clone())
+    }
+    .await;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    outcome
+}
+
+pub(crate) async fn delete_entry(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    remote_path: &str,
+) -> Result<(), RuntimeError> {
+    let path = validate_remote_path(remote_path)?;
+    if path == "/" {
+        return Err(RuntimeError::InvalidArgument("不允许删除根目录".to_owned()));
+    }
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let outcome = async {
+        let Some(stat) = client.stat(&path).await? else {
+            return Err(conflict_error("目标路径不存在"));
+        };
+        if stat.is_dir {
+            client.remove_dir(&path).await.map_err(RuntimeError::from)
+        } else {
+            client.remove_file(&path).await.map_err(RuntimeError::from)
+        }
+    }
+    .await;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    outcome
+}
+
+fn conflict_error(message: &str) -> RuntimeError {
+    RuntimeError::Transport(TransportError::SftpConflict(message.to_owned()))
+}
+
+fn validate_remote_path(path: &str) -> Result<String, RuntimeError> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(RuntimeError::InvalidArgument("远端路径不能为空".to_owned()));
+    }
+    if !trimmed.starts_with('/') {
+        return Err(RuntimeError::InvalidArgument(
+            "远端路径必须是绝对路径".to_owned(),
+        ));
+    }
+    if trimmed.contains('\0') {
+        return Err(RuntimeError::InvalidArgument(
+            "远端路径包含非法字符".to_owned(),
+        ));
+    }
+    let mut parts = Vec::new();
+    for part in trimmed.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                return Err(RuntimeError::InvalidArgument(
+                    "远端路径不允许包含 ..".to_owned(),
+                ));
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        Ok("/".to_owned())
+    } else {
+        Ok(format!("/{}", parts.join("/")))
+    }
+}
+
+pub(crate) fn sanitize_download_name(remote_path: &str) -> String {
+    let name = remote_path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    let sanitized = name
+        .chars()
+        .map(|character| {
+            if character.is_alphanumeric() || matches!(character, '.' | '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let sanitized = sanitized.trim_matches('.').trim().to_owned();
+    if sanitized.is_empty() {
+        return "download".to_owned();
+    }
+    sanitized.chars().take(120).collect()
+}
+
+pub fn open_with_default_app(path: &Path) -> Result<(), RuntimeError> {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(path);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]).arg(path);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path);
+        command
+    };
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| RuntimeError::io("打开本机文件", path, error))
+}
+
+fn parent_path(path: &str) -> Option<String> {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.rfind('/') {
+        Some(0) => Some("/".to_owned()),
+        Some(index) => Some(trimmed[..index].to_owned()),
+        None => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use orbit_domain::{MachineInput, SecretString};
+    use rand::rngs::ThreadRng;
+    use russh::keys::{Algorithm, PrivateKey};
+    use russh::server::{self, Auth, ChannelOpenHandle, Msg, Session};
+    use russh::{Channel, ChannelId};
+    use russh_sftp::protocol::{
+        Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status,
+        StatusCode, Version,
+    };
+    use tokio::net::TcpListener;
+    use tokio::sync::Mutex as AsyncMutex;
+    use tokio::task::JoinSet;
+
+    use super::*;
+    use crate::runtime::{NativeRuntime, RuntimePaths};
+
+    const FILE_CONTENT: &[u8] = b"hello sftp\n";
+
+    type UploadedFiles = Arc<AsyncMutex<HashMap<String, Vec<u8>>>>;
+    type Directories = Arc<AsyncMutex<HashSet<String>>>;
+    type ProgressLog = Arc<std::sync::Mutex<Vec<(u64, Option<u64>)>>>;
+
+    struct EmbeddedSftpServer {
+        address: SocketAddr,
+        cancel: CancellationToken,
+        uploads: UploadedFiles,
+        dirs: Directories,
+    }
+
+    impl Drop for EmbeddedSftpServer {
+        fn drop(&mut self) {
+            self.cancel.cancel();
+        }
+    }
+
+    impl EmbeddedSftpServer {
+        async fn start(password: &str, mut rng: ThreadRng) -> Self {
+            let host_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).expect("host key");
+            let mut config = server::Config::default();
+            config.keys = vec![host_key];
+            config.auth_rejection_time = Duration::from_millis(10);
+            config.auth_rejection_time_initial = Some(Duration::from_millis(10));
+            config.inactivity_timeout = Some(Duration::from_secs(30));
+            config.preferred = russh::Preferred {
+                kex: std::borrow::Cow::Owned(vec![russh::kex::CURVE25519]),
+                ..Default::default()
+            };
+            let config = Arc::new(config);
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind sftp");
+            let address = listener.local_addr().expect("sftp addr");
+            let cancel = CancellationToken::new();
+            let shutdown = cancel.clone();
+            let password: Arc<str> = password.into();
+            let uploads: UploadedFiles = Arc::new(AsyncMutex::new(HashMap::new()));
+            let uploads_for_loop = Arc::clone(&uploads);
+            let dirs: Directories = Arc::new(AsyncMutex::new(HashSet::new()));
+            let dirs_for_loop = Arc::clone(&dirs);
+            tokio::spawn(async move {
+                let mut tasks = JoinSet::new();
+                loop {
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
+                        accepted = listener.accept() => match accepted {
+                            Ok((socket, _)) => {
+                                let config = Arc::clone(&config);
+                                let password = Arc::clone(&password);
+                                let uploads = Arc::clone(&uploads_for_loop);
+                                let dirs = Arc::clone(&dirs_for_loop);
+                                tasks.spawn(async move {
+                                    let handler = SftpServerHandler {
+                                        password,
+                                        channels: Arc::new(AsyncMutex::new(HashMap::new())),
+                                        uploads,
+                                        dirs,
+                                    };
+                                    if let Ok((_handle, session)) =
+                                        server::start_stream(config, socket, handler).await
+                                    {
+                                        let _ = session.await;
+                                    }
+                                });
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }
+                tasks.abort_all();
+                while tasks.join_next().await.is_some() {}
+            });
+            Self {
+                address,
+                cancel,
+                uploads,
+                dirs,
+            }
+        }
+    }
+
+    struct SftpServerHandler {
+        password: Arc<str>,
+        channels: Arc<AsyncMutex<HashMap<ChannelId, Channel<Msg>>>>,
+        uploads: UploadedFiles,
+        dirs: Directories,
+    }
+
+    impl server::Handler for SftpServerHandler {
+        type Error = russh::Error;
+
+        async fn auth_password(
+            &mut self,
+            _user: &str,
+            password: &str,
+        ) -> Result<Auth, Self::Error> {
+            if password == self.password.as_ref() {
+                Ok(Auth::Accept)
+            } else {
+                Ok(Auth::reject())
+            }
+        }
+
+        async fn channel_open_session(
+            &mut self,
+            channel: Channel<Msg>,
+            reply: ChannelOpenHandle,
+            _session: &mut Session,
+        ) -> Result<(), Self::Error> {
+            self.channels.lock().await.insert(channel.id(), channel);
+            reply.accept().await;
+            Ok(())
+        }
+
+        async fn subsystem_request(
+            &mut self,
+            channel_id: ChannelId,
+            name: &str,
+            session: &mut Session,
+        ) -> Result<(), Self::Error> {
+            if name == "sftp"
+                && let Some(channel) = self.channels.lock().await.remove(&channel_id)
+            {
+                session.channel_success(channel_id)?;
+                russh_sftp::server::run(
+                    channel.into_stream(),
+                    TestSftpHandler {
+                        uploads: Arc::clone(&self.uploads),
+                        dirs: Arc::clone(&self.dirs),
+                        ..TestSftpHandler::default()
+                    },
+                )
+                .await;
+                return Ok(());
+            }
+            session.channel_failure(channel_id)?;
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct TestSftpHandler {
+        version: Option<u32>,
+        listed: bool,
+        handles: HashMap<Vec<u8>, String>,
+        uploads: UploadedFiles,
+        dirs: Directories,
+    }
+
+    fn file_attributes(is_dir: bool, size: u64) -> FileAttributes {
+        let mut attrs = FileAttributes::empty();
+        if is_dir {
+            attrs.set_dir(true);
+        } else {
+            attrs.set_regular(true);
+        }
+        attrs.size = Some(size);
+        attrs
+    }
+
+    fn normalize_dir(path: &str) -> String {
+        if path.is_empty() || path == "." {
+            "/".to_owned()
+        } else if path.starts_with('/') {
+            path.to_owned()
+        } else {
+            format!("/{path}")
+        }
+    }
+
+    impl russh_sftp::server::Handler for TestSftpHandler {
+        type Error = StatusCode;
+
+        fn unimplemented(&self) -> Self::Error {
+            StatusCode::OpUnsupported
+        }
+
+        async fn init(
+            &mut self,
+            version: u32,
+            _extensions: HashMap<String, String>,
+        ) -> Result<Version, Self::Error> {
+            self.version = Some(version);
+            Ok(Version::new())
+        }
+
+        async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, Self::Error> {
+            self.listed = false;
+            Ok(Handle {
+                id,
+                handle: normalize_dir(&path).into(),
+            })
+        }
+
+        async fn readdir(&mut self, id: u32, _handle: SftpHandle) -> Result<Name, Self::Error> {
+            if self.listed {
+                return Err(StatusCode::Eof);
+            }
+            self.listed = true;
+            Ok(Name {
+                id,
+                files: vec![
+                    File::new("logs", file_attributes(true, 0)),
+                    File::new(
+                        "hello.txt",
+                        file_attributes(false, FILE_CONTENT.len() as u64),
+                    ),
+                ],
+            })
+        }
+
+        async fn open(
+            &mut self,
+            id: u32,
+            filename: SftpString,
+            pflags: OpenFlags,
+            _attrs: FileAttributes,
+        ) -> Result<Handle, Self::Error> {
+            let path = normalize_dir(&filename);
+            if pflags.contains(OpenFlags::WRITE) || pflags.contains(OpenFlags::CREATE) {
+                let handle = path.as_bytes().to_vec();
+                self.handles.insert(handle.clone(), path.clone());
+                self.uploads.lock().await.insert(path, Vec::new());
+                return Ok(Handle {
+                    id,
+                    handle: handle.into(),
+                });
+            }
+            if path == "/hello.txt" {
+                return Ok(Handle {
+                    id,
+                    handle: "hello.txt".into(),
+                });
+            }
+            if self.uploads.lock().await.contains_key(&path) {
+                return Ok(Handle {
+                    id,
+                    handle: path.into_bytes().into(),
+                });
+            }
+            Err(StatusCode::NoSuchFile)
+        }
+
+        async fn read(
+            &mut self,
+            id: u32,
+            handle: SftpHandle,
+            offset: u64,
+            len: u32,
+        ) -> Result<Data, Self::Error> {
+            let bytes = if handle.as_bytes() == b"hello.txt" {
+                let uploads = self.uploads.lock().await;
+                uploads
+                    .get("/hello.txt")
+                    .cloned()
+                    .unwrap_or_else(|| FILE_CONTENT.to_vec())
+            } else {
+                let path = String::from_utf8_lossy(handle.as_bytes()).into_owned();
+                let uploads = self.uploads.lock().await;
+                uploads.get(&path).cloned().ok_or(StatusCode::NoSuchFile)?
+            };
+            let start = usize::try_from(offset).unwrap_or(usize::MAX);
+            if start >= bytes.len() {
+                return Err(StatusCode::Eof);
+            }
+            let end = usize::min(start.saturating_add(len as usize), bytes.len());
+            Ok(Data {
+                id,
+                data: bytes[start..end].to_vec(),
+            })
+        }
+
+        async fn write(
+            &mut self,
+            id: u32,
+            handle: SftpHandle,
+            offset: u64,
+            data: Vec<u8>,
+        ) -> Result<Status, Self::Error> {
+            let Some(path) = self.handles.get(handle.as_bytes()).cloned() else {
+                return Err(StatusCode::NoSuchFile);
+            };
+            let start = usize::try_from(offset).map_err(|_| StatusCode::Failure)?;
+            let end = start.checked_add(data.len()).ok_or(StatusCode::Failure)?;
+            let mut uploads = self.uploads.lock().await;
+            let buffer = uploads.entry(path).or_default();
+            if buffer.len() < end {
+                buffer.resize(end, 0);
+            }
+            buffer[start..end].copy_from_slice(&data);
+            Ok(Status {
+                id,
+                status_code: StatusCode::Ok,
+                error_message: "Ok".to_owned(),
+                language_tag: "en-US".to_owned(),
+            })
+        }
+
+        async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
+            let uploads = self.uploads.lock().await;
+            let size = if handle.as_bytes() == b"hello.txt" {
+                uploads
+                    .get("/hello.txt")
+                    .map(|bytes| bytes.len())
+                    .unwrap_or(FILE_CONTENT.len()) as u64
+            } else {
+                let path = String::from_utf8_lossy(handle.as_bytes()).into_owned();
+                uploads
+                    .get(&path)
+                    .map(|bytes| bytes.len() as u64)
+                    .ok_or(StatusCode::NoSuchFile)?
+            };
+            Ok(Attrs {
+                id,
+                attrs: file_attributes(false, size),
+            })
+        }
+
+        async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
+            let normalized = normalize_dir(&path);
+            let upload_size = self
+                .uploads
+                .lock()
+                .await
+                .get(&normalized)
+                .map(|bytes| bytes.len());
+            let attrs = if let Some(size) = upload_size {
+                file_attributes(false, size as u64)
+            } else if normalized == "/hello.txt" {
+                file_attributes(false, FILE_CONTENT.len() as u64)
+            } else if self.dirs.lock().await.contains(&normalized)
+                || normalized == "/"
+                || normalized == "/logs"
+            {
+                file_attributes(true, 0)
+            } else {
+                return Err(StatusCode::NoSuchFile);
+            };
+            Ok(Attrs { id, attrs })
+        }
+
+        async fn mkdir(
+            &mut self,
+            id: u32,
+            path: SftpString,
+            _attrs: FileAttributes,
+        ) -> Result<Status, Self::Error> {
+            let normalized = normalize_dir(&path);
+            if !self.dirs.lock().await.insert(normalized) {
+                return Err(StatusCode::Failure);
+            }
+            Ok(ok_status(id))
+        }
+
+        async fn rmdir(&mut self, id: u32, path: SftpString) -> Result<Status, Self::Error> {
+            let normalized = normalize_dir(&path);
+            let prefix = format!("{normalized}/");
+            let has_children = self
+                .uploads
+                .lock()
+                .await
+                .keys()
+                .any(|path| path.starts_with(&prefix))
+                || self
+                    .dirs
+                    .lock()
+                    .await
+                    .iter()
+                    .any(|path| path.starts_with(&prefix));
+            if has_children {
+                return Err(StatusCode::Failure);
+            }
+            if !self.dirs.lock().await.remove(&normalized) {
+                return Err(StatusCode::NoSuchFile);
+            }
+            Ok(ok_status(id))
+        }
+
+        async fn rename(
+            &mut self,
+            id: u32,
+            oldpath: SftpString,
+            newpath: SftpString,
+        ) -> Result<Status, Self::Error> {
+            let old = normalize_dir(&oldpath);
+            let new = normalize_dir(&newpath);
+            let removed_file = self.uploads.lock().await.remove(&old);
+            if let Some(bytes) = removed_file {
+                self.uploads.lock().await.insert(new, bytes);
+                return Ok(ok_status(id));
+            }
+            if self.dirs.lock().await.remove(&old) {
+                self.dirs.lock().await.insert(new);
+                return Ok(ok_status(id));
+            }
+            Err(StatusCode::NoSuchFile)
+        }
+
+        async fn close(&mut self, id: u32, _handle: SftpHandle) -> Result<Status, Self::Error> {
+            Ok(Status {
+                id,
+                status_code: StatusCode::Ok,
+                error_message: "Ok".to_owned(),
+                language_tag: "en-US".to_owned(),
+            })
+        }
+
+        async fn remove(&mut self, id: u32, filename: SftpString) -> Result<Status, Self::Error> {
+            let path = normalize_dir(&filename);
+            self.uploads.lock().await.remove(&path);
+            self.handles.retain(|_, handle_path| handle_path != &path);
+            Ok(Status {
+                id,
+                status_code: StatusCode::Ok,
+                error_message: "Ok".to_owned(),
+                language_tag: "en-US".to_owned(),
+            })
+        }
+
+        async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, Self::Error> {
+            Ok(Name {
+                id,
+                files: vec![File::dummy(normalize_dir(&path))],
+            })
+        }
+    }
+
+    fn ok_status(id: u32) -> Status {
+        Status {
+            id,
+            status_code: StatusCode::Ok,
+            error_message: "Ok".to_owned(),
+            language_tag: "en-US".to_owned(),
+        }
+    }
+
+    #[test]
+    fn lists_sftp_directory_and_downloads_file_to_local_workspace() {
+        let server_runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("server runtime");
+        let server =
+            server_runtime.block_on(EmbeddedSftpServer::start("sftp-password", rand::rng()));
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runtime =
+            NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+        let node = runtime
+            .create_node_blocking(MachineInput {
+                name: Some("Embedded SFTP".to_owned()),
+                host: Some("127.0.0.1".to_owned()),
+                port: Some(u32::from(server.address.port())),
+                user: Some("orbit".to_owned()),
+                auth_method: Some("password".to_owned()),
+                auth_value: Some(SecretString::from("sftp-password")),
+                ..MachineInput::default()
+            })
+            .expect("create node");
+        let node_id = node.id.to_string();
+        let probe = runtime.probe_host_key_blocking(&node_id).expect("probe");
+        runtime
+            .trust_host_key_blocking(&node_id, &probe)
+            .expect("trust host key");
+
+        let directory = runtime
+            .list_sftp_directory_blocking(&node_id, ".")
+            .expect("list directory");
+        assert_eq!(directory.path, "/");
+        assert_eq!(directory.parent, None);
+        assert_eq!(directory.entries.len(), 2);
+        assert_eq!(directory.entries[0].name, "logs");
+        assert!(directory.entries[0].is_dir);
+        assert_eq!(directory.entries[1].name, "hello.txt");
+        assert!(!directory.entries[1].is_dir);
+        assert_eq!(directory.entries[1].size, FILE_CONTENT.len() as u64);
+
+        let downloaded = runtime
+            .download_sftp_file_blocking(&node_id, "/hello.txt")
+            .expect("download file");
+        assert_eq!(downloaded.bytes, FILE_CONTENT.len() as u64);
+        assert!(
+            downloaded
+                .local_path
+                .starts_with(temp.path().join("downloads"))
+        );
+        assert_eq!(
+            std::fs::read(&downloaded.local_path).expect("read downloaded file"),
+            FILE_CONTENT
+        );
+    }
+
+    #[test]
+    fn download_names_are_sanitized() {
+        assert_eq!(sanitize_download_name("/var/log/app.log"), "app.log");
+        assert_eq!(sanitize_download_name("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_download_name("/"), "download");
+        assert_eq!(sanitize_download_name("/tmp/a b?c"), "a_b_c");
+    }
+
+    #[test]
+    fn uploads_local_files_with_progress_and_cleans_up_cancelled_transfers() {
+        let server_runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("server runtime");
+        let server =
+            server_runtime.block_on(EmbeddedSftpServer::start("sftp-password", rand::rng()));
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runtime =
+            NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+        let node = runtime
+            .create_node_blocking(MachineInput {
+                name: Some("Embedded SFTP Upload".to_owned()),
+                host: Some("127.0.0.1".to_owned()),
+                port: Some(u32::from(server.address.port())),
+                user: Some("orbit".to_owned()),
+                auth_method: Some("password".to_owned()),
+                auth_value: Some(SecretString::from("sftp-password")),
+                ..MachineInput::default()
+            })
+            .expect("create node");
+        let node_id = node.id.to_string();
+        let probe = runtime.probe_host_key_blocking(&node_id).expect("probe");
+        runtime
+            .trust_host_key_blocking(&node_id, &probe)
+            .expect("trust host key");
+
+        let content: Vec<u8> = (0..150 * 1024).map(|index| (index % 251) as u8).collect();
+        let local = temp.path().join("upload-large.bin");
+        std::fs::write(&local, &content).expect("write local file");
+        let progress: ProgressLog = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let progress_sink = Arc::clone(&progress);
+        let uploaded = runtime
+            .upload_sftp_file_blocking(
+                &node_id,
+                &local,
+                "/upload-large.bin",
+                CancellationToken::new(),
+                move |sent, total| {
+                    progress_sink
+                        .lock()
+                        .expect("progress lock")
+                        .push((sent, total));
+                },
+            )
+            .expect("upload");
+        assert_eq!(uploaded.remote_path, "/upload-large.bin");
+        assert_eq!(uploaded.bytes, content.len() as u64);
+        {
+            let progress = progress.lock().expect("progress lock");
+            assert!(!progress.is_empty());
+            assert_eq!(
+                progress.last().copied(),
+                Some((content.len() as u64, Some(content.len() as u64)))
+            );
+        }
+        let stored = server_runtime.block_on(async {
+            server
+                .uploads
+                .lock()
+                .await
+                .get("/upload-large.bin")
+                .cloned()
+        });
+        assert_eq!(stored.as_deref(), Some(content.as_slice()));
+
+        let cancel = CancellationToken::new();
+        let cancel_from_progress = cancel.clone();
+        let result = runtime.upload_sftp_file_blocking(
+            &node_id,
+            &local,
+            "/cancelled.bin",
+            cancel,
+            move |sent, _| {
+                if sent > 0 {
+                    cancel_from_progress.cancel();
+                }
+            },
+        );
+        assert_eq!(result.expect_err("cancelled upload").code(), "SSH_ABORTED");
+        let leftover = server_runtime
+            .block_on(async { server.uploads.lock().await.get("/cancelled.bin").cloned() });
+        assert_eq!(leftover, None);
+    }
+
+    #[test]
+    fn reads_and_saves_text_files_with_conflict_detection() {
+        let server_runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("server runtime");
+        let server =
+            server_runtime.block_on(EmbeddedSftpServer::start("sftp-password", rand::rng()));
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runtime =
+            NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+        let node = runtime
+            .create_node_blocking(MachineInput {
+                name: Some("Embedded SFTP Editor".to_owned()),
+                host: Some("127.0.0.1".to_owned()),
+                port: Some(u32::from(server.address.port())),
+                user: Some("orbit".to_owned()),
+                auth_method: Some("password".to_owned()),
+                auth_value: Some(SecretString::from("sftp-password")),
+                ..MachineInput::default()
+            })
+            .expect("create node");
+        let node_id = node.id.to_string();
+        let probe = runtime.probe_host_key_blocking(&node_id).expect("probe");
+        runtime
+            .trust_host_key_blocking(&node_id, &probe)
+            .expect("trust host key");
+
+        let loaded = runtime
+            .read_sftp_text_file_blocking(&node_id, "/hello.txt")
+            .expect("read text");
+        assert_eq!(loaded.path, "/hello.txt");
+        assert_eq!(loaded.content, "hello sftp\n");
+        assert_eq!(loaded.revision.size, "hello sftp\n".len() as u64);
+        assert_eq!(loaded.encoding, TextEncoding::Utf8);
+        assert_eq!(loaded.line_ending, LineEnding::Lf);
+
+        let updated = "hello sftp\nsaved from editor\n";
+        let saved = runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/hello.txt",
+                updated,
+                Some(&loaded.revision),
+                TextEncoding::Utf8,
+                LineEnding::Lf,
+            )
+            .expect("save text");
+        assert_eq!(saved.content, updated);
+        assert_eq!(saved.revision.size, updated.len() as u64);
+        let stored = server_runtime
+            .block_on(async { server.uploads.lock().await.get("/hello.txt").cloned() });
+        assert_eq!(stored.as_deref(), Some(updated.as_bytes()));
+
+        let reloaded = runtime
+            .read_sftp_text_file_blocking(&node_id, "/hello.txt")
+            .expect("reload text");
+        assert_eq!(reloaded.content, updated);
+        assert_eq!(reloaded.revision, saved.revision);
+
+        let remote_change = "remote changed this file\n";
+        server_runtime.block_on(async {
+            server
+                .uploads
+                .lock()
+                .await
+                .insert("/hello.txt".to_owned(), remote_change.as_bytes().to_vec());
+        });
+        let error = runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/hello.txt",
+                "local edit\n",
+                Some(&saved.revision),
+                TextEncoding::Utf8,
+                LineEnding::Lf,
+            )
+            .expect_err("conflict");
+        assert_eq!(error.code(), "SFTP_CONFLICT");
+        let stored = server_runtime
+            .block_on(async { server.uploads.lock().await.get("/hello.txt").cloned() });
+        assert_eq!(stored.as_deref(), Some(remote_change.as_bytes()));
+
+        server_runtime.block_on(async {
+            server
+                .uploads
+                .lock()
+                .await
+                .insert("/binary.dat".to_owned(), vec![0xff, 0xfe, 0x00]);
+        });
+        let error = runtime
+            .read_sftp_text_file_blocking(&node_id, "/binary.dat")
+            .expect_err("binary reject");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn preserves_encoding_and_line_endings_across_load_and_save() {
+        let server_runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("server runtime");
+        let server =
+            server_runtime.block_on(EmbeddedSftpServer::start("sftp-password", rand::rng()));
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runtime =
+            NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+        let node = runtime
+            .create_node_blocking(MachineInput {
+                name: Some("Embedded SFTP Encodings".to_owned()),
+                host: Some("127.0.0.1".to_owned()),
+                port: Some(u32::from(server.address.port())),
+                user: Some("orbit".to_owned()),
+                auth_method: Some("password".to_owned()),
+                auth_value: Some(SecretString::from("sftp-password")),
+                ..MachineInput::default()
+            })
+            .expect("create node");
+        let node_id = node.id.to_string();
+        let probe = runtime.probe_host_key_blocking(&node_id).expect("probe");
+        runtime
+            .trust_host_key_blocking(&node_id, &probe)
+            .expect("trust host key");
+
+        let gbk_bytes = {
+            let (encoded, _, had_errors) = encoding_rs::GBK.encode("中文内容\n");
+            assert!(!had_errors);
+            encoded.into_owned()
+        };
+        let mut utf16le_bytes = vec![0xFF, 0xFE];
+        for unit in "你好\r\nline2\r\n".encode_utf16() {
+            utf16le_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let mut bom_bytes = vec![0xEF, 0xBB, 0xBF];
+        bom_bytes.extend_from_slice(b"bom text\n");
+        server_runtime.block_on(async {
+            let mut uploads = server.uploads.lock().await;
+            uploads.insert("/crlf.txt".to_owned(), b"alpha\r\nbeta\r\n".to_vec());
+            uploads.insert("/bom.txt".to_owned(), bom_bytes);
+            uploads.insert("/utf16le.txt".to_owned(), utf16le_bytes);
+            uploads.insert("/gbk.txt".to_owned(), gbk_bytes);
+        });
+
+        let crlf = runtime
+            .read_sftp_text_file_blocking(&node_id, "/crlf.txt")
+            .expect("read crlf");
+        assert_eq!(crlf.content, "alpha\nbeta\n");
+        assert_eq!(crlf.encoding, TextEncoding::Utf8);
+        assert_eq!(crlf.line_ending, LineEnding::Crlf);
+        let saved = runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/crlf.txt",
+                "alpha\nbeta\ngamma\n",
+                Some(&crlf.revision),
+                crlf.encoding,
+                crlf.line_ending,
+            )
+            .expect("save crlf");
+        assert_eq!(saved.line_ending, LineEnding::Crlf);
+        let stored = server_runtime
+            .block_on(async { server.uploads.lock().await.get("/crlf.txt").cloned() });
+        assert_eq!(
+            stored.as_deref(),
+            Some(b"alpha\r\nbeta\r\ngamma\r\n".as_slice())
+        );
+
+        let bom = runtime
+            .read_sftp_text_file_blocking(&node_id, "/bom.txt")
+            .expect("read bom");
+        assert_eq!(bom.encoding, TextEncoding::Utf8Bom);
+        assert_eq!(bom.content, "bom text\n");
+        runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/bom.txt",
+                "bom changed\n",
+                Some(&bom.revision),
+                bom.encoding,
+                bom.line_ending,
+            )
+            .expect("save bom");
+        let stored =
+            server_runtime.block_on(async { server.uploads.lock().await.get("/bom.txt").cloned() });
+        assert_eq!(
+            stored.as_deref(),
+            Some(b"\xEF\xBB\xBFbom changed\n".as_slice())
+        );
+
+        let utf16 = runtime
+            .read_sftp_text_file_blocking(&node_id, "/utf16le.txt")
+            .expect("read utf16");
+        assert_eq!(utf16.encoding, TextEncoding::Utf16Le);
+        assert_eq!(utf16.line_ending, LineEnding::Crlf);
+        assert_eq!(utf16.content, "你好\nline2\n");
+        runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/utf16le.txt",
+                "你好\n世界\n",
+                Some(&utf16.revision),
+                utf16.encoding,
+                utf16.line_ending,
+            )
+            .expect("save utf16");
+        let stored = server_runtime
+            .block_on(async { server.uploads.lock().await.get("/utf16le.txt").cloned() });
+        let mut expected_utf16 = vec![0xFF, 0xFE];
+        for unit in "你好\r\n世界\r\n".encode_utf16() {
+            expected_utf16.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert_eq!(stored.as_deref(), Some(expected_utf16.as_slice()));
+
+        let gbk = runtime
+            .read_sftp_text_file_blocking(&node_id, "/gbk.txt")
+            .expect("read gbk");
+        assert_eq!(gbk.encoding, TextEncoding::Gbk);
+        assert_eq!(gbk.content, "中文内容\n");
+        let saved = runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/gbk.txt",
+                "中文修改\n",
+                Some(&gbk.revision),
+                gbk.encoding,
+                gbk.line_ending,
+            )
+            .expect("save gbk");
+        assert_eq!(saved.encoding, TextEncoding::Gbk);
+        let stored =
+            server_runtime.block_on(async { server.uploads.lock().await.get("/gbk.txt").cloned() });
+        let (expected_gbk, _, _) = encoding_rs::GBK.encode("中文修改\n");
+        assert_eq!(stored.as_deref(), Some(expected_gbk.as_ref()));
+
+        let error = runtime
+            .save_sftp_text_file_blocking(
+                &node_id,
+                "/gbk.txt",
+                "中文😀\n",
+                Some(&saved.revision),
+                TextEncoding::Gbk,
+                LineEnding::Lf,
+            )
+            .expect_err("gbk cannot encode emoji");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn creates_renames_and_deletes_remote_entries_with_safety_checks() {
+        let server_runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("server runtime");
+        let server =
+            server_runtime.block_on(EmbeddedSftpServer::start("sftp-password", rand::rng()));
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runtime =
+            NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+        let node = runtime
+            .create_node_blocking(MachineInput {
+                name: Some("Embedded SFTP File Ops".to_owned()),
+                host: Some("127.0.0.1".to_owned()),
+                port: Some(u32::from(server.address.port())),
+                user: Some("orbit".to_owned()),
+                auth_method: Some("password".to_owned()),
+                auth_value: Some(SecretString::from("sftp-password")),
+                ..MachineInput::default()
+            })
+            .expect("create node");
+        let node_id = node.id.to_string();
+        let probe = runtime.probe_host_key_blocking(&node_id).expect("probe");
+        runtime
+            .trust_host_key_blocking(&node_id, &probe)
+            .expect("trust host key");
+
+        let created = runtime
+            .create_sftp_directory_blocking(&node_id, "/deploy/")
+            .expect("create dir");
+        assert_eq!(created, "/deploy");
+        assert!(server_runtime.block_on(async { server.dirs.lock().await.contains("/deploy") }));
+        let error = runtime
+            .create_sftp_directory_blocking(&node_id, "/deploy")
+            .expect_err("duplicate dir");
+        assert_eq!(error.code(), "SFTP_CONFLICT");
+
+        let error = runtime
+            .create_sftp_directory_blocking(&node_id, "relative")
+            .expect_err("relative path");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+        let error = runtime
+            .rename_sftp_entry_blocking(&node_id, "/deploy", "/../escape")
+            .expect_err("dotdot path");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+        let error = runtime
+            .delete_sftp_entry_blocking(&node_id, "/")
+            .expect_err("root delete");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+
+        let local = temp.path().join("rename-me.txt");
+        std::fs::write(&local, b"rename content").expect("write local");
+        runtime
+            .upload_sftp_file_blocking(
+                &node_id,
+                &local,
+                "/deploy/rename-me.txt",
+                CancellationToken::new(),
+                |_, _| {},
+            )
+            .expect("upload");
+        let renamed = runtime
+            .rename_sftp_entry_blocking(&node_id, "/deploy/rename-me.txt", "/deploy/renamed.txt")
+            .expect("rename");
+        assert_eq!(renamed, "/deploy/renamed.txt");
+        let stored = server_runtime.block_on(async {
+            server
+                .uploads
+                .lock()
+                .await
+                .get("/deploy/renamed.txt")
+                .cloned()
+        });
+        assert_eq!(stored.as_deref(), Some(b"rename content".as_slice()));
+        assert!(server_runtime.block_on(async {
+            !server
+                .uploads
+                .lock()
+                .await
+                .contains_key("/deploy/rename-me.txt")
+        }));
+
+        std::fs::write(&local, b"other").expect("write local");
+        runtime
+            .upload_sftp_file_blocking(
+                &node_id,
+                &local,
+                "/deploy/target.txt",
+                CancellationToken::new(),
+                |_, _| {},
+            )
+            .expect("upload target");
+        let error = runtime
+            .rename_sftp_entry_blocking(&node_id, "/deploy/renamed.txt", "/deploy/target.txt")
+            .expect_err("rename conflict");
+        assert_eq!(error.code(), "SFTP_CONFLICT");
+
+        runtime
+            .delete_sftp_entry_blocking(&node_id, "/deploy/target.txt")
+            .expect("delete file");
+        assert!(server_runtime.block_on(async {
+            !server
+                .uploads
+                .lock()
+                .await
+                .contains_key("/deploy/target.txt")
+        }));
+        let error = runtime
+            .delete_sftp_entry_blocking(&node_id, "/deploy")
+            .expect_err("non-empty dir");
+        assert_eq!(error.code(), "SSH_PROTOCOL_ERROR");
+
+        runtime
+            .delete_sftp_entry_blocking(&node_id, "/deploy/renamed.txt")
+            .expect("delete remaining file");
+        runtime
+            .delete_sftp_entry_blocking(&node_id, "/deploy")
+            .expect("delete dir");
+        assert!(server_runtime.block_on(async { !server.dirs.lock().await.contains("/deploy") }));
+    }
+}

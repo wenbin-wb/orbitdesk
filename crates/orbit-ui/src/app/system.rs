@@ -1,0 +1,753 @@
+//! 系统中心：SSH 只读盘点仪表盘与预览。
+
+use super::*;
+
+impl OrbitShell {
+    pub(super) fn open_system_for_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(node) = self.model.selected().cloned() else {
+            return;
+        };
+        if !node.is_online() {
+            self.model.activity = format!("{} 当前离线，无法读取系统信息", node.name);
+            cx.notify();
+            return;
+        }
+        if !self.is_runtime_open() {
+            return;
+        }
+        if let Some(state) = &self.system_state
+            && state.node_id == node.id
+            && (state.loading || state.inventory.is_some())
+        {
+            return;
+        }
+        self.system_state = Some(SystemState {
+            node_id: node.id.clone(),
+            node_name: node.name.clone(),
+            loading: true,
+            error: None,
+            inventory: None,
+        });
+        self.model.activity = format!("正在读取 {} 的系统信息…", node.name);
+        self.load_system_inventory(node.id, cx);
+        cx.notify();
+    }
+
+    pub(super) fn load_system_inventory(&mut self, node_id: String, cx: &mut Context<Self>) {
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
+        if let Some(state) = self.system_state.as_mut() {
+            if state.node_id != node_id {
+                return;
+            }
+            state.loading = true;
+            state.error = None;
+        }
+        let task_node_id = node_id.clone();
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { runtime.system_inventory_blocking(&task_node_id) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(state) = this.system_state.as_mut() else {
+                    return;
+                };
+                if state.node_id != node_id {
+                    return;
+                }
+                state.loading = false;
+                match result {
+                    Ok(inventory) => {
+                        let summary = if inventory.hostname.is_empty() {
+                            state.node_name.clone()
+                        } else {
+                            inventory.hostname.clone()
+                        };
+                        let message = format!("已读取 {summary} 的系统概览");
+                        state.inventory = Some(inventory);
+                        state.error = None;
+                        this.model.activity = message;
+                    }
+                    Err(error) => {
+                        let message = format!("系统盘点失败 ({}): {error}", error.code());
+                        state.error = Some(message.clone());
+                        this.model.activity = message;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn refresh_system(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.system_state.as_ref() else {
+            return;
+        };
+        let node_id = state.node_id.clone();
+        self.load_system_inventory(node_id, cx);
+    }
+
+    pub(super) fn system_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.model.selected().cloned();
+        let online = selected.as_ref().is_some_and(NodeSummary::is_online);
+        let runtime_open = self.is_runtime_open();
+        let state = self.system_state.as_ref().filter(|state| {
+            selected
+                .as_ref()
+                .is_some_and(|node| node.id == state.node_id)
+        });
+
+        let toolbar = h_flex()
+            .flex_shrink_0()
+            .h(px(34.))
+            .items_center()
+            .gap(px(8.))
+            .child(
+                Button::new("system-refresh")
+                    .ghost()
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(7.))
+                    .disabled(state.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_system(cx)))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(theme::icon(IconName::RefreshCw, 12., theme::text_muted()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_body())
+                                    .child("刷新"),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(theme::text_muted())
+                    .child("主机系统概览 · 只读盘点"),
+            )
+            .child(div().flex_1())
+            .when_some(selected.clone(), |this, node| {
+                this.child(node_context_chip(&node))
+            })
+            .child(
+                Button::new("back-to-fleet")
+                    .outline()
+                    .h(px(28.))
+                    .px(px(9.))
+                    .rounded(px(7.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.model.select_section(AppSection::Fleet);
+                        cx.notify();
+                    }))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(theme::icon(IconName::ArrowLeft, 12., theme::text_body()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_medium()
+                                    .text_color(theme::text_body())
+                                    .child("返回主机"),
+                            ),
+                    ),
+            );
+
+        let body = match selected.as_ref() {
+            None => gate_panel(
+                "未选择节点",
+                "请先在主机页选择一个节点后再读取系统信息。",
+                IconName::MonitorCog,
+            ),
+            Some(node) => {
+                if !online {
+                    gate_panel(
+                        "节点离线 · 系统中心已锁定",
+                        "当前节点处于离线状态，无法读取主机信息。返回主机页可切换节点。",
+                        IconName::Lock,
+                    )
+                } else if !runtime_open {
+                    system_preview_panel()
+                } else if let Some(state) = state {
+                    self.system_body(state, cx)
+                } else {
+                    self.system_ready_panel(node, cx)
+                }
+            }
+        };
+
+        v_flex()
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .overflow_hidden()
+            .bg(theme::canvas())
+            .child(
+                v_flex()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .px(px(16.))
+                    .pt(px(10.))
+                    .pb(px(12.))
+                    .gap(px(8.))
+                    .child(toolbar)
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn system_ready_panel(
+        &self,
+        node: &NodeSummary,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::surface())
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .child(icon_tile(IconName::MonitorCog, theme::accent(), 48.))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_semibold()
+                    .text_color(theme::text_strong())
+                    .child(format!("读取 {} 的系统概览", node.name)),
+            )
+            .child(
+                div()
+                    .max_w(px(430.))
+                    .text_center()
+                    .text_size(px(11.5))
+                    .text_color(theme::text_muted())
+                    .child("通过 SSH 执行只读命令采集主机名、系统版本、内核、负载、内存与根分区使用情况。"),
+            )
+            .child(
+                Button::new("start-system-inventory")
+                    .primary()
+                    .h(px(34.))
+                    .px(px(14.))
+                    .rounded(px(8.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_system_for_selected(cx);
+                    }))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(theme::icon(
+                                IconName::MonitorCog,
+                                14.,
+                                theme::primary_ink(),
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_semibold()
+                                    .text_color(theme::primary_ink())
+                                    .child("采集系统信息"),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn system_body(&self, state: &SystemState, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(inventory) = &state.inventory {
+            return v_flex()
+                .id("system-dashboard")
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .gap(px(10.))
+                .overflow_y_scroll()
+                .test_support()
+                .when_some(state.error.clone(), |this, error| {
+                    this.child(notice_banner(theme::danger(), IconName::CircleAlert, error))
+                })
+                .child(system_dashboard(inventory, &state.node_name))
+                .into_any_element();
+        }
+        if state.loading {
+            return gate_panel(
+                "正在读取主机信息…",
+                "通过 SSH 执行只读盘点命令。",
+                IconName::MonitorCog,
+            );
+        }
+        let error = state.error.clone().unwrap_or_else(|| "未知错误".to_owned());
+        v_flex()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::surface())
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .child(icon_tile(IconName::CircleAlert, theme::danger(), 44.))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_semibold()
+                    .text_color(theme::text_strong())
+                    .child("无法读取主机信息"),
+            )
+            .child(
+                div()
+                    .max_w(px(460.))
+                    .text_center()
+                    .text_size(px(10.5))
+                    .text_color(theme::danger())
+                    .child(error),
+            )
+            .child(
+                Button::new("system-retry")
+                    .outline()
+                    .h(px(30.))
+                    .px(px(12.))
+                    .rounded(px(8.))
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_system(cx)))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(theme::icon(IconName::RefreshCw, 12., theme::text_body()))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_medium()
+                                    .text_color(theme::text_body())
+                                    .child("重试"),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+pub(super) fn system_preview_panel() -> AnyElement {
+    let preview = SystemInventory {
+        hostname: "edge-gateway-01".to_owned(),
+        os: "Debian GNU/Linux 12".to_owned(),
+        kernel: "Linux 6.15.2".to_owned(),
+        arch: "x86_64".to_owned(),
+        cpu_cores: Some(8),
+        uptime_seconds: Some(9 * 86_400 + 4 * 3_600 + 23 * 60),
+        load_average: Some((0.42, 0.31, 0.25)),
+        memory_total: Some(16 * 1024 * 1024 * 1024),
+        memory_available: Some(9 * 1024 * 1024 * 1024 + 750 * 1024 * 1024),
+        disk_total: Some(128 * 1024 * 1024 * 1024),
+        disk_used: Some(60 * 1024 * 1024 * 1024),
+    };
+    v_flex()
+        .id("system-preview")
+        .flex_1()
+        .min_h(px(0.))
+        .w_full()
+        .gap(px(10.))
+        .overflow_y_scroll()
+        .test_support()
+        .child(notice_banner(
+            theme::warning(),
+            IconName::Info,
+            "预览数据：连接真实工作区后，这里会通过 SSH 只读命令采集当前主机的系统信息。",
+        ))
+        .child(system_dashboard(&preview, "edge-gateway-01"))
+        .into_any_element()
+}
+
+pub(super) fn system_dashboard(inventory: &SystemInventory, fallback_name: &str) -> AnyElement {
+    let hostname = text_or(&inventory.hostname, fallback_name);
+    let os = text_or(&inventory.os, "未知系统");
+    let kernel = text_or(&inventory.kernel, "未知内核");
+    let arch = text_or(&inventory.arch, "未知架构");
+    let uptime = inventory.uptime_seconds.map(format_uptime);
+
+    let (cpu_value, cpu_suffix, cpu_badge, cpu_detail, cpu_meter) =
+        match (inventory.cpu_cores, inventory.load_average) {
+            (cores, Some((one, five, fifteen))) => {
+                let meter = cores.filter(|cores| *cores > 0).map(|cores| {
+                    let ratio = one / cores as f32;
+                    (ratio * 100.).clamp(0., 100.)
+                });
+                (
+                    format!("{one:.2}"),
+                    Some("1 分钟负载".to_owned()),
+                    cores.map(|cores| format!("{cores} 核")),
+                    format!("5 分钟 {five:.2} · 15 分钟 {fifteen:.2}"),
+                    meter,
+                )
+            }
+            (Some(cores), None) => (
+                format!("{cores} 核"),
+                None,
+                None,
+                "负载均值不可用".to_owned(),
+                None,
+            ),
+            (None, None) => (
+                "—".to_owned(),
+                None,
+                None,
+                "未采集到处理器信息".to_owned(),
+                None,
+            ),
+        };
+
+    let memory_used = inventory.memory_used();
+    let memory_pct = memory_used
+        .zip(inventory.memory_total)
+        .and_then(|(used, total)| usage_percent(used, total));
+    let memory_value = memory_used
+        .map(format_size)
+        .unwrap_or_else(|| "—".to_owned());
+    let memory_suffix = inventory
+        .memory_total
+        .map(|total| format!("/ {}", format_size(total)));
+    let memory_detail = match (memory_used, inventory.memory_available) {
+        (Some(_), Some(available)) => format!("可用 {}", format_size(available)),
+        _ => "未采集到内存信息".to_owned(),
+    };
+
+    let disk_pct = inventory
+        .disk_used
+        .zip(inventory.disk_total)
+        .and_then(|(used, total)| usage_percent(used, total));
+    let disk_value = inventory
+        .disk_used
+        .map(format_size)
+        .unwrap_or_else(|| "—".to_owned());
+    let disk_suffix = inventory
+        .disk_total
+        .map(|total| format!("/ {}", format_size(total)));
+    let disk_detail = match (inventory.disk_used, inventory.disk_total) {
+        (Some(used), Some(total)) => format!("剩余 {}", format_size(total.saturating_sub(used))),
+        _ => "未采集到根分区信息".to_owned(),
+    };
+
+    let identity = h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(12.))
+        .px(px(14.))
+        .py(px(12.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface())
+        .child(
+            div()
+                .size(px(42.))
+                .flex_shrink_0()
+                .rounded(px(11.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme::accent().opacity(0.10))
+                .border_1()
+                .border_color(theme::accent().opacity(0.22))
+                .child(theme::icon(IconName::Server, 19., theme::accent())),
+        )
+        .child(
+            v_flex()
+                .min_w(px(0.))
+                .flex_1()
+                .gap(px(7.))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .text_size(px(16.))
+                                .font_semibold()
+                                .text_color(theme::text_strong())
+                                .child(hostname),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .h(px(20.))
+                                .px(px(7.))
+                                .rounded(px(5.))
+                                .bg(theme::success().opacity(0.10))
+                                .border_1()
+                                .border_color(theme::success().opacity(0.22))
+                                .child(theme::icon(IconName::ShieldCheck, 10., theme::success()))
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .font_medium()
+                                        .text_color(theme::success())
+                                        .child("只读盘点"),
+                                ),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(system_tag(IconName::MonitorCog, &os, theme::accent()))
+                        .child(system_tag(
+                            IconName::CircuitBoard,
+                            &kernel,
+                            theme::text_muted(),
+                        ))
+                        .child(system_tag(IconName::Cpu, &arch, theme::text_muted()))
+                        .when_some(uptime, |this, uptime| {
+                            this.child(system_tag(
+                                IconName::Clock,
+                                &format!("已运行 {uptime}"),
+                                theme::text_muted(),
+                            ))
+                        }),
+                ),
+        );
+
+    let metrics = h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_stretch()
+        .gap(px(10.))
+        .child(system_metric_card(
+            IconName::Cpu,
+            "处理器",
+            cpu_value,
+            cpu_suffix,
+            cpu_detail,
+            cpu_badge.map(|label| (label, theme::text_body())),
+            cpu_meter,
+        ))
+        .child(system_metric_card(
+            IconName::MemoryStick,
+            "内存",
+            memory_value,
+            memory_suffix,
+            memory_detail,
+            memory_pct.map(|pct| (format!("{pct:.0}%"), usage_tone(pct))),
+            memory_pct,
+        ))
+        .child(system_metric_card(
+            IconName::HardDrive,
+            "根分区",
+            disk_value,
+            disk_suffix,
+            disk_detail,
+            disk_pct.map(|pct| (format!("{pct:.0}%"), usage_tone(pct))),
+            disk_pct,
+        ));
+
+    let footer = h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(7.))
+        .px(px(10.))
+        .py(px(7.))
+        .rounded(px(8.))
+        .bg(theme::surface_raised())
+        .border_1()
+        .border_color(theme::hairline_soft())
+        .child(theme::icon(IconName::ShieldCheck, 12., theme::text_muted()))
+        .child(
+            div()
+                .text_size(px(10.5))
+                .text_color(theme::text_muted())
+                .child("通过 SSH 执行只读命令采集系统信息，不修改主机配置；点击工具条「刷新」可重新盘点。"),
+        );
+
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .gap(px(10.))
+        .child(identity)
+        .child(metrics)
+        .child(footer)
+        .into_any_element()
+}
+
+pub(super) fn system_tag(icon: IconName, label: &str, icon_tone: Hsla) -> AnyElement {
+    h_flex()
+        .items_center()
+        .gap(px(4.))
+        .h(px(20.))
+        .px(px(6.))
+        .rounded(px(5.))
+        .bg(theme::surface_raised())
+        .border_1()
+        .border_color(theme::hairline_soft())
+        .child(theme::icon(icon, 10., icon_tone))
+        .child(
+            div()
+                .text_size(px(10.))
+                .font_medium()
+                .text_color(theme::text_body())
+                .child(label.to_owned()),
+        )
+        .into_any_element()
+}
+
+pub(super) fn system_metric_card(
+    icon: IconName,
+    title: &'static str,
+    value: String,
+    suffix: Option<String>,
+    detail: String,
+    badge: Option<(String, Hsla)>,
+    meter: Option<f32>,
+) -> AnyElement {
+    v_flex()
+        .flex_1()
+        .min_w(px(0.))
+        .gap(px(9.))
+        .px(px(14.))
+        .py(px(12.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface())
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(7.))
+                .child(theme::icon(icon, 13., theme::text_muted()))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_medium()
+                        .text_color(theme::text_muted())
+                        .child(title),
+                )
+                .child(div().flex_1())
+                .when_some(badge, |this, (label, tone)| {
+                    this.child(
+                        div()
+                            .text_size(px(10.5))
+                            .font_medium()
+                            .text_color(tone)
+                            .child(label),
+                    )
+                }),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(5.))
+                .min_w(px(0.))
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .font_semibold()
+                        .text_color(theme::text_strong())
+                        .child(value),
+                )
+                .when_some(suffix, |this, suffix| {
+                    this.child(
+                        div()
+                            .min_w(px(0.))
+                            .text_size(px(11.))
+                            .text_color(theme::text_muted())
+                            .child(suffix),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .text_size(px(10.5))
+                .text_color(theme::text_faint())
+                .child(detail),
+        )
+        .when_some(meter, |this, percent| {
+            let tone = usage_tone(percent);
+            this.child(
+                div()
+                    .w_full()
+                    .h(px(6.))
+                    .rounded(px(999.))
+                    .bg(theme::surface_inset())
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative((percent / 100.).clamp(0., 1.)))
+                            .rounded(px(999.))
+                            .bg(tone),
+                    ),
+            )
+        })
+        .into_any_element()
+}
+
+pub(super) fn usage_percent(used: u64, total: u64) -> Option<f32> {
+    if total == 0 {
+        None
+    } else {
+        Some(((used as f64 / total as f64) * 100.).clamp(0., 100.) as f32)
+    }
+}
+
+pub(super) fn usage_tone(percent: f32) -> Hsla {
+    if percent >= 90. {
+        theme::danger()
+    } else if percent >= 75. {
+        theme::warning()
+    } else {
+        theme::accent()
+    }
+}
+
+pub(super) fn format_uptime(seconds: u64) -> String {
+    let days = seconds / 86_400;
+    let hours = (seconds % 86_400) / 3_600;
+    let minutes = (seconds % 3_600) / 60;
+    if days > 0 {
+        if hours > 0 {
+            format!("{days} 天 {hours} 小时")
+        } else {
+            format!("{days} 天")
+        }
+    } else if hours > 0 {
+        if minutes > 0 {
+            format!("{hours} 小时 {minutes} 分钟")
+        } else {
+            format!("{hours} 小时")
+        }
+    } else if minutes > 0 {
+        format!("{minutes} 分钟")
+    } else {
+        format!("{seconds} 秒")
+    }
+}
+
+pub(super) fn text_or(value: &str, fallback: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        fallback.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}

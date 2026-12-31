@@ -1,0 +1,192 @@
+# OrbitDesk 原生工作台界面规范
+
+本文档描述 GPUI 原生版本的设计语言、布局结构与交互约定。界面采用「中性深色工作台」方向：扁平层级、克制的色彩、近白主操作按钮、紧凑的数据密度，以及整合进应用顶栏的沉浸式窗口标题栏。
+
+![OrbitDesk 主机工作台](screenshots/native-fleet.png)
+
+## 1. 设计原则
+
+1. **工作台而非展示页**：界面优先呈现可操作的数据（主机、会话、文件、监控），避免大标题、大色块与装饰性统计卡抢占空间。
+2. **中性层级**：窗口壳、主工作区、面板、悬停/选中态用四级中性灰区分；色彩留给状态、分组和极少数主操作。
+3. **近白主操作**：主要按钮使用近白底 + 深色文字（`primary` / `primary_ink`），青色只用于品牌标、选中指示、焦点环和终端光标。
+4. **分组即颜色**：主机按分组着色——每行带分组色浅底、左侧色条和同色系图标；分组筛选芯片复用同一套颜色，状态一眼可辨。
+5. **单屏主任务**：1320×840 默认窗口下，主机列表、详情面板与连接链路无需滚动即可完整展示；更多内容才进入滚动区。
+6. **原生渲染**：全部界面由 GPUI 原生绘制，无 WebView、HTML、CSS 或 JS 运行时。
+
+## 2. 色彩令牌
+
+令牌定义在 `crates/orbit-ui/src/theme.rs`，并同步写入 GPUI Kit 的全局 `Theme`，保证内置 `Button`、`Input`、滚动条与自绘界面一致。
+
+| 语义 | 值 | 用途 |
+| --- | --- | --- |
+| `sidebar` / `topbar` | `#181C23` | 窗口壳：侧栏、沉浸式标题栏、状态栏、终端标签栏 |
+| `canvas` / `canvas_top` | `#11151B` / `#131820` | 主工作区底色 |
+| `surface` / `surface_raised` | `#1A1F27` / `#1F242D` | 面板、输入框、次级按钮 |
+| `surface_hover` / `surface_inset` | `#262C36` / `#0E1218` | 悬停/选中行、内嵌槽位 |
+| `hairline` / `hairline_soft` / `hairline_strong` | `#2B323D` / `#222831` / `#3A4452` | 分隔线与描边 |
+| `text_strong` / `text_body` | `#ECEFF5` / `#CFD6E1` | 标题、正文 |
+| `text_muted` / `text_faint` | `#9AA5B4` / `#6E7887` | 次级信息、说明文字 |
+| `primary` / `primary_hover` / `primary_ink` | `#E4E9F1` / `#F5F7FA` / `#11151B` | 主按钮与重点操作 |
+| `accent` / `accent_bright` | `#5CD8E8` / `#8BEAF4` | 品牌标、选中指示、焦点环、终端光标 |
+| `success` / `warning` / `danger` | `#62CE88` / `#E8C048` / `#F07878` | 在线、需关注、离线与错误 |
+| `group_color(n)` | `#5AA7E8` `#A896FF` `#62CE88` `#E8C048` `#E886C0` `#5CD8E8` | 主机分组色带（循环取色） |
+| `terminal_bg` / `terminal_chrome` | `#0B0E13` / `#181C23` | 终端内容区与窗框 |
+
+渐变只用于登录/错误页背景与品牌标；工作区面板一律使用纯色 + 细描边。
+
+## 3. 字体与排版
+
+- **界面字体**：GPUI Kit 系统 UI 字体（macOS 为 SF Pro + PingFang SC 回退）。
+- **等宽字体**：`Theme::mono_font_family`（macOS 为 Menlo），用于地址、延迟、指纹、终端与路径。
+- **字号**：页面内容标题 24px semibold；面板标题 13px semibold；主机名 12.5px semibold；正文 12px；字段标签/说明 10–11px；终端 12.5px。
+- **密度**：默认窗口 1320×840；标题栏 42px；侧栏 208px；主机行 48px；分组头 26px；详情面板 336px；终端标签条 30px。
+
+## 4. 形状与层级
+
+- 圆角：面板/浮层 12–18px；主机行 8px；按钮 7–8px；标签 4–6px。
+- 主机行：`分组色 7.5%` 底色，选中 `16%` 底色 + `45%` 描边，行首 2.5×22px 圆角色条；悬停提升到 `13%`。
+- 分组头：折叠箭头 + 分组色圆点 + 分组名 + 数量，32px 行高以内的静默层级。
+- 焦点：输入控件与终端表面使用 `accent` 焦点环；不可用控件降低对比度且不绑定点击回调。
+
+## 5. 品牌与图标
+
+- **品牌标**：`theme::brand_tile(size)` 完全由 GPUI 原生图元绘制——渐变圆角底、轨道环、琥珀核心与青色卫星点。GPUI 的 SVG 渲染会以文字颜色整体着色，多色品牌标不能走 SVG 路径。
+- **应用图标**：`assets/icon.svg`、`assets/icon.icns`、`assets/icon.ico`。
+- **功能图标**：使用 GPUI Kit 完整 Lucide 目录（`gpui_kit::assets::AllAssets` + `IconName`）；默认 `Assets` 只包含 108 个组件图标，完整目录必须注册 `AllAssets`。
+
+## 6. 窗口壳与页面结构
+
+### 沉浸式标题栏（42px）
+
+- 使用 GPUI Kit `TitleBar`：窗口使用 `TitleBar::window_options()`（`appears_transparent: true` + `app_owns_titlebar_drag: true`），系统标题栏隐藏，红绿黄三色灯并入应用顶栏（`traffic_light_position = (16, 15)`）。
+- 顶栏左侧为当前面包屑（`工作台 > 页面`），右侧为工作区状态胶囊与刷新；空白区域可拖拽窗口，双击按系统习惯缩放/最大化。
+- 顶栏右侧提供「命令」按钮（`open-command-palette`，快捷键提示 `⌘K` / `Ctrl K`），用于打开命令面板。
+- 锁定页与启动错误页同样渲染一条 42px 的空标题栏，保证三色灯与拖拽可用。
+
+### 侧栏（208px）
+
+- 顶部品牌区：`brand_tile` + `OrbitDesk` 字标 + `星轨工作台` 副标。
+- 导航：机群总览（带节点计数）、原生终端、文件工作台、系统中心、AI 助手；选中态为 `surface_hover` 圆角底 + 高亮文字与图标。
+- 节点区：紧凑 30px 行（状态光点、名称、延迟），供任意页面快速切换当前节点。
+- 底部工作区状态：解锁状态 + 数据目录/SQLite 提示。
+
+### 主机页（机群总览）
+
+- **工具条**：搜索框（`node-search`，实时过滤名称/地址/用户/分组/系统/区域）、`连接` 按钮（`quick-connect`，为选中在线节点打开终端标签）、`新建主机` 主按钮（`new-node`）。
+- **筛选条**：`全部 N` + 按分组着色的分组芯片（`filter-group-0…`，各自计数），右侧显示 `在线 · 需关注 · 平均延迟` 紧凑统计。
+- **主机列表**：按分组聚合；分组头 26px；主机行 48px（分组色条、分组色图标块、名称+等宽 endpoint、系统/区域标签、延迟、状态点+文字、右侧箭头）。点击行选中并更新详情面板。
+- **详情面板**：336px 扁平 `surface` 面板——节点标识与复制地址、分组/系统标签、近白主 CTA「打开服务器内网」、打开终端/标记离线（真实工作区为检测连接）、连接链路（本机浏览器 → SSH 隧道 → 服务器内网）、主机信任（TOFU 探测与固定），以及编辑/删除图标。
+
+### 原生终端（多标签工作区）
+
+- 顶部 30px 标签条：每个会话为带状态点的标签（`terminal-tab-{node_id}`，可点击切换、内嵌关闭按钮 `terminal-tab-close-{node_id}`）、`+` 新建标签（`new-terminal-tab`，为当前选中在线节点开会话）、`关闭标签` 与 `返回主机`。
+- 同一节点只保留一个标签：再次连接会聚焦已有会话；已结束/失败的标签在原位重连。
+- 终端窗框：36px 标签栏（状态点、节点名、SSH 徽标、尺寸）+ 终端表面（`terminal-surface`）+ 28px 状态栏（endpoint、状态点、状态文本）。
+- 状态覆盖层：`Connecting`（琥珀）、`Closed`（灰）、`Failed`（红）在终端内居中显示图标、标题、详情与 `重新连接`（`reconnect-terminal`）；`Connected` 时仅显示终端内容与光标。
+- 渲染：ANSI 颜色 + 按列重建等宽网格（`mono_cell_width`），可打印字符、Enter/Backspace/Tab/Shift-Tab/Esc/Delete/Insert、方向键（application cursor）、Home/End/PgUp/PgDn、Ctrl 组合键、Alt 元键、`Cmd+V` / `Ctrl+Shift+V` 粘贴与 bracketed paste。
+- 滚动回看：鼠标滚轮或 Shift+PageUp / Shift+PageDown / Shift+Home / Shift+End 在 10k 回滚缓冲中浏览（备用屏幕内不滚动历史）；回看时底部显示「回看 · 距最新 N 行」与 `terminal-scroll-bottom`「回到最新」，输入或粘贴自动回到底部。
+- 尺寸同步：窗口大小变化时按终端区域重新计算行列，并同步调整本地 emulator 与远端 PTY 尺寸。
+- 无数据目录的预览模式显示静态演示终端（带光标与演示标签）。
+
+### 文件工作台（SFTP）
+
+- 顶部工具条：`file-up`（上级目录）、`files-refresh`（刷新）、`files-upload`（上传本地文件）、只读路径栏（等宽路径）、当前节点上下文、`返回主机`。
+- 真实工作区：进入文件页时对选中在线节点打开 SFTP 会话读取当前目录；`start-files-browser` 就绪页、加载态、失败态（`files-retry`）与空目录提示齐全。
+- 文件列表：34px 行高，按目录优先、名称不区分大小写排序；目录/归档/图片/代码/文本使用对应 Lucide 图标，右侧显示大小与 UTC 修改时间（`MM-DD HH:MM`）。
+- 交互：点击目录进入并支持返回上级；点击文件下载到 `<data_dir>/downloads/<node_id>/<安全文件名>`（文件名清洗防路径穿越），完成后通过系统默认应用打开（macOS `open` / Windows `start` / Linux `xdg-open`），底部状态条展示下载进度文案与结果/错误。
+- 上传队列：`files-upload` 通过系统文件选择器选择一个或多个本地文件，加入当前目录的上传队列并串行执行；同名条目自动改名为 `name (1).ext`（同时避让目录中已有条目与队列内已占用的名字）。队列面板（`upload-queue`）顶部显示活动任务进度条与摘要（上传中/排队/完成/失败/已取消），每行（`upload-task-{id}`）显示状态图标、本地文件名/状态文案与远端路径，并提供 `upload-cancel-{id}`（上传中取消并清理远端 partial；排队中移除）、`upload-retry-{id}`（失败/已取消重试）与 `upload-dismiss-{id}`（移除非活动任务）；队列清空后刷新目录并提示结果。
+- 文本编辑：点击常见文本/配置/源码文件（txt/md/json/yaml/toml/conf/sh/rs/py/js/ts/go 等及 Dockerfile/.env 等文件名）在文件工作台内打开 gpui-component 代码编辑器（行号、选择、撤销）；顶栏显示文件名、未保存徽标（`editor-dirty`）、`editor-save-as`、`editor-save` 与 `editor-close`，底部状态条显示加载/保存/修改状态与当前编码/换行。保存写回前比较远端 size+mtime，远端已变化时拒绝覆盖并显示冲突横幅（`editor-error`）与 `editor-reload` 重新加载；关闭有未保存修改时弹出确认条（`editor-close-confirm`、`editor-keep-editing`、`editor-discard`）。编码与换行自动识别并原样写回（UTF-8 / UTF-8 BOM / UTF-16 LE / UTF-16 BE / GBK，LF / CRLF 在编辑器内归一为 LF、保存时恢复）；`editor-save-as` 展开内联另存为条（`editor-save-as-input` 预填当前路径、`editor-save-as-confirm` / `editor-save-as-cancel`，目标已存在时不覆盖并报错 `editor-save-as-error`）。最大 1 MiB，二进制、不支持的编码或超限文件显示错误与 `editor-retry`；其他文件继续下载后用系统默认应用打开。
+- 预览模式（无数据目录）：显示带「预览数据」说明的示例文件列表，不发起网络请求。
+- 选中节点离线或无选中节点时显示锁定/空状态。
+
+### 系统中心（只读盘点）
+
+- 顶部工具条：`system-refresh`（刷新）、当前节点上下文、`返回主机`；离线或无选中节点时显示锁定/空状态。
+- 真实工作区：进入系统页时通过 SSH exec 执行只读盘点脚本，读取主机名、OS、内核、架构、CPU 核数、1/5/15 分钟负载、内存、根分区与运行时间；`start-system-inventory` 就绪页、加载态、失败态（`system-retry`）与刷新时保留旧数据的错误横幅齐全。
+- 仪表盘（`system-dashboard`）：主机身份卡（主机名、只读盘点徽标、OS/内核/架构/运行时间标签）与三张等宽指标卡（处理器、内存、根分区）；内存与根分区显示已用/总量、百分比和用量条，按 75% / 90% 阈值切换警告/危险色。
+- 预览模式（无数据目录）：显示「预览数据」说明与示例仪表盘（`system-preview`），不发起网络请求。
+
+### 命令面板
+
+- 打开方式：顶栏「命令」按钮，或快捷键 macOS `⌘K`、Windows/Linux `Ctrl+K`（终端输入焦点下改用 `Ctrl+Shift+P`，避免与 readline `Ctrl+K` 冲突）；面板打开时再次按快捷键切换关闭。
+- 浮层（`command-palette`）：560px 居中的搜索输入（`palette-input`）与结果列表（`palette-command-{id}`），空结果显示「没有匹配的命令」；输入变化实时过滤并重置选中项。
+- 命令范围：页面导航（机群/终端/文件/系统/AI）、按名称或地址切换节点、新建/编辑/删除当前节点、为在线节点打开终端、打开服务器内网、探测主机密钥、刷新工作区/文件目录/系统信息。
+- 键盘：↑↓（或 Ctrl+P/Ctrl+N）循环选择、Enter 执行、Esc 关闭并把焦点恢复到打开前的控件；点击结果同样执行并关闭。
+- 预览：`ORBITDESK_PREVIEW_PALETTE=1` 在启动时直接展开命令面板。
+
+### 模块页（AI）
+
+- 统一的模块预览页：eyebrow、标题、摘要、当前节点上下文、返回按钮；离线时显示锁定横幅并淡出内容。
+- 主卡片展示模块定位与三张能力卡片；底部说明条交代当前边界。
+
+### 节点编辑器 / 删除确认
+
+- `new-node` 与详情面板编辑图标打开 640px 原生表单弹层：名称、分组、主机地址、端口、用户名、认证方式（密码登录 / 私钥认证）、密码或 PEM 私钥内容+路径、ProxyJump、备注。
+- 提交前校验；编辑时留空凭据字段保留原金库凭据，切换认证方式必须提供新凭据；保存通过 `create_node_blocking` / `update_node_blocking` 写入 SQLite；目标变更提示重新确认主机密钥。
+- 删除通过详情面板垃圾桶图标进入二次确认弹层；确认后调用 `delete_node_blocking`。
+- 预览工作区可打开表单并校验，但不写 SQLite，并显示琥珀色提示条。
+
+### 锁定页 / 启动错误页
+
+- 全屏品牌场景（含 42px 可拖拽标题栏）：品牌标、大卡片、数据目录等宽路径；错误使用红色语义色与独立错误框，不覆盖旧数据。
+
+## 7. 交互与测试锚点
+
+- 自定义交互元素通过 `TestSupportExt::test_support()` 注册到 GPUI 测试观察器；内置 `Button`、`Input`、`Label` 自带注册。
+- 核心测试 ID：`node-{id}`、`nav-{section}`、`open-intranet`、`toggle-status`、`back-to-fleet`、`probe-host-key`、`workspace-password`、`unlock-workspace`、`unlock-error`、`refresh-workspace` / `reset-demo`。
+- 主机页：`node-search`、`quick-connect`、`new-node`、`filter-all`、`filter-group-{n}`、`edit-node`、`delete-node`。
+- 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`。
+- 文件工作台：`file-up`、`files-refresh`、`files-upload`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`。
+- 文本编辑器：`file-editor`、`editor-dirty`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
+- 系统中心：`system-refresh`、`start-system-inventory`、`system-dashboard`、`system-retry`、`system-preview`。
+- 命令面板：`open-command-palette`、`command-palette`、`palette-input`、`palette-command-{id}`。
+- 节点编辑器：`node-form-name/host/port/user/password/group/remark/proxy/key-path`、`auth-password` / `auth-key`、`node-form-submit`、`node-modal-cancel/close`、`node-form-error`、`delete-confirm/cancel`、`delete-error`。
+
+## 8. 预览与验收
+
+```bash
+# 构建 .app 预览包
+node scripts/build-native-macos-preview.cjs
+
+# 默认预览（主机工作台）
+open -n "build/OrbitDesk Native Preview.app"
+
+# 指定页面
+open -n --env ORBITDESK_PREVIEW_SECTION=terminal "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_SECTION=files "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_SECTION=system "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_SECTION=ai "build/OrbitDesk Native Preview.app"
+
+# 选中节点 / 打开弹层
+open -n --env ORBITDESK_PREVIEW_NODE=2 "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_DIALOG=create "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_DIALOG=edit "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_DIALOG=delete "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_PALETTE=1 "build/OrbitDesk Native Preview.app"
+
+# 真实 SQLite 工作区（锁定/空状态/终端就绪与失败态）
+open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace --env ORBITDESK_PREVIEW_SECTION=terminal "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace --env ORBITDESK_PREVIEW_SECTION=terminal --env ORBITDESK_PREVIEW_TERMINAL=start "build/OrbitDesk Native Preview.app"
+```
+
+`ORBITDESK_PREVIEW_SECTION`、`ORBITDESK_PREVIEW_NODE`、`ORBITDESK_PREVIEW_DIALOG` 与 `ORBITDESK_PREVIEW_TERMINAL` 仅用于预览截图，不影响真实工作区。
+
+## 9. 截图
+
+- 主机工作台：`docs/screenshots/native-fleet.png`
+- 离线节点与门控：`docs/screenshots/native-offline.png`
+- 原生终端（预览）：`docs/screenshots/native-terminal.png`
+- 终端就绪页：`docs/screenshots/native-terminal-ready.png`
+- 终端会话失败与重连：`docs/screenshots/native-terminal-error.png`
+- 文件工作台：`docs/screenshots/native-files.png`
+- 系统中心：`docs/screenshots/native-system.png`
+- 命令面板：`docs/screenshots/native-command-palette.png`
+- AI 助手模块页：`docs/screenshots/native-ai.png`
+- 锁定工作区：`docs/screenshots/native-locked.png`
+- 新建/编辑/私钥/删除弹层：`docs/screenshots/native-node-editor*.png`、`docs/screenshots/native-delete-confirm.png`
+- 含跳板机与备注的节点详情：`docs/screenshots/native-node-detail.png`
+
+## 10. 美术素材说明
+
+当前版本不依赖外部插画或位图素材：品牌标由原生图元绘制，功能图标来自 Lucide 图标集，界面质感由中性层级、分组色带与排版完成。若后续需要进一步增强引导页或发布材料，可补充轨道主题 2.5D 插画、品牌标高级版本与演示动图；均属可选项，不影响功能与可用性。

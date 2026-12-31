@@ -1,0 +1,787 @@
+extern crate gpui_kit as gpui;
+
+use std::env;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, StyledExt as _, TitleBar,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Editor, EditorState, Input, InputEvent, InputState, Textarea, TextareaState},
+    label::Label,
+    v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use orbit_domain::{AuthMethod, MachineInput, SecretString};
+use orbit_runtime::{
+    FileRevision, HostKeyProbe, LineEnding, NativeRuntime, RuntimeError, RuntimePaths,
+    RuntimeStatus, SftpEntry, SystemInventory, TerminalSession, TerminalSessionEvent, TextEncoding,
+    TextFile, open_with_default_app,
+};
+use orbit_terminal::{
+    CellFlags, TerminalColor, TerminalConfig, TerminalEmulator, TerminalNamedColor, TerminalSize,
+    TerminalSnapshot,
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::model::{AppSection, BrowserAction, NodeStatus, NodeSummary, OrbitViewModel};
+use crate::theme;
+
+mod common;
+mod dialogs;
+mod files;
+mod fleet;
+mod palette;
+mod shell;
+mod system;
+mod terminal;
+#[cfg(test)]
+mod tests;
+
+use self::common::*;
+use self::files::*;
+use self::palette::*;
+use self::terminal::*;
+
+gpui_kit::actions!(
+    orbitdesk,
+    [
+        OpenCommandPalette,
+        PaletteCancel,
+        PaletteConfirm,
+        PaletteSelectNext,
+        PaletteSelectPrevious
+    ]
+);
+
+pub struct OrbitShell {
+    pub model: OrbitViewModel,
+    binding: RuntimeBinding,
+    password_input: Option<Entity<InputState>>,
+    unlock_error: Option<String>,
+    pending_host_key: Option<(String, HostKeyProbe)>,
+    host_key_error: Option<String>,
+    terminal_preview: TerminalSnapshot,
+    node_group_filter: Option<String>,
+    search_input: Option<Entity<InputState>>,
+    search_subscription: Option<Subscription>,
+    node_editor: Option<NodeEditor>,
+    delete_confirm: Option<DeleteConfirm>,
+    terminal_tabs: Vec<LiveTerminal>,
+    active_terminal: Option<u64>,
+    next_terminal_id: u64,
+    file_browser: Option<FileBrowser>,
+    file_editor: Option<FileEditor>,
+    system_state: Option<SystemState>,
+    command_palette: Option<CommandPalette>,
+    shell_focus: Option<FocusHandle>,
+}
+
+struct CommandPalette {
+    input: Entity<InputState>,
+    _subscription: Subscription,
+    previous_focus: Option<FocusHandle>,
+    selected: usize,
+}
+
+#[derive(Clone)]
+struct PaletteCommand {
+    id: String,
+    label: String,
+    detail: String,
+    action: PaletteAction,
+}
+
+#[derive(Clone, Copy)]
+enum PaletteAction {
+    Section(AppSection),
+    SelectNode(usize),
+    NewNode,
+    EditSelected,
+    DeleteSelected,
+    OpenTerminal,
+    OpenIntranet,
+    ProbeHostKey,
+    RefreshWorkspace,
+    RefreshFiles,
+    RefreshSystem,
+}
+
+struct SystemState {
+    node_id: String,
+    node_name: String,
+    loading: bool,
+    error: Option<String>,
+    inventory: Option<SystemInventory>,
+}
+
+struct FileBrowser {
+    node_id: String,
+    node_name: String,
+    path: String,
+    parent: Option<String>,
+    entries: Vec<SftpEntry>,
+    loading: bool,
+    error: Option<String>,
+    status: Option<String>,
+    busy: Option<String>,
+    uploads: Vec<UploadTask>,
+    next_upload_id: u64,
+    active_upload: Option<u64>,
+    file_action: Option<FileAction>,
+}
+
+enum FileAction {
+    NewFolder {
+        input: Entity<InputState>,
+        error: Option<String>,
+        busy: bool,
+    },
+    Rename {
+        entry: SftpEntry,
+        input: Entity<InputState>,
+        error: Option<String>,
+        busy: bool,
+    },
+    Delete {
+        entry: SftpEntry,
+        error: Option<String>,
+        busy: bool,
+    },
+}
+
+struct UploadTask {
+    id: u64,
+    local_path: PathBuf,
+    local_name: String,
+    remote_path: String,
+    progress: Arc<Mutex<UploadProgress>>,
+    cancel: CancellationToken,
+    status: UploadTaskStatus,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum UploadTaskStatus {
+    Queued,
+    Uploading,
+    Done { bytes: u64 },
+    Failed(String),
+    Cancelled,
+}
+
+#[derive(Default)]
+struct UploadProgress {
+    sent: u64,
+    total: Option<u64>,
+}
+
+struct FileEditor {
+    node_id: String,
+    path: String,
+    name: String,
+    input: Entity<EditorState>,
+    original: String,
+    revision: Option<FileRevision>,
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+    save_as: Option<SaveAsState>,
+    loading: bool,
+    saving: bool,
+    error: Option<String>,
+    conflict: bool,
+    status: Option<String>,
+    confirm_close: bool,
+    _subscription: Subscription,
+}
+
+struct SaveAsState {
+    input: Entity<InputState>,
+    error: Option<String>,
+    saving: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum TerminalStatus {
+    Connecting,
+    Connected,
+    Closed,
+    Failed(String),
+}
+
+struct LiveTerminal {
+    id: u64,
+    node_id: String,
+    node_name: String,
+    endpoint: String,
+    emulator: TerminalEmulator,
+    snapshot: TerminalSnapshot,
+    scroll_remainder: f32,
+    session: Option<TerminalSession>,
+    status: TerminalStatus,
+    focus: FocusHandle,
+}
+
+type HostEntry<'a> = (usize, &'a NodeSummary);
+type HostGroup<'a> = (usize, String, Vec<HostEntry<'a>>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuthMethodChoice {
+    Password,
+    Key,
+}
+
+impl AuthMethodChoice {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Password => "密码登录",
+            Self::Key => "私钥认证",
+        }
+    }
+
+    fn from_auth_method(method: AuthMethod) -> Self {
+        match method {
+            AuthMethod::Password => Self::Password,
+            AuthMethod::Key => Self::Key,
+        }
+    }
+
+    fn as_auth_method(self) -> AuthMethod {
+        match self {
+            Self::Password => AuthMethod::Password,
+            Self::Key => AuthMethod::Key,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum NodeEditorMode {
+    Create,
+    Edit { id: String },
+}
+
+struct NodeEditor {
+    mode: NodeEditorMode,
+    name: Entity<InputState>,
+    host: Entity<InputState>,
+    port: Entity<InputState>,
+    user: Entity<InputState>,
+    password: Entity<InputState>,
+    key_material: Entity<TextareaState>,
+    key_path: Entity<InputState>,
+    proxy_jump: Entity<InputState>,
+    group: Entity<InputState>,
+    remark: Entity<InputState>,
+    auth_method: AuthMethodChoice,
+    original_auth: AuthMethodChoice,
+    has_credential: bool,
+    error: Option<String>,
+}
+
+struct DeleteConfirm {
+    node: NodeSummary,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+enum RuntimeBinding {
+    Demo,
+    Open { runtime: NativeRuntime },
+    Locked { runtime: NativeRuntime },
+    Failed { message: String },
+}
+
+impl Default for OrbitShell {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OrbitShell {
+    pub fn new() -> Self {
+        let mut shell = Self {
+            model: OrbitViewModel::demo(),
+            binding: RuntimeBinding::Demo,
+            password_input: None,
+            unlock_error: None,
+            pending_host_key: None,
+            host_key_error: None,
+            terminal_preview: demo_terminal_snapshot(),
+            node_group_filter: None,
+            search_input: None,
+            search_subscription: None,
+            node_editor: None,
+            delete_confirm: None,
+            terminal_tabs: Vec::new(),
+            active_terminal: None,
+            next_terminal_id: 1,
+            file_browser: None,
+            file_editor: None,
+            system_state: None,
+            command_palette: None,
+            shell_focus: None,
+        };
+        if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
+            && let Some(section) = preview_section(&section)
+        {
+            shell.model.select_section(section);
+        }
+        if let Ok(index) = env::var("ORBITDESK_PREVIEW_NODE")
+            && let Ok(index) = index.parse::<usize>()
+        {
+            shell.model.select_node(index);
+        }
+        shell
+    }
+
+    pub fn from_runtime(
+        runtime: NativeRuntime,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        match runtime.status() {
+            Ok(status) if status.is_locked() => {
+                let password_input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .masked(true)
+                        .placeholder("输入工作区密码")
+                });
+                Self {
+                    model: empty_locked_model(),
+                    binding: RuntimeBinding::Locked { runtime },
+                    password_input: Some(password_input),
+                    unlock_error: None,
+                    pending_host_key: None,
+                    host_key_error: None,
+                    terminal_preview: demo_terminal_snapshot(),
+                    node_group_filter: None,
+                    search_input: None,
+                    search_subscription: None,
+                    node_editor: None,
+                    delete_confirm: None,
+                    terminal_tabs: Vec::new(),
+                    active_terminal: None,
+                    next_terminal_id: 1,
+                    file_browser: None,
+                    file_editor: None,
+                    system_state: None,
+                    command_palette: None,
+                    shell_focus: None,
+                }
+            }
+            Ok(_) => {
+                let model = model_from_runtime(&runtime);
+                Self {
+                    model,
+                    binding: RuntimeBinding::Open { runtime },
+                    password_input: None,
+                    unlock_error: None,
+                    pending_host_key: None,
+                    host_key_error: None,
+                    terminal_preview: demo_terminal_snapshot(),
+                    node_group_filter: None,
+                    search_input: None,
+                    search_subscription: None,
+                    node_editor: None,
+                    delete_confirm: None,
+                    terminal_tabs: Vec::new(),
+                    active_terminal: None,
+                    next_terminal_id: 1,
+                    file_browser: None,
+                    file_editor: None,
+                    system_state: None,
+                    command_palette: None,
+                    shell_focus: None,
+                }
+            }
+            Err(error) => Self::from_startup_error(error.to_string()),
+        }
+    }
+
+    pub fn from_startup_error(message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            model: OrbitViewModel::from_machines(&[]),
+            binding: RuntimeBinding::Failed { message },
+            password_input: None,
+            unlock_error: None,
+            pending_host_key: None,
+            host_key_error: None,
+            terminal_preview: demo_terminal_snapshot(),
+            node_group_filter: None,
+            search_input: None,
+            search_subscription: None,
+            node_editor: None,
+            delete_confirm: None,
+            terminal_tabs: Vec::new(),
+            active_terminal: None,
+            next_terminal_id: 1,
+            file_browser: None,
+            file_editor: None,
+            system_state: None,
+            command_palette: None,
+            shell_focus: None,
+        }
+    }
+
+    pub fn is_runtime_open(&self) -> bool {
+        matches!(self.binding, RuntimeBinding::Open { .. })
+    }
+
+    pub fn runtime_status(&self) -> Option<RuntimeStatus> {
+        match &self.binding {
+            RuntimeBinding::Open { runtime } | RuntimeBinding::Locked { runtime } => {
+                runtime.status().ok()
+            }
+            RuntimeBinding::Demo | RuntimeBinding::Failed { .. } => None,
+        }
+    }
+
+    fn workspace_title(&self) -> &'static str {
+        match &self.binding {
+            RuntimeBinding::Demo => "生产工作区",
+            RuntimeBinding::Open { .. } | RuntimeBinding::Locked { .. } => "本地工作区",
+            RuntimeBinding::Failed { .. } => "启动异常",
+        }
+    }
+
+    fn workspace_hint(&self) -> String {
+        match &self.binding {
+            RuntimeBinding::Demo => "SQLite · 本地加密 · 离线优先".to_owned(),
+            RuntimeBinding::Open { runtime } | RuntimeBinding::Locked { runtime } => {
+                runtime.paths().data_dir.display().to_string()
+            }
+            RuntimeBinding::Failed { .. } => "请检查数据目录权限后重新启动".to_owned(),
+        }
+    }
+
+    fn refresh_model(&mut self, cx: &mut Context<Self>) {
+        match self.binding.clone() {
+            RuntimeBinding::Demo => {
+                self.model = OrbitViewModel::demo();
+            }
+            RuntimeBinding::Open { runtime } => {
+                self.model = model_from_runtime(&runtime);
+            }
+            RuntimeBinding::Locked { .. } | RuntimeBinding::Failed { .. } => {}
+        }
+        cx.notify();
+    }
+
+    fn try_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let runtime = match &self.binding {
+            RuntimeBinding::Locked { runtime } => runtime.clone(),
+            _ => return,
+        };
+        let password = self
+            .password_input
+            .as_ref()
+            .map(|input| input.read(cx).value().to_string())
+            .unwrap_or_default();
+        match runtime.unlock(&password) {
+            Ok(status) if status.is_open() => {
+                if let Some(input) = &self.password_input {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                self.model = model_from_runtime(&runtime);
+                self.binding = RuntimeBinding::Open { runtime };
+                self.unlock_error = None;
+                cx.notify();
+            }
+            Ok(_) => {
+                self.unlock_error = Some("工作区仍处于锁定状态。".to_owned());
+                cx.notify();
+            }
+            Err(error) => {
+                self.unlock_error = Some(unlock_error_message(&error));
+                cx.notify();
+            }
+        }
+    }
+
+    fn open_runtime(&self) -> Option<NativeRuntime> {
+        match &self.binding {
+            RuntimeBinding::Open { runtime } => Some(runtime.clone()),
+            RuntimeBinding::Demo
+            | RuntimeBinding::Locked { .. }
+            | RuntimeBinding::Failed { .. } => None,
+        }
+    }
+
+    fn select_node(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.model.selected_node != Some(index)
+            && self
+                .file_editor
+                .as_ref()
+                .is_some_and(|editor| editor.input.read(cx).value() != editor.original)
+        {
+            self.model.activity = "当前文件有未保存修改，请先保存或关闭编辑器。".to_owned();
+            cx.notify();
+            return;
+        }
+        if self.model.select_node(index) {
+            self.host_key_error = None;
+            if self.model.active_section == AppSection::Files && self.is_runtime_open() {
+                self.file_browser = None;
+                self.file_editor = None;
+                self.open_files_for_selected(cx);
+            }
+            if self.model.active_section == AppSection::System && self.is_runtime_open() {
+                self.system_state = None;
+                self.open_system_for_selected(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn enter_section(&mut self, section: AppSection, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.select_section(section);
+        match section {
+            AppSection::Terminal => self.open_terminal_for_selected(window, cx),
+            AppSection::Files => self.open_files_for_selected(cx),
+            AppSection::System => self.open_system_for_selected(cx),
+            AppSection::Fleet | AppSection::Ai => {}
+        }
+        cx.notify();
+    }
+
+    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.model.active_section {
+            AppSection::Fleet => self.fleet_view(cx),
+            AppSection::Terminal => self.terminal_view(cx),
+            AppSection::Files => self.files_view(cx),
+            AppSection::System => self.system_view(cx),
+            section => self.module_page(section, cx),
+        }
+    }
+}
+
+impl Render for OrbitShell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.binding {
+            RuntimeBinding::Locked { .. } => v_flex()
+                .size_full()
+                .bg(theme::canvas())
+                .child(
+                    TitleBar::new()
+                        .h(px(42.))
+                        .bg(theme::canvas())
+                        .border_color(theme::canvas()),
+                )
+                .child(v_flex().flex_1().min_h_0().child(self.locked_view(cx)))
+                .into_any_element(),
+            RuntimeBinding::Failed { message } => v_flex()
+                .size_full()
+                .bg(theme::canvas())
+                .child(
+                    TitleBar::new()
+                        .h(px(42.))
+                        .bg(theme::canvas())
+                        .border_color(theme::canvas()),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.failed_view(message, cx)),
+                )
+                .into_any_element(),
+            RuntimeBinding::Demo | RuntimeBinding::Open { .. } => {
+                let shell_focus = match self.shell_focus.clone() {
+                    Some(focus) => focus,
+                    None => {
+                        let focus = cx.focus_handle();
+                        self.shell_focus = Some(focus.clone());
+                        focus
+                    }
+                };
+                if !self.terminal_tabs.is_empty() {
+                    self.sync_terminal_sizes(window, cx);
+                }
+                if self.search_input.is_none() {
+                    let input = cx.new(|cx| {
+                        InputState::new(window, cx).placeholder("搜索主机、地址、用户或分组…")
+                    });
+                    let subscription = cx.subscribe(&input, |_this, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    });
+                    self.search_input = Some(input);
+                    self.search_subscription = Some(subscription);
+                }
+                let mut root = v_flex()
+                    .id("orbit-shell")
+                    .relative()
+                    .size_full()
+                    .bg(theme::canvas())
+                    .text_color(theme::text_body())
+                    .font_family(cx.theme().font_family.clone())
+                    .track_focus(&shell_focus)
+                    .key_context("OrbitShell")
+                    .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                        this.open_command_palette(window, cx);
+                    }))
+                    .child(self.top_bar(cx))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .child(self.sidebar(cx))
+                            .child(self.content(cx)),
+                    )
+                    .child(self.status_bar(cx));
+                if let Some(palette) = self.command_palette.as_ref() {
+                    root = root.child(self.command_palette_overlay(palette, cx));
+                } else if let Some(editor) = self.node_editor.as_ref() {
+                    root = root.child(self.node_editor_overlay(editor, cx));
+                } else if let Some(confirm) = self.delete_confirm.as_ref() {
+                    root = root.child(self.delete_confirm_overlay(confirm, cx));
+                }
+                root.into_any_element()
+            }
+        }
+    }
+}
+
+pub fn run() {
+    let startup = native_data_dir().map(|directory| {
+        NativeRuntime::open(RuntimePaths::for_data_dir(directory))
+            .map_err(|error| error.to_string())
+    });
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            theme::install(cx);
+            bind_command_keys(cx);
+            cx.set_window_appearance(Some(WindowAppearance::Dark));
+            let bounds = Bounds::centered(None, size(px(1320.), px(840.)), cx);
+            let mut window_options = TitleBar::window_options();
+            window_options.window_bounds = Some(WindowBounds::Windowed(bounds));
+            window_options.titlebar = Some(TitlebarOptions {
+                title: Some("OrbitDesk".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(16.), px(15.))),
+            });
+            window_options.app_id = Some("com.orbitdesk.desktop".into());
+            window_options.window_min_size = Some(size(px(1120.), px(700.)));
+            gpui_kit::open_window(window_options, cx, move |window, cx| {
+                let shell = match startup.clone() {
+                    Some(Ok(runtime)) => cx.new(|cx| OrbitShell::from_runtime(runtime, window, cx)),
+                    Some(Err(message)) => cx.new(|_| OrbitShell::from_startup_error(message)),
+                    None => cx.new(|_| OrbitShell::new()),
+                };
+                let shell_focus = shell.update(cx, |shell, cx| {
+                    shell
+                        .shell_focus
+                        .get_or_insert_with(|| cx.focus_handle())
+                        .clone()
+                });
+                shell_focus.focus(window, cx);
+                if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
+                    && let Some(section) = preview_section(&section)
+                {
+                    shell.update(cx, |shell, cx| {
+                        shell.model.select_section(section);
+                        cx.notify();
+                    });
+                }
+                if let Ok(dialog) = env::var("ORBITDESK_PREVIEW_DIALOG") {
+                    match dialog.as_str() {
+                        "create" => {
+                            shell.update(cx, |shell, cx| shell.open_create_node(window, cx));
+                        }
+                        "edit" => {
+                            if let Some(node) = shell.read(cx).model.selected().cloned() {
+                                shell.update(cx, |shell, cx| {
+                                    shell.open_edit_node(&node, window, cx);
+                                });
+                            }
+                        }
+                        "delete" => {
+                            if let Some(node) = shell.read(cx).model.selected().cloned() {
+                                shell.update(cx, |shell, cx| {
+                                    shell.request_delete_node(node, cx);
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if env::var("ORBITDESK_PREVIEW_TERMINAL").is_ok_and(|value| value == "start") {
+                    shell.update(cx, |shell, cx| {
+                        if shell.model.selected().is_some() {
+                            shell.model.select_section(AppSection::Terminal);
+                            shell.open_terminal_for_selected(window, cx);
+                        }
+                    });
+                }
+                if env::var("ORBITDESK_PREVIEW_PALETTE").is_ok_and(|value| value == "1") {
+                    shell.update(cx, |shell, cx| {
+                        shell.open_command_palette(window, cx);
+                    });
+                }
+                shell
+            })
+            .detach_and_log_err(cx);
+        });
+}
+
+fn native_data_dir() -> Option<PathBuf> {
+    if let Some(value) = env::var_os("ORBITDESK_NATIVE_DATA_DIR").filter(|value| !value.is_empty())
+    {
+        return Some(PathBuf::from(value));
+    }
+    let mut arguments = env::args().skip(1);
+    while let Some(argument) = arguments.next() {
+        if argument == "--data-dir" {
+            return arguments.next().map(PathBuf::from);
+        }
+        if let Some(value) = argument.strip_prefix("--data-dir=") {
+            return (!value.is_empty()).then(|| PathBuf::from(value));
+        }
+    }
+    None
+}
+
+fn preview_section(value: &str) -> Option<AppSection> {
+    match value {
+        "terminal" => Some(AppSection::Terminal),
+        "files" => Some(AppSection::Files),
+        "system" => Some(AppSection::System),
+        "ai" => Some(AppSection::Ai),
+        _ => None,
+    }
+}
+
+fn empty_locked_model() -> OrbitViewModel {
+    let mut model = OrbitViewModel::from_machines(&[]);
+    model.activity = "工作区已锁定 · 等待输入密码".to_owned();
+    model
+}
+
+fn model_from_runtime(runtime: &NativeRuntime) -> OrbitViewModel {
+    match runtime.list_nodes_blocking() {
+        Ok(nodes) => OrbitViewModel::from_machines(&nodes),
+        Err(error) => {
+            let mut model = OrbitViewModel::from_machines(&[]);
+            model.activity = format!("节点加载失败 ({}): {error}", error.code());
+            model
+        }
+    }
+}
+
+fn unlock_error_message(error: &RuntimeError) -> String {
+    match error {
+        RuntimeError::PasswordIncorrect => "密码不正确，请重试。".to_owned(),
+        RuntimeError::DataKeyMissing => {
+            "找不到旧版工作区密钥文件，无法升级保险库，数据保持未修改。".to_owned()
+        }
+        _ => format!("解锁失败 ({}): {error}", error.code()),
+    }
+}
