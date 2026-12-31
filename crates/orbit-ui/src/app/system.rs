@@ -358,6 +358,54 @@ pub(super) fn system_preview_panel() -> AnyElement {
         memory_available: Some(9 * 1024 * 1024 * 1024 + 750 * 1024 * 1024),
         disk_total: Some(128 * 1024 * 1024 * 1024),
         disk_used: Some(60 * 1024 * 1024 * 1024),
+        ip_addresses: vec!["10.0.12.8".to_owned(), "172.17.0.1".to_owned()],
+        listening_ports: vec![
+            ListeningPort {
+                address: "0.0.0.0".to_owned(),
+                port: 22,
+            },
+            ListeningPort {
+                address: "0.0.0.0".to_owned(),
+                port: 443,
+            },
+            ListeningPort {
+                address: "127.0.0.1".to_owned(),
+                port: 5432,
+            },
+        ],
+        processes: vec![
+            ProcessInfo {
+                pid: 1201,
+                cpu: "12.5".to_owned(),
+                memory: "3.2".to_owned(),
+                command: "nginx".to_owned(),
+            },
+            ProcessInfo {
+                pid: 842,
+                cpu: "4.0".to_owned(),
+                memory: "1.5".to_owned(),
+                command: "postgres".to_owned(),
+            },
+            ProcessInfo {
+                pid: 512,
+                cpu: "1.2".to_owned(),
+                memory: "0.8".to_owned(),
+                command: "sshd".to_owned(),
+            },
+        ],
+        failed_units: Vec::new(),
+        containers: vec![
+            ContainerInfo {
+                name: "gateway-proxy".to_owned(),
+                image: "nginx:1.27".to_owned(),
+                status: "Up 18 days".to_owned(),
+            },
+            ContainerInfo {
+                name: "metrics-agent".to_owned(),
+                image: "prom/node-exporter".to_owned(),
+                status: "Up 18 days".to_owned(),
+            },
+        ],
     };
     v_flex()
         .id("system-preview")
@@ -561,6 +609,61 @@ pub(super) fn system_dashboard(inventory: &SystemInventory, fallback_name: &str)
             disk_pct,
         ));
 
+    let network_row = h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_stretch()
+        .gap(px(10.))
+        .child(system_panel(
+            IconName::Network,
+            "网络地址",
+            theme::accent(),
+            system_chip_rows(inventory.ip_addresses.clone(), "未采集到 IP 地址"),
+        ))
+        .child(system_panel(
+            IconName::RadioTower,
+            "监听端口",
+            theme::text_body(),
+            system_chip_rows(
+                inventory
+                    .listening_ports
+                    .iter()
+                    .take(12)
+                    .map(|port| format!("{}:{}", port.address, port.port))
+                    .collect(),
+                "未采集到监听端口",
+            ),
+        ));
+
+    let services_row = h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_stretch()
+        .gap(px(10.))
+        .child(system_panel(
+            IconName::Server,
+            "失败的 systemd 单元",
+            theme::text_body(),
+            system_line_rows(
+                inventory.failed_units.clone(),
+                "无失败的单元（或未检测到 systemd）",
+                theme::danger(),
+            ),
+        ))
+        .child(system_panel(
+            IconName::Container,
+            "Docker 容器",
+            theme::accent(),
+            system_container_rows(&inventory.containers),
+        ));
+
+    let process_panel = system_panel(
+        IconName::Activity,
+        "高占用进程（Top 8）",
+        theme::text_body(),
+        system_process_rows(&inventory.processes),
+    );
+
     let footer = h_flex()
         .w_full()
         .flex_shrink_0()
@@ -586,7 +689,193 @@ pub(super) fn system_dashboard(inventory: &SystemInventory, fallback_name: &str)
         .gap(px(10.))
         .child(identity)
         .child(metrics)
+        .child(network_row)
+        .child(services_row)
+        .child(process_panel)
         .child(footer)
+        .into_any_element()
+}
+
+fn system_panel(
+    icon: IconName,
+    title: &'static str,
+    icon_tone: Hsla,
+    body: AnyElement,
+) -> AnyElement {
+    v_flex()
+        .flex_1()
+        .min_w(px(0.))
+        .gap(px(9.))
+        .px(px(14.))
+        .py(px(12.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface())
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(7.))
+                .child(theme::icon(icon, 13., icon_tone))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .font_medium()
+                        .text_color(theme::text_muted())
+                        .child(title),
+                ),
+        )
+        .child(body)
+        .into_any_element()
+}
+
+fn system_empty_line(message: &'static str) -> AnyElement {
+    div()
+        .text_size(px(10.5))
+        .text_color(theme::text_faint())
+        .child(message)
+        .into_any_element()
+}
+
+fn system_chip_rows(items: Vec<String>, empty: &'static str) -> AnyElement {
+    if items.is_empty() {
+        return system_empty_line(empty);
+    }
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .gap(px(6.))
+        .children(items.into_iter().map(|label| {
+            div()
+                .px(px(6.))
+                .py(px(2.))
+                .rounded(px(5.))
+                .bg(theme::surface_raised())
+                .border_1()
+                .border_color(theme::hairline_soft())
+                .text_size(px(10.))
+                .text_color(theme::text_body())
+                .child(label)
+                .into_any_element()
+        }))
+        .into_any_element()
+}
+
+fn system_line_rows(items: Vec<String>, empty: &'static str, tone: Hsla) -> AnyElement {
+    if items.is_empty() {
+        return system_empty_line(empty);
+    }
+    v_flex()
+        .w_full()
+        .gap(px(4.))
+        .children(items.into_iter().map(|line| {
+            div()
+                .w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(10.5))
+                .text_color(tone)
+                .child(line)
+                .into_any_element()
+        }))
+        .into_any_element()
+}
+
+fn system_container_rows(containers: &[ContainerInfo]) -> AnyElement {
+    if containers.is_empty() {
+        return system_empty_line("未检测到运行中的 Docker 容器");
+    }
+    v_flex()
+        .w_full()
+        .gap(px(4.))
+        .children(containers.iter().map(|container| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_medium()
+                        .text_color(theme::text_body())
+                        .child(container.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(10.))
+                        .text_color(theme::text_faint())
+                        .child(container.image.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(10.))
+                        .text_color(theme::text_muted())
+                        .child(container.status.clone()),
+                )
+                .into_any_element()
+        }))
+        .into_any_element()
+}
+
+fn system_process_rows(processes: &[ProcessInfo]) -> AnyElement {
+    if processes.is_empty() {
+        return system_empty_line("未采集到进程信息");
+    }
+    v_flex()
+        .w_full()
+        .gap(px(4.))
+        .children(processes.iter().map(|process| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .w(px(44.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .text_size(px(10.))
+                        .text_color(theme::text_faint())
+                        .child(process.pid.to_string()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(11.))
+                        .text_color(theme::text_body())
+                        .child(process.command.clone()),
+                )
+                .child(
+                    div()
+                        .w(px(56.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .text_size(px(10.))
+                        .text_color(theme::text_muted())
+                        .child(format!("{}% CPU", process.cpu)),
+                )
+                .child(
+                    div()
+                        .w(px(56.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .text_size(px(10.))
+                        .text_color(theme::text_faint())
+                        .child(format!("{}% MEM", process.memory)),
+                )
+                .into_any_element()
+        }))
         .into_any_element()
 }
 

@@ -19,7 +19,41 @@ printf 'MEMTOTAL=%s\n' "$(awk '/^MemTotal:/{print $2*1024}' /proc/meminfo 2>/dev
 printf 'MEMAVAILABLE=%s\n' "$(awk '/^MemAvailable:/{print $2*1024}' /proc/meminfo 2>/dev/null)"
 printf 'DISKTOTAL=%s\n' "$(df -B1 / 2>/dev/null | awk 'NR==2{print $2}')"
 printf 'DISKUSED=%s\n' "$(df -B1 / 2>/dev/null | awk 'NR==2{print $3}')"
+printf 'IPS=%s\n' "$(hostname -I 2>/dev/null | tr -s ' ' ',')"
+printf 'LISTEN_BEGIN\n'
+ss -ltnH 2>/dev/null | awk '{print $4}' | head -n 32
+printf 'LISTEN_END\n'
+printf 'PROC_BEGIN\n'
+ps -eo pid=,pcpu=,pmem=,comm= --sort=-pcpu 2>/dev/null | head -n 8
+printf 'PROC_END\n'
+printf 'UNITS_BEGIN\n'
+systemctl --failed --no-legend --plain 2>/dev/null | head -n 12
+printf 'UNITS_END\n'
+printf 'DOCKER_BEGIN\n'
+docker ps --format '{{.Names}}|{{.Image}}|{{.Status}}' 2>/dev/null | head -n 12
+printf 'DOCKER_END\n'
 "#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListeningPort {
+    pub address: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub cpu: String,
+    pub memory: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerInfo {
+    pub name: String,
+    pub image: String,
+    pub status: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SystemInventory {
@@ -34,6 +68,11 @@ pub struct SystemInventory {
     pub memory_available: Option<u64>,
     pub disk_total: Option<u64>,
     pub disk_used: Option<u64>,
+    pub ip_addresses: Vec<String>,
+    pub listening_ports: Vec<ListeningPort>,
+    pub processes: Vec<ProcessInfo>,
+    pub failed_units: Vec<String>,
+    pub containers: Vec<ContainerInfo>,
 }
 
 impl SystemInventory {
@@ -99,10 +138,119 @@ fn parse_inventory(stdout: &str) -> SystemInventory {
             "MEMAVAILABLE" => inventory.memory_available = value.parse().ok(),
             "DISKTOTAL" => inventory.disk_total = value.parse().ok(),
             "DISKUSED" => inventory.disk_used = value.parse().ok(),
+            "IPS" => inventory.ip_addresses = parse_ip_list(value),
             _ => {}
         }
     }
+    inventory.listening_ports =
+        parse_listening_ports(section(stdout, "LISTEN_BEGIN", "LISTEN_END"));
+    inventory.processes = parse_processes(section(stdout, "PROC_BEGIN", "PROC_END"));
+    inventory.failed_units = section(stdout, "UNITS_BEGIN", "UNITS_END")
+        .into_iter()
+        .map(|line| line.trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .collect();
+    inventory.containers = parse_containers(section(stdout, "DOCKER_BEGIN", "DOCKER_END"));
     inventory
+}
+
+fn section<'a>(stdout: &'a str, begin: &str, end: &str) -> Vec<&'a str> {
+    let mut lines = Vec::new();
+    let mut inside = false;
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed == begin {
+            inside = true;
+            continue;
+        }
+        if trimmed == end {
+            inside = false;
+            continue;
+        }
+        if inside && !trimmed.is_empty() {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+fn parse_ip_list(value: &str) -> Vec<String> {
+    let mut addresses = Vec::new();
+    for part in value.split(|ch: char| ch == ',' || ch.is_whitespace()) {
+        let part = part.trim();
+        if !part.is_empty() && !addresses.iter().any(|existing| existing == part) {
+            addresses.push(part.to_owned());
+        }
+    }
+    addresses
+}
+
+fn parse_listening_ports(lines: Vec<&str>) -> Vec<ListeningPort> {
+    let mut ports = Vec::new();
+    for line in lines {
+        let Some((address, port)) = line.trim().rsplit_once(':') else {
+            continue;
+        };
+        let Ok(port) = port.parse::<u16>() else {
+            continue;
+        };
+        let address = if address.is_empty() { "*" } else { address };
+        if !ports
+            .iter()
+            .any(|existing: &ListeningPort| existing.address == address && existing.port == port)
+        {
+            ports.push(ListeningPort {
+                address: address.to_owned(),
+                port,
+            });
+        }
+    }
+    ports
+}
+
+fn parse_processes(lines: Vec<&str>) -> Vec<ProcessInfo> {
+    let mut processes = Vec::new();
+    for line in lines {
+        let mut parts = line.split_whitespace();
+        let (Some(pid), Some(cpu), Some(memory)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let Ok(pid) = pid.parse::<u32>() else {
+            continue;
+        };
+        let command = parts.collect::<Vec<_>>().join(" ");
+        if command.is_empty() {
+            continue;
+        }
+        processes.push(ProcessInfo {
+            pid,
+            cpu: cpu.to_owned(),
+            memory: memory.to_owned(),
+            command,
+        });
+    }
+    processes
+}
+
+fn parse_containers(lines: Vec<&str>) -> Vec<ContainerInfo> {
+    let mut containers = Vec::new();
+    for line in lines {
+        let parts: Vec<&str> = line.trim().split('|').collect();
+        if parts.len() != 3 {
+            continue;
+        }
+        let name = parts[0].trim();
+        if name.is_empty() {
+            continue;
+        }
+        containers.push(ContainerInfo {
+            name: name.to_owned(),
+            image: parts[1].trim().to_owned(),
+            status: parts[2].trim().to_owned(),
+        });
+    }
+    containers
 }
 
 #[cfg(test)]
@@ -134,8 +282,17 @@ mod tests {
         }
     }
 
+    const DETAILS_OUTPUT: &str = concat!(
+        "HOST=edge-node\nOS=Debian GNU/Linux 12\nKERNEL=Linux 6.1.0\nARCH=x86_64\nCORES=4\nUPTIME=86400\nLOAD=0.42 0.31 0.25\nMEMTOTAL=8589934592\nMEMAVAILABLE=4294967296\nDISKTOTAL=107374182400\nDISKUSED=42949672960\n",
+        "IPS=10.0.12.8 172.17.0.1\n",
+        "LISTEN_BEGIN\n0.0.0.0:22\n[::]:443\n127.0.0.1:5432\n\nLISTEN_END\n",
+        "PROC_BEGIN\n 1201 12.5 3.2 nginx\n  842  4.0 1.5 postgres: wal writer\nPROC_END\n",
+        "UNITS_BEGIN\nnginx.service loaded failed failed A high performance web server\nUNITS_END\n",
+        "DOCKER_BEGIN\ngateway-proxy|nginx:1.27|Up 18 days\nDOCKER_END\n"
+    );
+
     impl EmbeddedExecServer {
-        async fn start(mut rng: ThreadRng) -> Self {
+        async fn start(mut rng: ThreadRng, output: &'static str) -> Self {
             let host_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).expect("host key");
             let mut config = server::Config::default();
             config.keys = vec![host_key];
@@ -161,7 +318,7 @@ mod tests {
                             Ok((socket, _)) => {
                                 let config = Arc::clone(&config);
                                 tasks.spawn(async move {
-                                    let handler = ExecServerHandler;
+                                    let handler = ExecServerHandler { output };
                                     if let Ok((_handle, session)) =
                                         server::start_stream(config, socket, handler).await
                                     {
@@ -180,7 +337,9 @@ mod tests {
         }
     }
 
-    struct ExecServerHandler;
+    struct ExecServerHandler {
+        output: &'static str,
+    }
 
     impl server::Handler for ExecServerHandler {
         type Error = russh::Error;
@@ -210,7 +369,7 @@ mod tests {
             session: &mut Session,
         ) -> Result<(), Self::Error> {
             session.channel_success(channel)?;
-            session.data(channel, INVENTORY_OUTPUT.as_bytes().to_vec())?;
+            session.data(channel, self.output.as_bytes().to_vec())?;
             let _ = session.exit_status_request(channel, 0);
             session.close(channel)?;
             Ok(())
@@ -224,7 +383,8 @@ mod tests {
             .enable_all()
             .build()
             .expect("server runtime");
-        let server = server_runtime.block_on(EmbeddedExecServer::start(rand::rng()));
+        let server =
+            server_runtime.block_on(EmbeddedExecServer::start(rand::rng(), INVENTORY_OUTPUT));
         let temp = tempfile::tempdir().expect("tempdir");
         let runtime =
             NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
@@ -259,6 +419,133 @@ mod tests {
         assert_eq!(inventory.memory_used(), Some(4_294_967_296));
         assert_eq!(inventory.disk_total, Some(107_374_182_400));
         assert_eq!(inventory.disk_used, Some(42_949_672_960));
+        assert!(inventory.ip_addresses.is_empty());
+        assert!(inventory.listening_ports.is_empty());
+        assert!(inventory.processes.is_empty());
+        assert!(inventory.failed_units.is_empty());
+        assert!(inventory.containers.is_empty());
+    }
+
+    #[test]
+    fn collects_network_ports_processes_units_and_containers() {
+        let server_runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("server runtime");
+        let server =
+            server_runtime.block_on(EmbeddedExecServer::start(rand::rng(), DETAILS_OUTPUT));
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runtime =
+            NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+        let node = runtime
+            .create_node_blocking(MachineInput {
+                name: Some("Exec Details Node".to_owned()),
+                host: Some("127.0.0.1".to_owned()),
+                port: Some(u32::from(server.address.port())),
+                user: Some("orbit".to_owned()),
+                auth_method: Some("password".to_owned()),
+                auth_value: Some(SecretString::from("exec-password")),
+                ..MachineInput::default()
+            })
+            .expect("create node");
+        let node_id = node.id.to_string();
+        let probe = runtime.probe_host_key_blocking(&node_id).expect("probe");
+        runtime
+            .trust_host_key_blocking(&node_id, &probe)
+            .expect("trust");
+
+        let inventory = runtime
+            .system_inventory_blocking(&node_id)
+            .expect("inventory");
+        assert_eq!(inventory.ip_addresses, vec!["10.0.12.8", "172.17.0.1"]);
+        assert_eq!(
+            inventory.listening_ports,
+            vec![
+                ListeningPort {
+                    address: "0.0.0.0".to_owned(),
+                    port: 22,
+                },
+                ListeningPort {
+                    address: "[::]".to_owned(),
+                    port: 443,
+                },
+                ListeningPort {
+                    address: "127.0.0.1".to_owned(),
+                    port: 5432,
+                },
+            ]
+        );
+        assert_eq!(
+            inventory.processes,
+            vec![
+                ProcessInfo {
+                    pid: 1201,
+                    cpu: "12.5".to_owned(),
+                    memory: "3.2".to_owned(),
+                    command: "nginx".to_owned(),
+                },
+                ProcessInfo {
+                    pid: 842,
+                    cpu: "4.0".to_owned(),
+                    memory: "1.5".to_owned(),
+                    command: "postgres: wal writer".to_owned(),
+                },
+            ]
+        );
+        assert_eq!(
+            inventory.failed_units,
+            vec!["nginx.service loaded failed failed A high performance web server"]
+        );
+        assert_eq!(
+            inventory.containers,
+            vec![ContainerInfo {
+                name: "gateway-proxy".to_owned(),
+                image: "nginx:1.27".to_owned(),
+                status: "Up 18 days".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_detail_sections_and_skips_malformed_lines() {
+        let inventory = parse_inventory(
+            "IPS=10.0.0.2 10.0.0.3,10.0.0.2\n\
+             LISTEN_BEGIN\n0.0.0.0:22\nnot-a-port\n[::1]:8080\n0.0.0.0:22\nLISTEN_END\n\
+             PROC_BEGIN\n12 1.0 2.0 sshd\nbad line\nPROC_END\n\
+             DOCKER_BEGIN\nweb|nginx:latest|Up 1 hour\nbroken\nDOCKER_END\n",
+        );
+        assert_eq!(inventory.ip_addresses, vec!["10.0.0.2", "10.0.0.3"]);
+        assert_eq!(
+            inventory.listening_ports,
+            vec![
+                ListeningPort {
+                    address: "0.0.0.0".to_owned(),
+                    port: 22,
+                },
+                ListeningPort {
+                    address: "[::1]".to_owned(),
+                    port: 8080,
+                },
+            ]
+        );
+        assert_eq!(
+            inventory.processes,
+            vec![ProcessInfo {
+                pid: 12,
+                cpu: "1.0".to_owned(),
+                memory: "2.0".to_owned(),
+                command: "sshd".to_owned(),
+            }]
+        );
+        assert_eq!(
+            inventory.containers,
+            vec![ContainerInfo {
+                name: "web".to_owned(),
+                image: "nginx:latest".to_owned(),
+                status: "Up 1 hour".to_owned(),
+            }]
+        );
     }
 
     #[test]
