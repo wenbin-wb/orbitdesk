@@ -15,5 +15,5 @@ pub use sftp::{
     DownloadedFile, FileRevision, LineEnding, SftpDirectory, TextEncoding, TextFile, UploadedFile,
     open_with_default_app,
 };
-pub use system::{ContainerInfo, ListeningPort, ProcessInfo, SystemInventory};
+pub use system::{ContainerInfo, ListeningPort, ProcessInfo, RouteInfo, SystemInventory};
 pub use terminal::{TerminalSession, TerminalSessionEvent};

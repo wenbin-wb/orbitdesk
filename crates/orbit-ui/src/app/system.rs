@@ -359,6 +359,24 @@ pub(super) fn system_preview_panel() -> AnyElement {
         disk_total: Some(128 * 1024 * 1024 * 1024),
         disk_used: Some(60 * 1024 * 1024 * 1024),
         ip_addresses: vec!["10.0.12.8".to_owned(), "172.17.0.1".to_owned()],
+        dns_servers: vec!["10.0.12.2".to_owned(), "1.1.1.1".to_owned()],
+        routes: vec![
+            RouteInfo {
+                destination: "default".to_owned(),
+                gateway: Some("10.0.12.1".to_owned()),
+                interface: Some("eth0".to_owned()),
+            },
+            RouteInfo {
+                destination: "10.0.12.0/24".to_owned(),
+                gateway: None,
+                interface: Some("eth0".to_owned()),
+            },
+        ],
+        swap_total: Some(2 * 1024 * 1024 * 1024),
+        swap_free: Some(1536 * 1024 * 1024),
+        timezone: Some("Asia/Shanghai".to_owned()),
+        ntp_synchronized: Some(true),
+        current_time_utc: Some("2026-12-31T19:00:00Z".to_owned()),
         listening_ports: vec![
             ListeningPort {
                 address: "0.0.0.0".to_owned(),
@@ -635,6 +653,84 @@ pub(super) fn system_dashboard(inventory: &SystemInventory, fallback_name: &str)
             ),
         ));
 
+    let route_lines = inventory
+        .routes
+        .iter()
+        .take(12)
+        .map(|route| {
+            let mut line = route.destination.clone();
+            if let Some(gateway) = &route.gateway {
+                line.push_str(" → ");
+                line.push_str(gateway);
+            }
+            if let Some(interface) = &route.interface {
+                line.push_str(" · ");
+                line.push_str(interface);
+            }
+            line
+        })
+        .collect();
+
+    let network_config_row = h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_stretch()
+        .gap(px(10.))
+        .child(system_panel(
+            IconName::Globe,
+            "DNS 服务器",
+            theme::accent(),
+            system_chip_rows(inventory.dns_servers.clone(), "未采集到 DNS 配置"),
+        ))
+        .child(system_panel(
+            IconName::Route,
+            "路由表",
+            theme::text_body(),
+            system_line_rows(route_lines, "未采集到路由表", theme::text_body()),
+        ));
+
+    let swap_summary = match (inventory.swap_used(), inventory.swap_total) {
+        (Some(_), Some(0)) => vec!["未启用 Swap".to_owned()],
+        (Some(used), Some(total)) => vec![format!(
+            "已用 {} / 总计 {}",
+            format_size(used),
+            format_size(total)
+        )],
+        _ => Vec::new(),
+    };
+    let mut time_summary = Vec::new();
+    if let Some(timezone) = &inventory.timezone {
+        time_summary.push(timezone.clone());
+    }
+    if let Some(synchronized) = inventory.ntp_synchronized {
+        time_summary.push(if synchronized {
+            "NTP 已同步".to_owned()
+        } else {
+            "NTP 未同步".to_owned()
+        });
+    }
+    if let Some(now) = &inventory.current_time_utc {
+        time_summary.push(format!("UTC {now}"));
+    }
+
+    let system_state_row = h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .items_stretch()
+        .gap(px(10.))
+        .child(system_panel(
+            IconName::MemoryStick,
+            "Swap",
+            theme::text_body(),
+            system_line_rows(swap_summary, "未采集到 Swap 信息", theme::text_body()),
+        ))
+        .child(system_panel(
+            IconName::Clock,
+            "时间与 NTP",
+            theme::text_body(),
+            system_chip_rows(time_summary, "未采集到时间配置"),
+        ));
+
     let services_row = h_flex()
         .w_full()
         .flex_shrink_0()
@@ -690,6 +786,8 @@ pub(super) fn system_dashboard(inventory: &SystemInventory, fallback_name: &str)
         .child(identity)
         .child(metrics)
         .child(network_row)
+        .child(network_config_row)
+        .child(system_state_row)
         .child(services_row)
         .child(process_panel)
         .child(footer)

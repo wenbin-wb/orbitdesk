@@ -20,7 +20,7 @@ use gpui_kit::*;
 use orbit_domain::{AuthMethod, MachineInput, SecretString};
 use orbit_runtime::{
     ContainerInfo, FileRevision, HostKeyProbe, LineEnding, ListeningPort, NativeRuntime,
-    ProcessInfo, RuntimeError, RuntimePaths, RuntimeStatus, SftpEntry, SystemInventory,
+    ProcessInfo, RouteInfo, RuntimeError, RuntimePaths, RuntimeStatus, SftpEntry, SystemInventory,
     TerminalSession, TerminalSessionEvent, TextEncoding, TextFile, open_with_default_app,
 };
 use orbit_terminal::{

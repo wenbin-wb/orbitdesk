@@ -20,9 +20,18 @@ printf 'MEMAVAILABLE=%s\n' "$(awk '/^MemAvailable:/{print $2*1024}' /proc/meminf
 printf 'DISKTOTAL=%s\n' "$(df -B1 / 2>/dev/null | awk 'NR==2{print $2}')"
 printf 'DISKUSED=%s\n' "$(df -B1 / 2>/dev/null | awk 'NR==2{print $3}')"
 printf 'IPS=%s\n' "$(hostname -I 2>/dev/null | tr -s ' ' ',')"
+printf 'DNS=%s\n' "$(awk '/^[[:space:]]*nameserver[[:space:]]/{printf "%s,", $2}' /etc/resolv.conf 2>/dev/null | sed 's/,$//')"
+printf 'SWAPTOTAL=%s\n' "$(awk '/^SwapTotal:/{print $2*1024}' /proc/meminfo 2>/dev/null)"
+printf 'SWAPFREE=%s\n' "$(awk '/^SwapFree:/{print $2*1024}' /proc/meminfo 2>/dev/null)"
+printf 'TIMEZONE=%s\n' "$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null)"
+printf 'NTP=%s\n' "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
+printf 'NOWUTC=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)"
 printf 'LISTEN_BEGIN\n'
 ss -ltnH 2>/dev/null | awk '{print $4}' | head -n 32
 printf 'LISTEN_END\n'
+printf 'ROUTE_BEGIN\n'
+ip route show 2>/dev/null | head -n 16
+printf 'ROUTE_END\n'
 printf 'PROC_BEGIN\n'
 ps -eo pid=,pcpu=,pmem=,comm= --sort=-pcpu 2>/dev/null | head -n 8
 printf 'PROC_END\n'
@@ -55,6 +64,13 @@ pub struct ContainerInfo {
     pub status: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteInfo {
+    pub destination: String,
+    pub gateway: Option<String>,
+    pub interface: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SystemInventory {
     pub hostname: String,
@@ -69,6 +85,13 @@ pub struct SystemInventory {
     pub disk_total: Option<u64>,
     pub disk_used: Option<u64>,
     pub ip_addresses: Vec<String>,
+    pub dns_servers: Vec<String>,
+    pub routes: Vec<RouteInfo>,
+    pub swap_total: Option<u64>,
+    pub swap_free: Option<u64>,
+    pub timezone: Option<String>,
+    pub ntp_synchronized: Option<bool>,
+    pub current_time_utc: Option<String>,
     pub listening_ports: Vec<ListeningPort>,
     pub processes: Vec<ProcessInfo>,
     pub failed_units: Vec<String>,
@@ -80,6 +103,12 @@ impl SystemInventory {
         let total = self.memory_total?;
         let available = self.memory_available?;
         Some(total.saturating_sub(available))
+    }
+
+    pub fn swap_used(&self) -> Option<u64> {
+        let total = self.swap_total?;
+        let free = self.swap_free?;
+        Some(total.saturating_sub(free))
     }
 }
 
@@ -139,11 +168,18 @@ fn parse_inventory(stdout: &str) -> SystemInventory {
             "DISKTOTAL" => inventory.disk_total = value.parse().ok(),
             "DISKUSED" => inventory.disk_used = value.parse().ok(),
             "IPS" => inventory.ip_addresses = parse_ip_list(value),
+            "DNS" => inventory.dns_servers = parse_ip_list(value),
+            "SWAPTOTAL" => inventory.swap_total = value.parse().ok(),
+            "SWAPFREE" => inventory.swap_free = value.parse().ok(),
+            "TIMEZONE" if !value.is_empty() => inventory.timezone = Some(value.to_owned()),
+            "NTP" => inventory.ntp_synchronized = parse_bool(value),
+            "NOWUTC" if !value.is_empty() => inventory.current_time_utc = Some(value.to_owned()),
             _ => {}
         }
     }
     inventory.listening_ports =
         parse_listening_ports(section(stdout, "LISTEN_BEGIN", "LISTEN_END"));
+    inventory.routes = parse_routes(section(stdout, "ROUTE_BEGIN", "ROUTE_END"));
     inventory.processes = parse_processes(section(stdout, "PROC_BEGIN", "PROC_END"));
     inventory.failed_units = section(stdout, "UNITS_BEGIN", "UNITS_END")
         .into_iter()
@@ -253,6 +289,36 @@ fn parse_containers(lines: Vec<&str>) -> Vec<ContainerInfo> {
     containers
 }
 
+fn parse_bool(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "yes" | "true" | "1" => Some(true),
+        "no" | "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_routes(lines: Vec<&str>) -> Vec<RouteInfo> {
+    let mut routes = Vec::new();
+    for line in lines {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let Some(destination) = parts.first() else {
+            continue;
+        };
+        let value_after = |key: &str| {
+            parts
+                .windows(2)
+                .find(|pair| pair[0] == key)
+                .map(|pair| pair[1].to_owned())
+        };
+        routes.push(RouteInfo {
+            destination: (*destination).to_owned(),
+            gateway: value_after("via"),
+            interface: value_after("dev"),
+        });
+    }
+    routes
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
@@ -285,7 +351,10 @@ mod tests {
     const DETAILS_OUTPUT: &str = concat!(
         "HOST=edge-node\nOS=Debian GNU/Linux 12\nKERNEL=Linux 6.1.0\nARCH=x86_64\nCORES=4\nUPTIME=86400\nLOAD=0.42 0.31 0.25\nMEMTOTAL=8589934592\nMEMAVAILABLE=4294967296\nDISKTOTAL=107374182400\nDISKUSED=42949672960\n",
         "IPS=10.0.12.8 172.17.0.1\n",
+        "DNS=10.0.12.2,1.1.1.1\nSWAPTOTAL=2147483648\nSWAPFREE=1610612736\n",
+        "TIMEZONE=Asia/Shanghai\nNTP=yes\nNOWUTC=2026-12-31T19:00:00Z\n",
         "LISTEN_BEGIN\n0.0.0.0:22\n[::]:443\n127.0.0.1:5432\n\nLISTEN_END\n",
+        "ROUTE_BEGIN\ndefault via 10.0.12.1 dev eth0 proto dhcp metric 100\n10.0.12.0/24 dev eth0 proto kernel scope link\nROUTE_END\n",
         "PROC_BEGIN\n 1201 12.5 3.2 nginx\n  842  4.0 1.5 postgres: wal writer\nPROC_END\n",
         "UNITS_BEGIN\nnginx.service loaded failed failed A high performance web server\nUNITS_END\n",
         "DOCKER_BEGIN\ngateway-proxy|nginx:1.27|Up 18 days\nDOCKER_END\n"
@@ -420,6 +489,13 @@ mod tests {
         assert_eq!(inventory.disk_total, Some(107_374_182_400));
         assert_eq!(inventory.disk_used, Some(42_949_672_960));
         assert!(inventory.ip_addresses.is_empty());
+        assert!(inventory.dns_servers.is_empty());
+        assert!(inventory.routes.is_empty());
+        assert_eq!(inventory.swap_total, None);
+        assert_eq!(inventory.swap_used(), None);
+        assert_eq!(inventory.timezone, None);
+        assert_eq!(inventory.ntp_synchronized, None);
+        assert_eq!(inventory.current_time_utc, None);
         assert!(inventory.listening_ports.is_empty());
         assert!(inventory.processes.is_empty());
         assert!(inventory.failed_units.is_empty());
@@ -459,6 +535,30 @@ mod tests {
             .system_inventory_blocking(&node_id)
             .expect("inventory");
         assert_eq!(inventory.ip_addresses, vec!["10.0.12.8", "172.17.0.1"]);
+        assert_eq!(inventory.dns_servers, vec!["10.0.12.2", "1.1.1.1"]);
+        assert_eq!(
+            inventory.routes,
+            vec![
+                RouteInfo {
+                    destination: "default".to_owned(),
+                    gateway: Some("10.0.12.1".to_owned()),
+                    interface: Some("eth0".to_owned()),
+                },
+                RouteInfo {
+                    destination: "10.0.12.0/24".to_owned(),
+                    gateway: None,
+                    interface: Some("eth0".to_owned()),
+                },
+            ]
+        );
+        assert_eq!(inventory.swap_total, Some(2_147_483_648));
+        assert_eq!(inventory.swap_used(), Some(536_870_912));
+        assert_eq!(inventory.timezone.as_deref(), Some("Asia/Shanghai"));
+        assert_eq!(inventory.ntp_synchronized, Some(true));
+        assert_eq!(
+            inventory.current_time_utc.as_deref(),
+            Some("2026-12-31T19:00:00Z")
+        );
         assert_eq!(
             inventory.listening_ports,
             vec![
@@ -511,11 +611,24 @@ mod tests {
     fn parses_detail_sections_and_skips_malformed_lines() {
         let inventory = parse_inventory(
             "IPS=10.0.0.2 10.0.0.3,10.0.0.2\n\
+             DNS=1.1.1.1,8.8.8.8,1.1.1.1\nSWAPTOTAL=bad\nNTP=maybe\n\
              LISTEN_BEGIN\n0.0.0.0:22\nnot-a-port\n[::1]:8080\n0.0.0.0:22\nLISTEN_END\n\
+             ROUTE_BEGIN\ndefault via 192.168.1.1 dev eth0\nROUTE_END\n\
              PROC_BEGIN\n12 1.0 2.0 sshd\nbad line\nPROC_END\n\
              DOCKER_BEGIN\nweb|nginx:latest|Up 1 hour\nbroken\nDOCKER_END\n",
         );
         assert_eq!(inventory.ip_addresses, vec!["10.0.0.2", "10.0.0.3"]);
+        assert_eq!(inventory.dns_servers, vec!["1.1.1.1", "8.8.8.8"]);
+        assert_eq!(
+            inventory.routes,
+            vec![RouteInfo {
+                destination: "default".to_owned(),
+                gateway: Some("192.168.1.1".to_owned()),
+                interface: Some("eth0".to_owned()),
+            }]
+        );
+        assert_eq!(inventory.swap_total, None);
+        assert_eq!(inventory.ntp_synchronized, None);
         assert_eq!(
             inventory.listening_ports,
             vec![
