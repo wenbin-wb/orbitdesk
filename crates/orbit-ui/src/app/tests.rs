@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::{
-    AuthMethodChoice, FileAction, FileBrowser, LiveTerminal, OrbitShell, TerminalStatus,
-    UploadProgress, UploadTask, UploadTaskStatus, terminal_bytes_for_keystroke,
+    AuthMethodChoice, FileAction, FileBrowser, FileClipboardMode, LiveTerminal, OrbitShell,
+    TerminalStatus, UploadProgress, UploadTask, UploadTaskStatus, terminal_bytes_for_keystroke,
 };
 use crate::model::{AppSection, BrowserAction};
 use gpui_kit::TestAppContext;
@@ -811,6 +811,7 @@ fn files_upload_queue_picker_retries_failures_and_cancels_tasks(cx: &mut TestApp
                 next_upload_id: 1,
                 active_upload: None,
                 file_action: None,
+                clipboard: None,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1068,6 +1069,7 @@ fn files_editor_loads_fails_saves_guards_unsaved_and_discards(cx: &mut TestAppCo
                 next_upload_id: 1,
                 active_upload: None,
                 file_action: None,
+                clipboard: None,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1266,6 +1268,7 @@ fn files_editor_save_as_prefills_path_and_reports_remote_errors(cx: &mut TestApp
                 next_upload_id: 1,
                 active_upload: None,
                 file_action: None,
+                clipboard: None,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1483,6 +1486,7 @@ fn files_actions_create_folder_rename_and_delete_report_remote_errors(cx: &mut T
                 next_upload_id: 1,
                 active_upload: None,
                 file_action: None,
+                clipboard: None,
             });
             shell.model.select_section(AppSection::Files);
             cx.notify();
@@ -1625,6 +1629,59 @@ fn files_actions_create_folder_rename_and_delete_report_remote_errors(cx: &mut T
                 .is_none()
         );
     });
+
+    cx.update(|window, app| {
+        window.click("file-copy-notes.txt", app);
+        window.render_frame(app);
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        let clipboard = browser.clipboard.as_ref().expect("clipboard");
+        assert_eq!(clipboard.mode, FileClipboardMode::Copy);
+        assert_eq!(clipboard.source.name, "notes.txt");
+        assert!(window.try_find("file-paste").is_some());
+        window.click("file-paste", app);
+        window.render_frame(app);
+    });
+    wait_for_clipboard_idle(cx, &view);
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        assert!(
+            browser
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SSH_HOST_KEY_UNKNOWN")
+        );
+        assert!(browser.clipboard.is_some());
+        window.click("file-clipboard-clear", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .file_browser
+                .as_ref()
+                .expect("browser")
+                .clipboard
+                .is_none()
+        );
+
+        window.click("file-cut-notes.txt", app);
+        window.render_frame(app);
+        assert_eq!(
+            view.read(app)
+                .file_browser
+                .as_ref()
+                .and_then(|browser| browser.clipboard.as_ref())
+                .map(|clipboard| clipboard.mode),
+            Some(FileClipboardMode::Cut)
+        );
+        window.click("file-paste", app);
+        window.render_frame(app);
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        assert_eq!(browser.status.as_deref(), Some("项目已在当前目录"));
+        assert!(browser.clipboard.is_some());
+        window.click("file-clipboard-clear", app);
+        window.render_frame(app);
+    });
 }
 
 fn action_input(
@@ -1663,6 +1720,36 @@ fn wait_for_action_error(
         assert!(
             std::time::Instant::now() < deadline,
             "file action error state timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_clipboard_idle(
+    cx: &mut gpui_kit::VisualTestContext,
+    view: &gpui_kit::Entity<OrbitShell>,
+) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app)
+                .file_browser
+                .as_ref()
+                .and_then(|browser| {
+                    browser
+                        .clipboard
+                        .as_ref()
+                        .map(|clipboard| (!clipboard.busy, browser.error.is_some()))
+                })
+                .is_some_and(|(idle, failed)| idle && failed)
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "file clipboard paste state timed out"
         );
         std::thread::sleep(Duration::from_millis(10));
     }

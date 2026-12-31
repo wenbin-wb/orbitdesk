@@ -134,6 +134,7 @@ struct FileBrowser {
     next_upload_id: u64,
     active_upload: Option<u64>,
     file_action: Option<FileAction>,
+    clipboard: Option<FileClipboard>,
 }
 
 enum FileAction {
@@ -153,6 +154,18 @@ enum FileAction {
         error: Option<String>,
         busy: bool,
     },
+}
+
+struct FileClipboard {
+    source: SftpEntry,
+    mode: FileClipboardMode,
+    busy: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileClipboardMode {
+    Copy,
+    Cut,
 }
 
 struct UploadTask {

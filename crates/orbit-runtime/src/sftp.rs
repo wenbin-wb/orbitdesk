@@ -418,6 +418,145 @@ pub(crate) async fn rename_entry(
     outcome
 }
 
+const MAX_COPY_ENTRIES: usize = 10_000;
+const MAX_COPY_DEPTH: usize = 64;
+
+pub(crate) async fn copy_entry(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    source_path: &str,
+    target_path: &str,
+) -> Result<String, RuntimeError> {
+    let source_path = validate_remote_path(source_path)?;
+    let target_path = validate_remote_path(target_path)?;
+    if source_path == "/" {
+        return Err(RuntimeError::InvalidArgument("不能复制根目录".to_owned()));
+    }
+    if source_path == target_path || is_descendant(&source_path, &target_path) {
+        return Err(RuntimeError::InvalidArgument(
+            "目标路径不能与源路径相同或位于源目录内部".to_owned(),
+        ));
+    }
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let outcome = async {
+        let source = client
+            .stat(&source_path)
+            .await?
+            .ok_or_else(|| conflict_error("源路径不存在"))?;
+        if client.stat(&target_path).await?.is_some() {
+            return Err(conflict_error("目标路径已存在"));
+        }
+        if source.is_dir {
+            let mut entry_count = 0_usize;
+            if let Err(error) = copy_directory(
+                &client,
+                &source_path,
+                &target_path,
+                0,
+                &mut entry_count,
+                &cancel,
+            )
+            .await
+            {
+                remove_remote_tree(&client, &target_path).await;
+                return Err(error);
+            }
+        } else {
+            client
+                .copy_file(&source_path, &target_path, &cancel)
+                .await
+                .map_err(RuntimeError::from)?;
+        }
+        Ok(target_path.clone())
+    }
+    .await;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    outcome
+}
+
+fn copy_directory<'a>(
+    client: &'a orbit_transport::SftpClient,
+    source_path: &'a str,
+    target_path: &'a str,
+    depth: usize,
+    entry_count: &'a mut usize,
+    cancel: &'a CancellationToken,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), RuntimeError>> + Send + 'a>> {
+    Box::pin(async move {
+        if depth > MAX_COPY_DEPTH {
+            return Err(RuntimeError::InvalidArgument(format!(
+                "目录复制层级超过上限 ({MAX_COPY_DEPTH})"
+            )));
+        }
+        client
+            .create_dir(target_path)
+            .await
+            .map_err(RuntimeError::from)?;
+        for entry in client.list_dir(source_path).await? {
+            *entry_count += 1;
+            if *entry_count > MAX_COPY_ENTRIES {
+                return Err(RuntimeError::InvalidArgument(format!(
+                    "目录复制项目数超过上限 ({MAX_COPY_ENTRIES})"
+                )));
+            }
+            if entry.is_symlink {
+                return Err(RuntimeError::InvalidArgument(format!(
+                    "不支持复制符号链接: {}",
+                    entry.path
+                )));
+            }
+            let target = join_remote_child(target_path, &entry.name);
+            if entry.is_dir {
+                copy_directory(client, &entry.path, &target, depth + 1, entry_count, cancel)
+                    .await?;
+            } else {
+                client
+                    .copy_file(&entry.path, &target, cancel)
+                    .await
+                    .map_err(RuntimeError::from)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+async fn remove_remote_tree(client: &orbit_transport::SftpClient, path: &str) {
+    let Ok(Some(stat)) = client.stat(path).await else {
+        return;
+    };
+    if stat.is_dir {
+        if let Ok(entries) = client.list_dir(path).await {
+            for entry in entries {
+                Box::pin(remove_remote_tree(client, &entry.path)).await;
+            }
+        }
+        let _ = client.remove_dir(path).await;
+    } else {
+        let _ = client.remove_file(path).await;
+    }
+}
+
+fn is_descendant(parent: &str, candidate: &str) -> bool {
+    if parent == "/" {
+        return candidate != "/";
+    }
+    candidate
+        .strip_prefix(parent)
+        .is_some_and(|suffix| suffix.starts_with('/'))
+}
+
+fn join_remote_child(parent: &str, name: &str) -> String {
+    if parent == "/" {
+        format!("/{name}")
+    } else {
+        format!("{}/{}", parent.trim_end_matches('/'), name)
+    }
+}
+
 pub(crate) async fn delete_entry(
     machine: &Machine,
     known_hosts_file: &Path,
@@ -714,6 +853,7 @@ mod tests {
     struct TestSftpHandler {
         version: Option<u32>,
         listed: bool,
+        current_dir: Option<String>,
         handles: HashMap<Vec<u8>, String>,
         uploads: UploadedFiles,
         dirs: Directories,
@@ -758,9 +898,11 @@ mod tests {
 
         async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, Self::Error> {
             self.listed = false;
+            let directory = normalize_dir(&path);
+            self.current_dir = Some(directory.clone());
             Ok(Handle {
                 id,
-                handle: normalize_dir(&path).into(),
+                handle: directory.into(),
             })
         }
 
@@ -769,16 +911,33 @@ mod tests {
                 return Err(StatusCode::Eof);
             }
             self.listed = true;
-            Ok(Name {
-                id,
-                files: vec![
-                    File::new("logs", file_attributes(true, 0)),
-                    File::new(
-                        "hello.txt",
-                        file_attributes(false, FILE_CONTENT.len() as u64),
-                    ),
-                ],
-            })
+            let root = self.current_dir.clone().unwrap_or_else(|| "/".to_owned());
+            let mut names = HashSet::new();
+            let mut files = Vec::new();
+            if root == "/" {
+                names.insert("logs".to_owned());
+                files.push(File::new("logs", file_attributes(true, 0)));
+                names.insert("hello.txt".to_owned());
+                files.push(File::new(
+                    "hello.txt",
+                    file_attributes(false, FILE_CONTENT.len() as u64),
+                ));
+            }
+            for directory in self.dirs.lock().await.clone() {
+                if let Some(name) = direct_child_name(&root, &directory)
+                    && names.insert(name.clone())
+                {
+                    files.push(File::new(name, file_attributes(true, 0)));
+                }
+            }
+            for (path, bytes) in self.uploads.lock().await.clone() {
+                if let Some(name) = direct_child_name(&root, &path)
+                    && names.insert(name.clone())
+                {
+                    files.push(File::new(name, file_attributes(false, bytes.len() as u64)));
+                }
+            }
+            Ok(Name { id, files })
         }
 
         async fn open(
@@ -1004,6 +1163,16 @@ mod tests {
             error_message: "Ok".to_owned(),
             language_tag: "en-US".to_owned(),
         }
+    }
+
+    fn direct_child_name(root: &str, path: &str) -> Option<String> {
+        let prefix = if root == "/" {
+            "/".to_owned()
+        } else {
+            format!("{}/", root.trim_end_matches('/'))
+        };
+        let child = path.strip_prefix(&prefix)?;
+        (!child.is_empty() && !child.contains('/')).then(|| child.to_owned())
     }
 
     #[test]
@@ -1473,6 +1642,10 @@ mod tests {
             .rename_sftp_entry_blocking(&node_id, "/deploy/rename-me.txt", "/deploy/renamed.txt")
             .expect("rename");
         assert_eq!(renamed, "/deploy/renamed.txt");
+        let copied = runtime
+            .copy_sftp_entry_blocking(&node_id, "/deploy/renamed.txt", "/deploy/copied.txt")
+            .expect("copy file");
+        assert_eq!(copied, "/deploy/copied.txt");
         let stored = server_runtime.block_on(async {
             server
                 .uploads
@@ -1489,6 +1662,78 @@ mod tests {
                 .await
                 .contains_key("/deploy/rename-me.txt")
         }));
+        let stored = server_runtime.block_on(async {
+            server
+                .uploads
+                .lock()
+                .await
+                .get("/deploy/copied.txt")
+                .cloned()
+        });
+        assert_eq!(stored.as_deref(), Some(b"rename content".as_slice()));
+        let error = runtime
+            .copy_sftp_entry_blocking(&node_id, "/deploy/renamed.txt", "/deploy/copied.txt")
+            .expect_err("copy conflict");
+        assert_eq!(error.code(), "SFTP_CONFLICT");
+        let error = runtime
+            .copy_sftp_entry_blocking(
+                &node_id,
+                "/deploy/renamed.txt",
+                "/deploy/renamed.txt/child.txt",
+            )
+            .expect_err("copy into source path");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+        let error = runtime
+            .copy_sftp_entry_blocking(&node_id, "/missing.txt", "/deploy/new.txt")
+            .expect_err("copy missing source");
+        assert_eq!(error.code(), "SFTP_CONFLICT");
+
+        runtime
+            .create_sftp_directory_blocking(&node_id, "/deploy/source")
+            .expect("create source dir");
+        std::fs::write(&local, b"nested copy").expect("write nested");
+        runtime
+            .upload_sftp_file_blocking(
+                &node_id,
+                &local,
+                "/deploy/source/nested.txt",
+                CancellationToken::new(),
+                |_, _| {},
+            )
+            .expect("upload nested");
+        let copied_dir = runtime
+            .copy_sftp_entry_blocking(&node_id, "/deploy/source", "/deploy/source-copy")
+            .expect("copy directory");
+        assert_eq!(copied_dir, "/deploy/source-copy");
+        assert!(
+            server_runtime
+                .block_on(async { server.dirs.lock().await.contains("/deploy/source-copy") })
+        );
+        let nested_copy = server_runtime.block_on(async {
+            server
+                .uploads
+                .lock()
+                .await
+                .get("/deploy/source-copy/nested.txt")
+                .cloned()
+        });
+        assert_eq!(nested_copy.as_deref(), Some(b"nested copy".as_slice()));
+        let error = runtime
+            .copy_sftp_entry_blocking(&node_id, "/deploy/source", "/deploy/source-copy")
+            .expect_err("directory copy conflict");
+        assert_eq!(error.code(), "SFTP_CONFLICT");
+        runtime
+            .delete_sftp_entry_blocking(&node_id, "/deploy/source-copy/nested.txt")
+            .expect("delete copied nested file");
+        runtime
+            .delete_sftp_entry_blocking(&node_id, "/deploy/source-copy")
+            .expect("delete copied directory");
+        runtime
+            .delete_sftp_entry_blocking(&node_id, "/deploy/source/nested.txt")
+            .expect("delete source nested file");
+        runtime
+            .delete_sftp_entry_blocking(&node_id, "/deploy/source")
+            .expect("delete source directory");
 
         std::fs::write(&local, b"other").expect("write local");
         runtime
@@ -1508,6 +1753,9 @@ mod tests {
         runtime
             .delete_sftp_entry_blocking(&node_id, "/deploy/target.txt")
             .expect("delete file");
+        runtime
+            .delete_sftp_entry_blocking(&node_id, "/deploy/copied.txt")
+            .expect("delete copied file");
         assert!(server_runtime.block_on(async {
             !server
                 .uploads

@@ -178,6 +178,65 @@ impl SftpClient {
         Ok(sent)
     }
 
+    pub async fn copy_file(
+        &self,
+        source_path: &str,
+        target_path: &str,
+        cancel: &CancellationToken,
+    ) -> Result<u64, TransportError> {
+        let mut source = self.session.open(source_path).await.map_err(sftp_error)?;
+        if source
+            .metadata()
+            .await
+            .is_ok_and(|metadata| metadata.is_dir())
+        {
+            let _ = source.close().await;
+            return Err(TransportError::Ssh(
+                "源路径是目录，不能按文件复制".to_owned(),
+            ));
+        }
+        let mut target = self.session.create(target_path).await.map_err(sftp_error)?;
+        let result = async {
+            let mut buffer = vec![0_u8; 64 * 1024];
+            let mut copied = 0_u64;
+            loop {
+                let read = tokio::select! {
+                    _ = cancel.cancelled() => return Err(TransportError::Cancelled),
+                    read = source.read(&mut buffer) => read.map_err(|error| {
+                        TransportError::Ssh(format!("读取远程源文件失败: {error}"))
+                    })?,
+                };
+                if read == 0 {
+                    break;
+                }
+                target.write_all(&buffer[..read]).await.map_err(|error| {
+                    TransportError::Ssh(format!("写入远程目标文件失败: {error}"))
+                })?;
+                copied += read as u64;
+            }
+            target
+                .flush()
+                .await
+                .map_err(|error| TransportError::Ssh(format!("刷新远程目标文件失败: {error}")))?;
+            Ok(copied)
+        }
+        .await;
+        let close_result = target
+            .close()
+            .await
+            .map_err(|error| TransportError::Ssh(format!("关闭远程目标文件失败: {error}")));
+        let result = match (result, close_result) {
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+            (Ok(copied), Ok(())) => Ok(copied),
+        };
+        if result.is_err() {
+            let _ = self.session.remove_file(target_path).await;
+        }
+        let _ = source.close().await;
+        result
+    }
+
     pub async fn stat(&self, remote_path: &str) -> Result<Option<SftpFileStat>, TransportError> {
         match self.session.metadata(remote_path).await {
             Ok(metadata) => Ok(Some(file_stat(&metadata))),

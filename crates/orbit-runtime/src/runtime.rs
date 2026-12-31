@@ -32,8 +32,8 @@ use crate::error::RuntimeError;
 use crate::inspect::{Inspection, inspect_workspace, security_is_empty};
 use crate::sftp::{
     DownloadedFile, FileRevision, LineEnding, SftpDirectory, TextEncoding, TextFile, UploadedFile,
-    create_directory, delete_entry, download_file, list_directory, read_text_file, rename_entry,
-    sanitize_download_name, save_text_file, upload_file,
+    copy_entry, create_directory, delete_entry, download_file, list_directory, read_text_file,
+    rename_entry, sanitize_download_name, save_text_file, upload_file,
 };
 use crate::system::{SystemInventory, collect_inventory};
 use crate::terminal::{TerminalSession, start_terminal_session};
@@ -658,6 +658,31 @@ impl NativeRuntime {
         new_path: &str,
     ) -> Result<String, RuntimeError> {
         browser_runtime()?.block_on(self.rename_sftp_entry(machine_id, old_path, new_path))
+    }
+
+    pub async fn copy_sftp_entry(
+        &self,
+        machine_id: &str,
+        source_path: &str,
+        target_path: &str,
+    ) -> Result<String, RuntimeError> {
+        let machine = self.machine_for(machine_id).await?;
+        copy_entry(
+            &machine,
+            &self.paths.data_dir.join("known-hosts"),
+            source_path,
+            target_path,
+        )
+        .await
+    }
+
+    pub fn copy_sftp_entry_blocking(
+        &self,
+        machine_id: &str,
+        source_path: &str,
+        target_path: &str,
+    ) -> Result<String, RuntimeError> {
+        browser_runtime()?.block_on(self.copy_sftp_entry(machine_id, source_path, target_path))
     }
 
     pub async fn delete_sftp_entry(

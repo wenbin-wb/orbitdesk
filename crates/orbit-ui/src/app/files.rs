@@ -37,6 +37,7 @@ impl OrbitShell {
             next_upload_id: 1,
             active_upload: None,
             file_action: None,
+            clipboard: None,
         });
         self.model.activity = format!("正在读取 {} 的文件目录…", node.name);
         self.load_files_directory(node.id, ".".to_owned(), cx);
@@ -132,6 +133,198 @@ impl OrbitShell {
         };
         let node_id = browser.node_id.clone();
         self.load_files_directory(node_id, parent, cx);
+    }
+
+    pub(super) fn copy_file_entry(&mut self, entry: SftpEntry, cx: &mut Context<Self>) {
+        self.set_file_clipboard(entry, FileClipboardMode::Copy, cx);
+    }
+
+    pub(super) fn cut_file_entry(&mut self, entry: SftpEntry, cx: &mut Context<Self>) {
+        self.set_file_clipboard(entry, FileClipboardMode::Cut, cx);
+    }
+
+    fn set_file_clipboard(
+        &mut self,
+        entry: SftpEntry,
+        mode: FileClipboardMode,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(browser) = self.file_browser.as_mut() else {
+            return;
+        };
+        if browser.loading
+            || browser.file_action.is_some()
+            || browser
+                .clipboard
+                .as_ref()
+                .is_some_and(|clipboard| clipboard.busy)
+        {
+            return;
+        }
+        let action = match mode {
+            FileClipboardMode::Copy => "已复制",
+            FileClipboardMode::Cut => "已剪切",
+        };
+        let message = format!("{action} {}，进入目标目录后粘贴", entry.name);
+        browser.clipboard = Some(FileClipboard {
+            source: entry,
+            mode,
+            busy: false,
+        });
+        browser.error = None;
+        browser.status = Some(message.clone());
+        self.model.activity = message;
+        cx.notify();
+    }
+
+    pub(super) fn clear_file_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(browser) = self.file_browser.as_mut() else {
+            return;
+        };
+        if browser
+            .clipboard
+            .as_ref()
+            .is_some_and(|clipboard| clipboard.busy)
+        {
+            return;
+        }
+        browser.clipboard = None;
+        cx.notify();
+    }
+
+    pub(super) fn paste_file_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
+        let Some(browser) = self.file_browser.as_mut() else {
+            return;
+        };
+        if browser.loading || browser.file_action.is_some() {
+            return;
+        }
+        let Some(clipboard) = browser.clipboard.as_mut() else {
+            return;
+        };
+        if clipboard.busy {
+            return;
+        }
+        let directory = browser.path.clone();
+        let source = clipboard.source.clone();
+        let mode = clipboard.mode;
+        let target_name = match mode {
+            FileClipboardMode::Copy => unique_remote_name(&browser.entries, &[], &source.name),
+            FileClipboardMode::Cut => source.name.clone(),
+        };
+        let target = join_remote_path(&directory, &target_name);
+        if mode == FileClipboardMode::Cut && target == source.path {
+            browser.status = Some("项目已在当前目录".to_owned());
+            cx.notify();
+            return;
+        }
+        if mode == FileClipboardMode::Cut
+            && browser
+                .entries
+                .iter()
+                .any(|entry| entry.name == target_name)
+        {
+            let message = format!("目标目录已存在同名项目 {target_name}，未执行剪切");
+            browser.error = Some(message.clone());
+            browser.status = None;
+            self.model.activity = message;
+            cx.notify();
+            return;
+        }
+        clipboard.busy = true;
+        browser.error = None;
+        let verb = match mode {
+            FileClipboardMode::Copy => "复制",
+            FileClipboardMode::Cut => "移动",
+        };
+        browser.status = Some(format!("正在{verb} {} → {target}…", source.name));
+        self.model.activity = format!("正在{verb} {} → {target}", source.name);
+        cx.notify();
+
+        let node_id = browser.node_id.clone();
+        let task_node = node_id.clone();
+        let task_source = source.path.clone();
+        let task_target = target.clone();
+        let task = cx.background_executor().spawn(async move {
+            match mode {
+                FileClipboardMode::Copy => {
+                    runtime.copy_sftp_entry_blocking(&task_node, &task_source, &task_target)
+                }
+                FileClipboardMode::Cut => {
+                    runtime.rename_sftp_entry_blocking(&task_node, &task_source, &task_target)
+                }
+            }
+        });
+        let source_name = source.name.clone();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_file_paste(node_id, directory, source_name, mode, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_file_paste(
+        &mut self,
+        node_id: String,
+        directory: String,
+        source_name: String,
+        mode: FileClipboardMode,
+        result: Result<String, RuntimeError>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut refresh = None;
+        let outcome = {
+            let Some(browser) = self.file_browser.as_mut() else {
+                return;
+            };
+            if browser.node_id != node_id {
+                return;
+            }
+            if let Some(clipboard) = browser.clipboard.as_mut() {
+                clipboard.busy = false;
+            }
+            match result {
+                Ok(target) => {
+                    let action = match mode {
+                        FileClipboardMode::Copy => "已复制",
+                        FileClipboardMode::Cut => "已移动",
+                    };
+                    if mode == FileClipboardMode::Cut {
+                        browser.clipboard = None;
+                    }
+                    let message = format!("{action} {source_name} → {target}");
+                    browser.status = Some(message.clone());
+                    browser.error = None;
+                    if browser.path == directory {
+                        refresh = Some((node_id, directory));
+                    }
+                    message
+                }
+                Err(error) if error.code() == "SFTP_CONFLICT" => {
+                    let message = format!("粘贴冲突：{error}");
+                    browser.error = Some(message.clone());
+                    browser.status = None;
+                    message
+                }
+                Err(error) => {
+                    let message = format!("粘贴失败 ({}): {error}", error.code());
+                    browser.error = Some(message.clone());
+                    browser.status = None;
+                    message
+                }
+            }
+        };
+        self.model.activity = outcome;
+        if let Some((node_id, directory)) = refresh {
+            self.load_files_directory(node_id, directory, cx);
+        } else {
+            cx.notify();
+        }
     }
 
     pub(super) fn download_and_open_file(&mut self, remote_path: String, cx: &mut Context<Self>) {
@@ -2403,7 +2596,7 @@ impl OrbitShell {
         } else if browser.loading {
             "正在刷新目录…".to_owned()
         } else {
-            "点击文本文件编辑 · 其他文件下载打开 · 上传发送本地文件".to_owned()
+            "点击文本文件编辑 · 可复制/剪切后进入目标目录粘贴 · 其他文件下载打开".to_owned()
         };
         let mono = cx.theme().mono_font_family.clone();
         v_flex()
@@ -2453,6 +2646,9 @@ impl OrbitShell {
             )
             .when_some(browser.file_action.as_ref(), |this, action| {
                 this.child(self.file_action_bar(action, cx))
+            })
+            .when_some(browser.clipboard.as_ref(), |this, clipboard| {
+                this.child(self.file_clipboard_bar(clipboard, browser, cx))
             })
             .child(
                 v_flex()
@@ -2518,6 +2714,86 @@ impl OrbitShell {
                             .text_size(px(10.))
                             .text_color(theme::text_faint())
                             .child(format!("{} 项", browser.entries.len())),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn file_clipboard_bar(
+        &self,
+        clipboard: &FileClipboard,
+        browser: &FileBrowser,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (action, tone) = match clipboard.mode {
+            FileClipboardMode::Copy => ("复制", theme::accent()),
+            FileClipboardMode::Cut => ("剪切", theme::warning()),
+        };
+        let blocked = clipboard.busy || browser.loading || browser.file_action.is_some();
+        h_flex()
+            .h(px(34.))
+            .flex_shrink_0()
+            .px(px(12.))
+            .gap(px(8.))
+            .items_center()
+            .border_b_1()
+            .border_color(theme::hairline_soft())
+            .bg(theme::surface_raised())
+            .child(
+                div()
+                    .px(px(5.))
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .bg(tone.opacity(0.14))
+                    .text_size(px(9.))
+                    .font_medium()
+                    .text_color(tone)
+                    .child(action),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(10.5))
+                    .text_color(theme::text_body())
+                    .child(clipboard.source.name.clone()),
+            )
+            .child(
+                Button::new("file-paste")
+                    .outline()
+                    .h(px(24.))
+                    .px(px(8.))
+                    .rounded(px(5.))
+                    .disabled(blocked)
+                    .on_click(cx.listener(|this, _, _, cx| this.paste_file_clipboard(cx)))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_medium()
+                            .text_color(theme::text_body())
+                            .child(if clipboard.busy {
+                                "处理中…"
+                            } else {
+                                "粘贴到当前目录"
+                            }),
+                    ),
+            )
+            .child(
+                Button::new("file-clipboard-clear")
+                    .ghost()
+                    .h(px(24.))
+                    .px(px(6.))
+                    .rounded(px(5.))
+                    .disabled(blocked)
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_file_clipboard(cx)))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme::text_faint())
+                            .child("清除"),
                     ),
             )
             .into_any_element()
@@ -2614,6 +2890,46 @@ impl OrbitShell {
                     .text_size(px(10.5))
                     .text_color(theme::text_faint())
                     .child(format_time_ms(entry.modified_ms)),
+            )
+            .child(
+                Button::new(format!("file-copy-{}", entry.name))
+                    .ghost()
+                    .h(px(24.))
+                    .px(px(4.))
+                    .rounded(px(4.))
+                    .on_click(cx.listener({
+                        let entry = entry.clone();
+                        move |this, _, _, cx| {
+                            this.copy_file_entry(entry.clone(), cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .text_color(theme::text_faint())
+                            .child("复制"),
+                    ),
+            )
+            .child(
+                Button::new(format!("file-cut-{}", entry.name))
+                    .ghost()
+                    .h(px(24.))
+                    .px(px(4.))
+                    .rounded(px(4.))
+                    .on_click(cx.listener({
+                        let entry = entry.clone();
+                        move |this, _, _, cx| {
+                            this.cut_file_entry(entry.clone(), cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .text_color(theme::text_faint())
+                            .child("剪切"),
+                    ),
             )
             .child(
                 Button::new(format!("file-rename-{}", entry.name))
