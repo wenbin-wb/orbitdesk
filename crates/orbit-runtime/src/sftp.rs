@@ -544,6 +544,42 @@ pub(crate) async fn rename_entry(
     outcome
 }
 
+pub(crate) async fn set_permissions(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    remote_path: &str,
+    mode: u32,
+) -> Result<(), RuntimeError> {
+    let path = validate_remote_path(remote_path)?;
+    if path == "/" {
+        return Err(RuntimeError::InvalidArgument(
+            "不允许修改根目录权限".to_owned(),
+        ));
+    }
+    if mode > 0o7777 {
+        return Err(RuntimeError::InvalidArgument(
+            "权限模式必须在 0000 到 7777 之间".to_owned(),
+        ));
+    }
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let client = connection.open_sftp(cancel.clone()).await?;
+    let outcome = async {
+        if client.stat(&path).await?.is_none() {
+            return Err(conflict_error("目标路径不存在"));
+        }
+        client
+            .set_permissions(&path, mode)
+            .await
+            .map_err(RuntimeError::from)
+    }
+    .await;
+    let _ = client.close().await;
+    let _ = connection.close().await;
+    outcome
+}
+
 const MAX_COPY_ENTRIES: usize = 10_000;
 const MAX_COPY_DEPTH: usize = 64;
 
@@ -837,6 +873,7 @@ mod tests {
 
     type UploadedFiles = Arc<AsyncMutex<HashMap<String, Vec<u8>>>>;
     type Directories = Arc<AsyncMutex<HashSet<String>>>;
+    type Permissions = Arc<AsyncMutex<HashMap<String, u32>>>;
     type ProgressLog = Arc<std::sync::Mutex<Vec<(u64, Option<u64>)>>>;
 
     struct EmbeddedSftpServer {
@@ -844,6 +881,7 @@ mod tests {
         cancel: CancellationToken,
         uploads: UploadedFiles,
         dirs: Directories,
+        permissions: Permissions,
     }
 
     impl Drop for EmbeddedSftpServer {
@@ -874,6 +912,8 @@ mod tests {
             let uploads_for_loop = Arc::clone(&uploads);
             let dirs: Directories = Arc::new(AsyncMutex::new(HashSet::new()));
             let dirs_for_loop = Arc::clone(&dirs);
+            let permissions: Permissions = Arc::new(AsyncMutex::new(HashMap::new()));
+            let permissions_for_loop = Arc::clone(&permissions);
             tokio::spawn(async move {
                 let mut tasks = JoinSet::new();
                 loop {
@@ -886,12 +926,14 @@ mod tests {
                                 let password = Arc::clone(&password);
                                 let uploads = Arc::clone(&uploads_for_loop);
                                 let dirs = Arc::clone(&dirs_for_loop);
+                                let permissions = Arc::clone(&permissions_for_loop);
                                 tasks.spawn(async move {
                                     let handler = SftpServerHandler {
                                         password,
                                         channels: Arc::new(AsyncMutex::new(HashMap::new())),
                                         uploads,
                                         dirs,
+                                        permissions,
                                     };
                                     if let Ok((_handle, session)) =
                                         server::start_stream(config, socket, handler).await
@@ -912,6 +954,7 @@ mod tests {
                 cancel,
                 uploads,
                 dirs,
+                permissions,
             }
         }
     }
@@ -921,6 +964,7 @@ mod tests {
         channels: Arc<AsyncMutex<HashMap<ChannelId, Channel<Msg>>>>,
         uploads: UploadedFiles,
         dirs: Directories,
+        permissions: Permissions,
     }
 
     impl server::Handler for SftpServerHandler {
@@ -964,6 +1008,7 @@ mod tests {
                     TestSftpHandler {
                         uploads: Arc::clone(&self.uploads),
                         dirs: Arc::clone(&self.dirs),
+                        permissions: Arc::clone(&self.permissions),
                         ..TestSftpHandler::default()
                     },
                 )
@@ -983,6 +1028,7 @@ mod tests {
         handles: HashMap<Vec<u8>, String>,
         uploads: UploadedFiles,
         dirs: Directories,
+        permissions: Permissions,
     }
 
     fn file_attributes(is_dir: bool, size: u64) -> FileAttributes {
@@ -1194,6 +1240,21 @@ mod tests {
                 return Err(StatusCode::NoSuchFile);
             };
             Ok(Attrs { id, attrs })
+        }
+
+        async fn setstat(
+            &mut self,
+            id: u32,
+            path: SftpString,
+            attrs: FileAttributes,
+        ) -> Result<Status, Self::Error> {
+            if let Some(mode) = attrs.permissions {
+                self.permissions
+                    .lock()
+                    .await
+                    .insert(normalize_dir(&path), mode & 0o7777);
+            }
+            Ok(ok_status(id))
         }
 
         async fn mkdir(
@@ -1835,6 +1896,14 @@ mod tests {
             .delete_sftp_entry_blocking(&node_id, "/")
             .expect_err("root delete");
         assert_eq!(error.code(), "INVALID_ARGUMENT");
+        let error = runtime
+            .set_sftp_permissions_blocking(&node_id, "/", 0o755)
+            .expect_err("root permissions");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+        let error = runtime
+            .set_sftp_permissions_blocking(&node_id, "/deploy", 0o10000)
+            .expect_err("invalid permission mode");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
 
         let local = temp.path().join("rename-me.txt");
         std::fs::write(&local, b"rename content").expect("write local");
@@ -1851,6 +1920,24 @@ mod tests {
             .rename_sftp_entry_blocking(&node_id, "/deploy/rename-me.txt", "/deploy/renamed.txt")
             .expect("rename");
         assert_eq!(renamed, "/deploy/renamed.txt");
+        runtime
+            .set_sftp_permissions_blocking(&node_id, "/deploy/renamed.txt", 0o600)
+            .expect("set permissions");
+        assert_eq!(
+            server_runtime.block_on(async {
+                server
+                    .permissions
+                    .lock()
+                    .await
+                    .get("/deploy/renamed.txt")
+                    .copied()
+            }),
+            Some(0o600)
+        );
+        let error = runtime
+            .set_sftp_permissions_blocking(&node_id, "/deploy/missing.txt", 0o640)
+            .expect_err("permissions missing target");
+        assert_eq!(error.code(), "SFTP_CONFLICT");
         let copied = runtime
             .copy_sftp_entry_blocking(&node_id, "/deploy/renamed.txt", "/deploy/copied.txt")
             .expect("copy file");

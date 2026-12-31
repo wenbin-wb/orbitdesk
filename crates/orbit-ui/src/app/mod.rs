@@ -149,6 +149,12 @@ enum FileAction {
         error: Option<String>,
         busy: bool,
     },
+    Permissions {
+        entry: SftpEntry,
+        input: Entity<InputState>,
+        error: Option<String>,
+        busy: bool,
+    },
     Delete {
         entry: SftpEntry,
         error: Option<String>,

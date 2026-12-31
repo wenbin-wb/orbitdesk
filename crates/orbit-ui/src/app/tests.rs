@@ -802,6 +802,7 @@ fn files_upload_queue_picker_retries_failures_and_cancels_tasks(cx: &mut TestApp
                     is_symlink: false,
                     size: 12,
                     modified_ms: Some(1_700_000_000_000),
+                    permissions: Some(0o644),
                 }],
                 loading: false,
                 error: None,
@@ -972,6 +973,7 @@ fn upload_remote_paths_avoid_overwriting_existing_entries() {
             is_symlink: false,
             size: 10,
             modified_ms: None,
+            permissions: Some(0o644),
         },
         SftpEntry {
             name: "notes (1).txt".to_owned(),
@@ -980,6 +982,7 @@ fn upload_remote_paths_avoid_overwriting_existing_entries() {
             is_symlink: false,
             size: 10,
             modified_ms: None,
+            permissions: Some(0o644),
         },
     ];
     assert_eq!(super::join_remote_path("/", "a.txt"), "/a.txt");
@@ -1060,6 +1063,7 @@ fn files_editor_loads_fails_saves_guards_unsaved_and_discards(cx: &mut TestAppCo
                     is_symlink: false,
                     size: 11,
                     modified_ms: Some(1_700_000_000_000),
+                    permissions: Some(0o644),
                 }],
                 loading: false,
                 error: None,
@@ -1259,6 +1263,7 @@ fn files_editor_save_as_prefills_path_and_reports_remote_errors(cx: &mut TestApp
                     is_symlink: false,
                     size: 5,
                     modified_ms: Some(1_700_000_000_000),
+                    permissions: Some(0o644),
                 }],
                 loading: false,
                 error: None,
@@ -1492,6 +1497,7 @@ fn files_actions_create_folder_rename_and_delete_report_remote_errors(cx: &mut T
                         is_symlink: false,
                         size: 0,
                         modified_ms: Some(1_700_000_000_000),
+                        permissions: Some(0o755),
                     },
                     SftpEntry {
                         name: "notes.txt".to_owned(),
@@ -1500,6 +1506,7 @@ fn files_actions_create_folder_rename_and_delete_report_remote_errors(cx: &mut T
                         is_symlink: false,
                         size: 5,
                         modified_ms: Some(1_700_000_000_000),
+                        permissions: Some(0o644),
                     },
                 ],
                 loading: false,
@@ -1621,6 +1628,59 @@ fn files_actions_create_folder_rename_and_delete_report_remote_errors(cx: &mut T
     });
 
     cx.update(|window, app| {
+        window.click("file-permissions-notes.txt", app);
+        window.render_frame(app);
+        assert!(window.try_find("file-permissions-input").is_some());
+        let input = permissions_input(app, &view);
+        assert_eq!(input.read(app).value().as_ref(), "0644");
+        input.update(app, |state, cx| state.set_value("9999", window, cx));
+        window.render_frame(app);
+        window.click("file-permissions-confirm", app);
+        window.render_frame(app);
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        let Some(FileAction::Permissions { error, busy, .. }) = browser.file_action.as_ref() else {
+            panic!("expected permissions action");
+        };
+        assert!(!*busy);
+        assert!(
+            error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("权限模式无效")
+        );
+        input.update(app, |state, cx| state.set_value("0600", window, cx));
+        window.render_frame(app);
+        window.click("file-permissions-confirm", app);
+        window.render_frame(app);
+    });
+    wait_for_action_error(cx, &view);
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let browser = view.read(app).file_browser.as_ref().expect("browser");
+        let Some(FileAction::Permissions { error, busy, .. }) = browser.file_action.as_ref() else {
+            panic!("expected permissions action");
+        };
+        assert!(!*busy);
+        assert!(
+            error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("SSH_HOST_KEY_UNKNOWN"),
+            "{error:?}"
+        );
+        window.click("file-permissions-cancel", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .file_browser
+                .as_ref()
+                .expect("browser")
+                .file_action
+                .is_none()
+        );
+    });
+
+    cx.update(|window, app| {
         window.click("file-delete-logs", app);
         window.render_frame(app);
         assert!(window.try_find("file-delete-confirm").is_some());
@@ -1721,6 +1781,21 @@ fn action_input(
     }
 }
 
+fn permissions_input(
+    app: &gpui_kit::App,
+    view: &gpui_kit::Entity<OrbitShell>,
+) -> gpui_kit::Entity<gpui_kit::component::input::InputState> {
+    match view
+        .read(app)
+        .file_browser
+        .as_ref()
+        .and_then(|browser| browser.file_action.as_ref())
+    {
+        Some(FileAction::Permissions { input, .. }) => input.clone(),
+        _ => panic!("unexpected permissions action"),
+    }
+}
+
 fn wait_for_action_error(
     cx: &mut gpui_kit::VisualTestContext,
     view: &gpui_kit::Entity<OrbitShell>,
@@ -1735,6 +1810,7 @@ fn wait_for_action_error(
                 .is_some_and(|action| match action {
                     FileAction::NewFolder { error, busy, .. }
                     | FileAction::Rename { error, busy, .. }
+                    | FileAction::Permissions { error, busy, .. }
                     | FileAction::Delete { error, busy, .. } => !*busy && error.is_some(),
                 })
         });

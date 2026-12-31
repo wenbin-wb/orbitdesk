@@ -33,7 +33,7 @@ use crate::inspect::{Inspection, inspect_workspace, security_is_empty};
 use crate::sftp::{
     DownloadedFile, FileRevision, LineEnding, SftpDirectory, TextEncoding, TextFile, UploadedFile,
     copy_entry, create_directory, delete_entry, download_file, list_directory, read_text_file,
-    rename_entry, sanitize_download_name, save_text_file, upload_file,
+    rename_entry, sanitize_download_name, save_text_file, set_permissions, upload_file,
 };
 use crate::system::{SystemInventory, collect_inventory};
 use crate::terminal::{TerminalSession, start_terminal_session};
@@ -658,6 +658,31 @@ impl NativeRuntime {
         new_path: &str,
     ) -> Result<String, RuntimeError> {
         browser_runtime()?.block_on(self.rename_sftp_entry(machine_id, old_path, new_path))
+    }
+
+    pub async fn set_sftp_permissions(
+        &self,
+        machine_id: &str,
+        remote_path: &str,
+        mode: u32,
+    ) -> Result<(), RuntimeError> {
+        let machine = self.machine_for(machine_id).await?;
+        set_permissions(
+            &machine,
+            &self.paths.data_dir.join("known-hosts"),
+            remote_path,
+            mode,
+        )
+        .await
+    }
+
+    pub fn set_sftp_permissions_blocking(
+        &self,
+        machine_id: &str,
+        remote_path: &str,
+        mode: u32,
+    ) -> Result<(), RuntimeError> {
+        browser_runtime()?.block_on(self.set_sftp_permissions(machine_id, remote_path, mode))
     }
 
     pub async fn copy_sftp_entry(

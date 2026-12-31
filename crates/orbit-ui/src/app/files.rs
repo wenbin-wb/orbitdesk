@@ -1240,6 +1240,44 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(super) fn begin_permissions_entry(
+        &mut self,
+        entry: SftpEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(browser) = self.file_browser.as_ref() else {
+            return;
+        };
+        if browser.loading || browser.file_action.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("权限模式，例如 0644"));
+        let initial = entry
+            .permissions
+            .map(|mode| format!("{:04o}", mode & 0o7777))
+            .unwrap_or_else(|| {
+                if entry.is_dir {
+                    "0755".to_owned()
+                } else {
+                    "0644".to_owned()
+                }
+            });
+        input.update(cx, |state, cx| {
+            state.set_value(initial, window, cx);
+            state.focus(window, cx);
+        });
+        if let Some(browser) = self.file_browser.as_mut() {
+            browser.file_action = Some(FileAction::Permissions {
+                entry,
+                input,
+                error: None,
+                busy: false,
+            });
+        }
+        cx.notify();
+    }
+
     pub(super) fn request_delete_entry(&mut self, entry: SftpEntry, cx: &mut Context<Self>) {
         let Some(browser) = self.file_browser.as_ref() else {
             return;
@@ -1273,6 +1311,7 @@ impl OrbitShell {
             match action {
                 FileAction::NewFolder { error, busy, .. }
                 | FileAction::Rename { error, busy, .. }
+                | FileAction::Permissions { error, busy, .. }
                 | FileAction::Delete { error, busy, .. } => {
                     *busy = false;
                     *error = Some(message.to_owned());
@@ -1285,6 +1324,7 @@ impl OrbitShell {
         enum FileOp {
             CreateDir { target: String },
             Rename { old_path: String, target: String },
+            Permissions { path: String, mode: u32 },
             Delete { path: String },
         }
 
@@ -1329,6 +1369,20 @@ impl OrbitShell {
                     None => Err("名称无效：不能为空，且不能包含 / 或 .."),
                 }
             }
+            Some(FileAction::Permissions {
+                entry, input, busy, ..
+            }) => {
+                if *busy {
+                    return;
+                }
+                match parse_permission_mode(&input.read(cx).value()) {
+                    Some(mode) => Ok(FileOp::Permissions {
+                        path: entry.path.clone(),
+                        mode,
+                    }),
+                    None => Err("权限模式无效：请输入 3-4 位八进制数，例如 0644"),
+                }
+            }
             Some(FileAction::Delete { entry, busy, .. }) => {
                 if *busy {
                     return;
@@ -1353,6 +1407,7 @@ impl OrbitShell {
         {
             Some(FileAction::NewFolder { busy, error, .. })
             | Some(FileAction::Rename { busy, error, .. })
+            | Some(FileAction::Permissions { busy, error, .. })
             | Some(FileAction::Delete { busy, error, .. }) => {
                 *busy = true;
                 *error = None;
@@ -1382,6 +1437,15 @@ impl OrbitShell {
                         runtime
                             .rename_sftp_entry_blocking(&task_node, &old_path, &task_target)
                             .map(|_| ())
+                    }),
+                )
+            }
+            FileOp::Permissions { path, mode } => {
+                let task_node = node_id.clone();
+                (
+                    format!("正在将 {path} 的权限改为 {mode:04o}…"),
+                    cx.background_executor().spawn(async move {
+                        runtime.set_sftp_permissions_blocking(&task_node, &path, mode)
                     }),
                 )
             }
@@ -1430,6 +1494,14 @@ impl OrbitShell {
                         Some(FileAction::Rename { input, .. }) => {
                             format!("已重命名为 {}", input.read(cx).value().trim())
                         }
+                        Some(FileAction::Permissions { input, .. }) => {
+                            format!(
+                                "已更新权限为 {}",
+                                parse_permission_mode(&input.read(cx).value())
+                                    .map(|mode| format!("{mode:04o}"))
+                                    .unwrap_or_else(|| input.read(cx).value().trim().to_owned())
+                            )
+                        }
                         Some(FileAction::Delete { entry, .. }) => {
                             format!("已删除 {}", entry.name)
                         }
@@ -1449,6 +1521,7 @@ impl OrbitShell {
                     match browser.file_action.as_mut() {
                         Some(FileAction::NewFolder { error, busy, .. })
                         | Some(FileAction::Rename { error, busy, .. })
+                        | Some(FileAction::Permissions { error, busy, .. })
                         | Some(FileAction::Delete { error, busy, .. }) => {
                             *busy = false;
                             *error = Some(message);
@@ -2441,6 +2514,14 @@ impl OrbitShell {
                 "file-rename-cancel",
                 "重命名",
             ),
+            FileAction::Permissions { entry, .. } => (
+                IconName::ShieldCheck,
+                theme::text_muted(),
+                format!("修改 {} 的权限", entry.name),
+                "file-permissions-confirm",
+                "file-permissions-cancel",
+                "应用",
+            ),
             FileAction::Delete { entry, .. } => (
                 IconName::Trash,
                 theme::danger(),
@@ -2463,6 +2544,7 @@ impl OrbitShell {
         let (busy, error) = match action {
             FileAction::NewFolder { busy, error, .. }
             | FileAction::Rename { busy, error, .. }
+            | FileAction::Permissions { busy, error, .. }
             | FileAction::Delete { busy, error, .. } => (*busy, error.clone()),
         };
         let mut row = h_flex()
@@ -2488,6 +2570,9 @@ impl OrbitShell {
             }
             FileAction::Rename { input, .. } => {
                 row = row.child(Input::new(input).id("file-rename-input").w_full());
+            }
+            FileAction::Permissions { input, .. } => {
+                row = row.child(Input::new(input).id("file-permissions-input").w_full());
             }
             FileAction::Delete { .. } => {
                 row = row.child(div().flex_1());
@@ -2644,6 +2729,15 @@ impl OrbitShell {
                             .font_semibold()
                             .text_color(theme::text_faint())
                             .child("名称"),
+                    )
+                    .child(
+                        div()
+                            .w(px(48.))
+                            .text_center()
+                            .text_size(px(10.))
+                            .font_semibold()
+                            .text_color(theme::text_faint())
+                            .child("权限"),
                     )
                     .child(
                         div()
@@ -2890,6 +2984,21 @@ impl OrbitShell {
             })
             .child(
                 div()
+                    .w(px(48.))
+                    .flex_shrink_0()
+                    .text_center()
+                    .font_family(mono.clone())
+                    .text_size(px(10.))
+                    .text_color(theme::text_faint())
+                    .child(
+                        entry
+                            .permissions
+                            .map(|mode| format!("{:04o}", mode & 0o7777))
+                            .unwrap_or_else(|| "—".to_owned()),
+                    ),
+            )
+            .child(
+                div()
                     .w(px(80.))
                     .flex_shrink_0()
                     .text_right()
@@ -2949,6 +3058,26 @@ impl OrbitShell {
                             .text_size(px(9.5))
                             .text_color(theme::text_faint())
                             .child("剪切"),
+                    ),
+            )
+            .child(
+                Button::new(format!("file-permissions-{}", entry.name))
+                    .ghost()
+                    .h(px(24.))
+                    .px(px(4.))
+                    .rounded(px(4.))
+                    .on_click(cx.listener({
+                        let entry = entry.clone();
+                        move |this, _, window, cx| {
+                            this.begin_permissions_entry(entry.clone(), window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .text_color(theme::text_faint())
+                            .child("权限"),
                     ),
             )
             .child(
@@ -3157,6 +3286,20 @@ pub(super) fn validate_entry_name(name: &str) -> Option<String> {
         return None;
     }
     Some(trimmed.to_owned())
+}
+
+pub(super) fn parse_permission_mode(value: &str) -> Option<u32> {
+    let trimmed = value.trim();
+    if !(3..=4).contains(&trimmed.len())
+        || !trimmed
+            .chars()
+            .all(|character| matches!(character, '0'..='7'))
+    {
+        return None;
+    }
+    u32::from_str_radix(trimmed, 8)
+        .ok()
+        .filter(|mode| *mode <= 0o7777)
 }
 
 pub(super) fn upload_queue_counts(browser: &FileBrowser) -> (usize, usize) {

@@ -16,6 +16,7 @@ pub struct SftpEntry {
     pub is_symlink: bool,
     pub size: u64,
     pub modified_ms: Option<i64>,
+    pub permissions: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +65,7 @@ impl SftpClient {
                 is_symlink: metadata.is_symlink(),
                 size: metadata.len(),
                 modified_ms: file_modified_ms(&metadata),
+                permissions: metadata.permissions.map(|mode| mode & 0o7777),
             });
         }
         entries.sort_by(|left, right| {
@@ -369,6 +371,25 @@ impl SftpClient {
     pub async fn rename(&self, old_path: &str, new_path: &str) -> Result<(), TransportError> {
         self.session
             .rename(old_path, new_path)
+            .await
+            .map_err(sftp_error)
+    }
+
+    pub async fn set_permissions(
+        &self,
+        remote_path: &str,
+        mode: u32,
+    ) -> Result<(), TransportError> {
+        let metadata = self
+            .session
+            .metadata(remote_path)
+            .await
+            .map_err(sftp_error)?;
+        let mut attributes = FileAttributes::empty();
+        attributes.permissions =
+            Some((metadata.permissions.unwrap_or_default() & !0o7777) | (mode & 0o7777));
+        self.session
+            .set_metadata(remote_path, attributes)
             .await
             .map_err(sftp_error)
     }
