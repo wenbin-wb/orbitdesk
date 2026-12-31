@@ -41,6 +41,17 @@ printf 'UNITS_END\n'
 printf 'DOCKER_BEGIN\n'
 docker ps --format '{{.Names}}|{{.Image}}|{{.Status}}' 2>/dev/null | head -n 12
 printf 'DOCKER_END\n'
+printf 'LOG_BEGIN\n'
+if command -v journalctl >/dev/null 2>&1; then
+  journalctl -n 80 --no-pager -o short-iso 2>/dev/null
+elif [ -r /var/log/syslog ]; then
+  tail -n 80 /var/log/syslog 2>/dev/null
+elif [ -r /var/log/messages ]; then
+  tail -n 80 /var/log/messages 2>/dev/null
+elif [ -r /var/log/auth.log ]; then
+  tail -n 80 /var/log/auth.log 2>/dev/null
+fi
+printf '\nLOG_END\n'
 "#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +107,7 @@ pub struct SystemInventory {
     pub processes: Vec<ProcessInfo>,
     pub failed_units: Vec<String>,
     pub containers: Vec<ContainerInfo>,
+    pub recent_logs: Vec<String>,
 }
 
 impl SystemInventory {
@@ -187,6 +199,15 @@ fn parse_inventory(stdout: &str) -> SystemInventory {
         .filter(|line| !line.is_empty())
         .collect();
     inventory.containers = parse_containers(section(stdout, "DOCKER_BEGIN", "DOCKER_END"));
+    inventory.recent_logs = section(stdout, "LOG_BEGIN", "LOG_END")
+        .into_iter()
+        .rev()
+        .take(120)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(redact_sensitive_log_line)
+        .collect();
     inventory
 }
 
@@ -319,6 +340,94 @@ fn parse_routes(lines: Vec<&str>) -> Vec<RouteInfo> {
     routes
 }
 
+fn redact_sensitive_log_line(line: &str) -> String {
+    let trimmed = line.trim_end();
+    if trimmed.to_ascii_lowercase().contains("private key") {
+        return "[REDACTED PRIVATE KEY]".to_owned();
+    }
+    let line = redact_url_credentials(trimmed);
+    const SENSITIVE_KEYS: [&str; 10] = [
+        "password",
+        "passwd",
+        "pwd",
+        "token",
+        "secret",
+        "api_key",
+        "apikey",
+        "access_key",
+        "authorization",
+        "cookie",
+    ];
+    let mut output = Vec::new();
+    let mut redact_next = false;
+    for token in line.split_whitespace() {
+        if redact_next {
+            let lower = token.to_ascii_lowercase();
+            redact_next = lower.trim_matches(|character: char| !character.is_ascii_alphanumeric())
+                == "bearer"
+                || lower.trim_matches(|character: char| !character.is_ascii_alphanumeric())
+                    == "basic";
+            output.push("[REDACTED]".to_owned());
+            continue;
+        }
+        let lower = token.to_ascii_lowercase();
+        let sensitive = SENSITIVE_KEYS.iter().find_map(|key| {
+            let index = lower.find(key)?;
+            let after = index + key.len();
+            let boundary = token[after..].chars().next();
+            if boundary.is_some_and(|character| character.is_ascii_alphanumeric()) {
+                return None;
+            }
+            Some(after)
+        });
+        let Some(after) = sensitive else {
+            output.push(token.to_owned());
+            continue;
+        };
+        let Some(separator) = token[after..].find(['=', ':']) else {
+            output.push(token.to_owned());
+            continue;
+        };
+        let separator = after + separator;
+        let value = token[separator + 1..]
+            .trim_matches(|character: char| {
+                matches!(character, '"' | '\'' | ',' | ';' | '{' | '}' | '[' | ']')
+            })
+            .to_owned();
+        let prefix = &token[..=separator];
+        let redact_following = value.is_empty()
+            || value.eq_ignore_ascii_case("bearer")
+            || value.eq_ignore_ascii_case("basic");
+        if redact_following {
+            output.push(format!("{prefix} [REDACTED]"));
+            redact_next = true;
+        } else {
+            output.push(format!("{prefix}[REDACTED]"));
+        }
+    }
+    output.join(" ")
+}
+
+fn redact_url_credentials(line: &str) -> String {
+    let mut output = line.to_owned();
+    let mut search_from = 0_usize;
+    while let Some(relative) = output[search_from..].find("://") {
+        let start = search_from + relative + 3;
+        let Some(relative_at) = output[start..].find('@') else {
+            break;
+        };
+        let at = start + relative_at;
+        if let Some(relative_colon) = output[start..at].find(':') {
+            let colon = start + relative_colon;
+            output.replace_range(colon + 1..at, "[REDACTED]");
+            search_from = colon + 1 + "[REDACTED]".len() + 1;
+        } else {
+            search_from = at + 1;
+        }
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
@@ -357,7 +466,8 @@ mod tests {
         "ROUTE_BEGIN\ndefault via 10.0.12.1 dev eth0 proto dhcp metric 100\n10.0.12.0/24 dev eth0 proto kernel scope link\nROUTE_END\n",
         "PROC_BEGIN\n 1201 12.5 3.2 nginx\n  842  4.0 1.5 postgres: wal writer\nPROC_END\n",
         "UNITS_BEGIN\nnginx.service loaded failed failed A high performance web server\nUNITS_END\n",
-        "DOCKER_BEGIN\ngateway-proxy|nginx:1.27|Up 18 days\nDOCKER_END\n"
+        "DOCKER_BEGIN\ngateway-proxy|nginx:1.27|Up 18 days\nDOCKER_END\n",
+        "LOG_BEGIN\n2026-12-31T19:00:00Z edge-node app[42]: password=supersecret token=abc Authorization: Bearer xyz\n2026-12-31T19:00:01Z edge-node web[43]: connect https://deploy:topsecret@example.test/app\n2026-12-31T19:00:02Z edge-node systemd[1]: Started nginx.service.\nLOG_END\n"
     );
 
     impl EmbeddedExecServer {
@@ -500,6 +610,7 @@ mod tests {
         assert!(inventory.processes.is_empty());
         assert!(inventory.failed_units.is_empty());
         assert!(inventory.containers.is_empty());
+        assert!(inventory.recent_logs.is_empty());
     }
 
     #[test]
@@ -605,6 +716,15 @@ mod tests {
                 status: "Up 18 days".to_owned(),
             }]
         );
+        assert_eq!(inventory.recent_logs.len(), 3);
+        assert!(!inventory.recent_logs[0].contains("supersecret"));
+        assert!(!inventory.recent_logs[0].contains("abc"));
+        assert!(!inventory.recent_logs[0].contains("xyz"));
+        assert!(inventory.recent_logs[0].contains("password=[REDACTED]"));
+        assert!(inventory.recent_logs[0].contains("token=[REDACTED]"));
+        assert!(!inventory.recent_logs[1].contains("topsecret"));
+        assert!(inventory.recent_logs[1].contains("deploy:[REDACTED]@example.test"));
+        assert!(inventory.recent_logs[2].contains("Started nginx.service"));
     }
 
     #[test]

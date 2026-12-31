@@ -424,6 +424,12 @@ pub(super) fn system_preview_panel() -> AnyElement {
                 status: "Up 18 days".to_owned(),
             },
         ],
+        recent_logs: vec![
+            "2026-12-31T18:58:04Z edge-gateway-01 systemd[1]: Started nginx.service.".to_owned(),
+            "2026-12-31T18:57:51Z edge-gateway-01 sshd[2214]: Accepted publickey for deploy from 10.0.12.8".to_owned(),
+            "2026-12-31T18:57:40Z edge-gateway-01 kernel: [12345.678] eth0: link up".to_owned(),
+            "2026-12-31T18:56:59Z edge-gateway-01 dockerd[814]: Container gateway-proxy healthy".to_owned(),
+        ],
     };
     v_flex()
         .id("system-preview")
@@ -760,6 +766,13 @@ pub(super) fn system_dashboard(inventory: &SystemInventory, fallback_name: &str)
         system_process_rows(&inventory.processes),
     );
 
+    let log_panel = system_panel(
+        IconName::ScrollText,
+        "最近系统日志",
+        theme::text_body(),
+        system_log_rows(&inventory.recent_logs),
+    );
+
     let footer = h_flex()
         .w_full()
         .flex_shrink_0()
@@ -790,6 +803,7 @@ pub(super) fn system_dashboard(inventory: &SystemInventory, fallback_name: &str)
         .child(system_state_row)
         .child(services_row)
         .child(process_panel)
+        .child(log_panel)
         .child(footer)
         .into_any_element()
 }
@@ -972,6 +986,28 @@ fn system_process_rows(processes: &[ProcessInfo]) -> AnyElement {
                         .text_color(theme::text_faint())
                         .child(format!("{}% MEM", process.memory)),
                 )
+                .into_any_element()
+        }))
+        .into_any_element()
+}
+
+fn system_log_rows(logs: &[String]) -> AnyElement {
+    if logs.is_empty() {
+        return system_empty_line("未采集到系统日志（journalctl 与常见日志文件均不可用）");
+    }
+    let start = logs.len().saturating_sub(10);
+    v_flex()
+        .w_full()
+        .gap(px(4.))
+        .children(logs[start..].iter().map(|line| {
+            div()
+                .w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(9.5))
+                .text_color(theme::text_muted())
+                .child(line.clone())
                 .into_any_element()
         }))
         .into_any_element()
