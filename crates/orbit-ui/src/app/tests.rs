@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use super::{
     AuthMethodChoice, FileAction, FileBrowser, FileClipboardMode, LiveTerminal, OrbitShell,
-    TerminalStatus, UploadProgress, UploadTask, UploadTaskStatus, terminal_bytes_for_keystroke,
+    TerminalSelection, TerminalStatus, UploadProgress, UploadTask, UploadTaskStatus,
+    terminal_bytes_for_keystroke,
 };
 use crate::model::{AppSection, BrowserAction};
 use gpui_kit::TestAppContext;
@@ -627,6 +628,8 @@ fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut Tes
                 session: None,
                 status: TerminalStatus::Connected,
                 focus,
+                grid_bounds: Default::default(),
+                selection: None,
             });
             shell.active_terminal = Some(99);
             shell.model.select_section(AppSection::Terminal);
@@ -642,9 +645,37 @@ fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut Tes
         let resized = &view.read(app).terminal_tabs[0].snapshot.size;
         assert_eq!((resized.cols, resized.rows), expected_size);
 
+        let expected_selection = view.update(app, |shell, cx| {
+            let live = shell.terminal_tabs.first_mut().expect("live terminal");
+            let expected = (0..8)
+                .map(|column| {
+                    live.snapshot
+                        .cell(0, column)
+                        .map(|cell| cell.character)
+                        .unwrap_or(' ')
+                })
+                .collect::<String>()
+                .trim_end()
+                .to_owned();
+            live.selection = Some(TerminalSelection {
+                anchor: (0, 0),
+                focus: (0, 7),
+            });
+            shell.copy_terminal_selection(cx);
+            expected
+        });
+        assert_eq!(
+            app.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(expected_selection.as_str())
+        );
+        assert!(view.read(app).model.activity.contains("已复制终端选区"));
+
         window.scroll("terminal-surface", ScrollDelta::Lines(point(0., 3.)), app);
         window.render_frame(app);
         assert_eq!(view.read(app).terminal_tabs[0].snapshot.display_offset, 3);
+        assert!(view.read(app).terminal_tabs[0].selection.is_none());
         assert!(window.try_find("terminal-scroll-bottom").is_some());
 
         window.click("terminal-scroll-bottom", app);

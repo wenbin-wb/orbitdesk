@@ -58,6 +58,8 @@ impl OrbitShell {
             session: None,
             status: TerminalStatus::Connecting,
             focus: focus.clone(),
+            grid_bounds: Default::default(),
+            selection: None,
         });
         self.active_terminal = Some(tab_id);
         window.focus(&focus, cx);
@@ -222,6 +224,7 @@ impl OrbitShell {
             }
         }
         if changed {
+            live.selection = None;
             live.snapshot = live.emulator.snapshot();
         }
         if let Some(message) = activity {
@@ -287,11 +290,20 @@ impl OrbitShell {
         let Some(tab_id) = self.active_terminal else {
             return;
         };
+        let modifiers = event.keystroke.modifiers;
+        let key = event.keystroke.key.to_ascii_lowercase();
+        let copy_shortcut = key == "c"
+            && ((modifiers.platform && !modifiers.control)
+                || (modifiers.control && modifiers.shift));
+        if copy_shortcut {
+            self.copy_terminal_selection(cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let Some(live) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
             return;
         };
-        let modifiers = event.keystroke.modifiers;
-        let key = event.keystroke.key.to_ascii_lowercase();
         if modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform {
             let handled = match key.as_str() {
                 "pageup" => {
@@ -356,6 +368,116 @@ impl OrbitShell {
         }
     }
 
+    pub(super) fn begin_terminal_selection(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_id) = self.active_terminal else {
+            return;
+        };
+        let cell_width = {
+            let mono = cx.theme().mono_font_family.clone();
+            mono_cell_width(mono.as_ref(), 12.5)
+        };
+        let Some(live) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        let Some(bounds) = live.grid_bounds.get() else {
+            return;
+        };
+        let Some(point) = terminal_point_in_bounds(bounds, position, &live.snapshot, cell_width)
+        else {
+            return;
+        };
+        live.selection = Some(TerminalSelection {
+            anchor: point,
+            focus: point,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn update_terminal_selection(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_id) = self.active_terminal else {
+            return;
+        };
+        let cell_width = {
+            let mono = cx.theme().mono_font_family.clone();
+            mono_cell_width(mono.as_ref(), 12.5)
+        };
+        let Some(live) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        if live.selection.is_none() {
+            return;
+        }
+        let Some(bounds) = live.grid_bounds.get() else {
+            return;
+        };
+        let Some(point) = terminal_point_in_bounds(bounds, position, &live.snapshot, cell_width)
+        else {
+            return;
+        };
+        if let Some(selection) = live.selection.as_mut()
+            && selection.focus != point
+        {
+            selection.focus = point;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn terminal_selection_text(&self) -> Option<String> {
+        let tab_id = self.active_terminal?;
+        let live = self.terminal_tabs.iter().find(|tab| tab.id == tab_id)?;
+        let selection = live.selection?;
+        let (start, end) = selection.ordered();
+        let rows = usize::from(live.snapshot.size.rows);
+        let cols = usize::from(live.snapshot.size.cols);
+        if rows == 0 || cols == 0 {
+            return None;
+        }
+        let start_row = start.0.min(rows - 1);
+        let end_row = end.0.min(rows - 1);
+        let mut lines = Vec::with_capacity(end_row.saturating_sub(start_row) + 1);
+        for row in start_row..=end_row {
+            let first_column = if row == start_row {
+                start.1.min(cols - 1)
+            } else {
+                0
+            };
+            let last_column = if row == end_row {
+                end.1.min(cols - 1)
+            } else {
+                cols - 1
+            };
+            let mut line = String::new();
+            for column in first_column..=last_column {
+                line.push(
+                    live.snapshot
+                        .cell(row, column)
+                        .map(normalized_cell_char)
+                        .unwrap_or(' '),
+                );
+            }
+            lines.push(line.trim_end().to_owned());
+        }
+        Some(lines.join("\n"))
+    }
+
+    pub(super) fn copy_terminal_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.terminal_selection_text() else {
+            self.model.activity = "当前没有可复制的终端选区".to_owned();
+            return;
+        };
+        let count = text.chars().count();
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.model.activity = format!("已复制终端选区 · {count} 个字符");
+    }
+
     pub(super) fn handle_terminal_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let Some(tab_id) = self.active_terminal else {
             return;
@@ -393,6 +515,7 @@ impl OrbitShell {
         let before = live.snapshot.display_offset;
         live.emulator.scroll_display(lines);
         live.snapshot = live.emulator.snapshot();
+        live.selection = None;
         if live.snapshot.display_offset == before
             || (live.snapshot.display_offset == 0 && lines < 0)
         {
@@ -430,6 +553,7 @@ impl OrbitShell {
             }
             tab.snapshot = tab.emulator.snapshot();
             tab.scroll_remainder = 0.;
+            tab.selection = None;
             changed = true;
         }
         if changed {
@@ -745,6 +869,8 @@ impl OrbitShell {
     ) -> AnyElement {
         let mono = cx.theme().mono_font_family.clone();
         let reconnect_tab = live.map(|tab| tab.id);
+        let grid_bounds = live.map(|tab| tab.grid_bounds.clone());
+        let selection = live.and_then(|tab| tab.selection);
         let lines = terminal_lines(snapshot, &mono);
         let cols = usize::from(snapshot.size.cols);
         let rows = usize::from(snapshot.size.rows);
@@ -841,9 +967,21 @@ impl OrbitShell {
                 }))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |_this, _, window, cx| {
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         window.focus(&focus, cx);
+                        this.begin_terminal_selection(event.position, cx);
                         cx.notify();
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    if event.dragging() {
+                        this.update_terminal_selection(event.position, cx);
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                        this.update_terminal_selection(event.position, cx);
                     }),
                 )
         } else {
@@ -937,7 +1075,24 @@ impl OrbitShell {
                             .flex()
                             .flex_col()
                             .gap(px(1.))
+                            .when_some(grid_bounds, |this, slot| {
+                                this.child(
+                                    gpui::canvas(
+                                        move |bounds, _, _| slot.set(Some(bounds)),
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                            })
                             .children(lines)
+                            .when_some(selection, |this, selection| {
+                                this.children(terminal_selection_overlays(
+                                    selection,
+                                    snapshot,
+                                    cell_width,
+                                ))
+                            })
                             .when(show_cursor, |this| {
                                 this.child(
                                     div()
@@ -1154,6 +1309,7 @@ pub(super) fn new_terminal_emulator(
 }
 
 pub(super) fn snap_terminal_to_bottom(live: &mut LiveTerminal) {
+    live.selection = None;
     if live.snapshot.display_offset == 0 {
         return;
     }
@@ -1228,6 +1384,66 @@ pub(super) fn terminal_bytes_for_keystroke(
         return Some(text.as_bytes().to_vec());
     }
     None
+}
+
+fn terminal_point_in_bounds(
+    bounds: Bounds<Pixels>,
+    position: Point<Pixels>,
+    snapshot: &TerminalSnapshot,
+    cell_width: f32,
+) -> Option<(usize, usize)> {
+    let columns = usize::from(snapshot.size.cols);
+    let rows = usize::from(snapshot.size.rows);
+    if columns == 0 || rows == 0 || cell_width <= 0. || bounds.size.width <= px(0.) {
+        return None;
+    }
+    let x = (position.x - bounds.origin.x).as_f32();
+    let y = (position.y - bounds.origin.y).as_f32();
+    if x < 0. || y < 0. || x >= bounds.size.width.as_f32() || y >= bounds.size.height.as_f32() {
+        return None;
+    }
+    let row = ((y / TERMINAL_ROW_HEIGHT).floor() as usize).min(rows - 1);
+    let column = ((x / cell_width).floor() as usize).min(columns - 1);
+    Some((row, column))
+}
+
+fn terminal_selection_overlays(
+    selection: TerminalSelection,
+    snapshot: &TerminalSnapshot,
+    cell_width: f32,
+) -> Vec<AnyElement> {
+    let rows = usize::from(snapshot.size.rows);
+    let columns = usize::from(snapshot.size.cols);
+    if rows == 0 || columns == 0 {
+        return Vec::new();
+    }
+    let (start, end) = selection.ordered();
+    let start_row = start.0.min(rows - 1);
+    let end_row = end.0.min(rows - 1);
+    (start_row..=end_row)
+        .map(|row| {
+            let first = if row == start_row {
+                start.1.min(columns - 1)
+            } else {
+                0
+            };
+            let last = if row == end_row {
+                end.1.min(columns - 1)
+            } else {
+                columns - 1
+            };
+            let width = (last.saturating_sub(first) + 1) as f32 * cell_width;
+            div()
+                .absolute()
+                .left(px(first as f32 * cell_width))
+                .top(px(row as f32 * TERMINAL_ROW_HEIGHT))
+                .w(px(width))
+                .h(px(20.))
+                .rounded(px(2.))
+                .bg(theme::accent().opacity(0.18))
+                .into_any_element()
+        })
+        .collect()
 }
 
 pub(super) fn terminal_lines(snapshot: &TerminalSnapshot, mono: &SharedString) -> Vec<AnyElement> {

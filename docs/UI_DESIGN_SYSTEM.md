@@ -85,12 +85,13 @@
 - 状态覆盖层：`Connecting`（琥珀）、`Closed`（灰）、`Failed`（红）在终端内居中显示图标、标题、详情与 `重新连接`（`reconnect-terminal`）；`Connected` 时仅显示终端内容与光标。
 - 渲染：ANSI 颜色 + 按列重建等宽网格（`mono_cell_width`），可打印字符、Enter/Backspace/Tab/Shift-Tab/Esc/Delete/Insert、方向键（application cursor）、Home/End/PgUp/PgDn、Ctrl 组合键、Alt 元键、`Cmd+V` / `Ctrl+Shift+V` 粘贴与 bracketed paste。
 - 滚动回看：鼠标滚轮或 Shift+PageUp / Shift+PageDown / Shift+Home / Shift+End 在 10k 回滚缓冲中浏览（备用屏幕内不滚动历史）；回看时底部显示「回看 · 距最新 N 行」与 `terminal-scroll-bottom`「回到最新」，输入或粘贴自动回到底部。
+- 鼠标选区：在终端网格拖拽选择连续字符，支持跨行半透明高亮；`⌘C`（macOS）或 `Ctrl+Shift+C` 复制选区到剪贴板，状态栏提示字符数。新输出、回滚、缩放或粘贴会自动清理旧选区。
 - 尺寸同步：窗口大小变化时按终端区域重新计算行列，并同步调整本地 emulator 与远端 PTY 尺寸。
 - 无数据目录的预览模式显示静态演示终端（带光标与演示标签）。
 
 ### 文件工作台（SFTP）
 
-- 顶部工具条：`file-up`（上级目录）、`files-refresh`（刷新）、`files-upload`（上传本地文件）、`files-new-folder`（新建文件夹）、只读路径栏（等宽路径）、当前节点上下文、`返回主机`。
+- 顶部工具条：`file-up`（上级目录）、`files-refresh`（刷新）、`files-upload`（上传本地文件）、`files-upload-folder`（递归上传文件夹）、`files-new-folder`（新建文件夹）、只读路径栏（等宽路径）、当前节点上下文、`返回主机`。
 - 真实工作区：进入文件页时对选中在线节点打开 SFTP 会话读取当前目录；`start-files-browser` 就绪页、加载态、失败态（`files-retry`）与空目录提示齐全。
 - 文件列表：34px 行高，按目录优先、名称不区分大小写排序；目录/归档/图片/代码/文本使用对应 Lucide 图标，右侧显示大小与 UTC 修改时间（`MM-DD HH:MM`）。
 - 交互：点击目录进入并支持返回上级；点击文件下载到 `<data_dir>/downloads/<node_id>/<安全文件名>`（文件名清洗防路径穿越），完成后通过系统默认应用打开（macOS `open` / Windows `start` / Linux `xdg-open`），底部状态条展示下载进度文案与结果/错误。

@@ -1,7 +1,9 @@
 extern crate gpui_kit as gpui;
 
+use std::cell::Cell;
 use std::env;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -244,6 +246,24 @@ struct LiveTerminal {
     session: Option<TerminalSession>,
     status: TerminalStatus,
     focus: FocusHandle,
+    grid_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    selection: Option<TerminalSelection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TerminalSelection {
+    anchor: (usize, usize),
+    focus: (usize, usize),
+}
+
+impl TerminalSelection {
+    fn ordered(self) -> ((usize, usize), (usize, usize)) {
+        if self.anchor <= self.focus {
+            (self.anchor, self.focus)
+        } else {
+            (self.focus, self.anchor)
+        }
+    }
 }
 
 type HostEntry<'a> = (usize, &'a NodeSummary);
