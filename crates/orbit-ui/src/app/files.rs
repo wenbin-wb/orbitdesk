@@ -2130,7 +2130,7 @@ impl OrbitShell {
             .when_some(panel, |this, panel| {
                 this.child(
                     v_flex()
-                        .w(px(380.))
+                        .w(px(344.))
                         .h_full()
                         .flex_shrink_0()
                         .min_h(px(0.))
@@ -2176,7 +2176,7 @@ impl OrbitShell {
             )
             .child(
                 div()
-                    .max_w(px(430.))
+                    .max_w(px(520.))
                     .text_center()
                     .text_size(px(12.))
                     .text_color(theme::text_faint())
