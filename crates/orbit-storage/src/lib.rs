@@ -501,6 +501,7 @@ pub fn restore_backup_to(
             options.mode(0o600);
         }
         let mut output = options.open(&temporary)?;
+        restrict_file_permissions(&temporary)?;
         std::io::copy(&mut source, &mut output)?;
         output.sync_all()?;
         if path_exists(&destination)? {
@@ -715,14 +716,99 @@ fn sibling_temporary_path(target: &Path, label: &str) -> Result<PathBuf, Storage
 }
 
 fn restrict_file_permissions(path: &Path) -> Result<(), StorageError> {
+    restrict_private_path(path, false).map_err(StorageError::Io)?;
+    Ok(())
+}
+
+/// Permission hardening for private files and directories.
+///
+/// Unix uses `0600` for files and `0700` for directories. Windows resets the
+/// DACL, removes inherited entries, and grants full control only to the
+/// current user's SID, SYSTEM, and Administrators through `icacls`.
+pub fn restrict_private_path(path: &Path, directory: bool) -> Result<(), std::io::Error> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        let mode = if directory { 0o700 } else { 0o600 };
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
     }
-    #[cfg(not(unix))]
-    let _ = path;
+    #[cfg(windows)]
+    {
+        use std::process::Command;
+        use std::sync::OnceLock;
+
+        static CURRENT_USER_SID: OnceLock<Result<String, String>> = OnceLock::new();
+
+        fn run_icacls(
+            command: &mut Command,
+            path: &Path,
+            step: &str,
+        ) -> Result<(), std::io::Error> {
+            let output = command.output()?;
+            if output.status.success() {
+                return Ok(());
+            }
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let detail = if stderr.trim().is_empty() {
+                stdout.trim()
+            } else {
+                stderr.trim()
+            };
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("icacls failed to {step} for {}: {detail}", path.display()),
+            ))
+        }
+
+        let user_sid = CURRENT_USER_SID.get_or_init(|| {
+            let output = Command::new("whoami")
+                .args(["/user", "/fo", "csv", "/nh"])
+                .output()
+                .map_err(|error| format!("failed to resolve current Windows user SID: {error}"))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "whoami failed to resolve current Windows user SID: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ));
+            }
+            parse_windows_user_sid(&String::from_utf8_lossy(&output.stdout))
+                .ok_or_else(|| "whoami returned no valid Windows user SID".to_owned())
+        });
+        let user_sid = user_sid.as_ref().map_err(|message| {
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, message.clone())
+        })?;
+
+        let suffix = if directory { ":(OI)(CI)F" } else { ":F" };
+        let mut reset = Command::new("icacls");
+        reset.arg(path).arg("/reset");
+        run_icacls(&mut reset, path, "reset DACL")?;
+
+        let mut grant = Command::new("icacls");
+        grant.arg(path).arg("/inheritance:r");
+        let user_principal = format!("*{user_sid}");
+        for principal in [user_principal.as_str(), "*S-1-5-18", "*S-1-5-32-544"] {
+            grant.arg("/grant:r").arg(format!("{principal}{suffix}"));
+        }
+        run_icacls(&mut grant, path, "restrict DACL")?;
+    }
+    #[cfg(not(any(unix, windows)))]
+    let _ = (path, directory);
     Ok(())
+}
+
+#[cfg(any(test, windows))]
+fn parse_windows_user_sid(output: &str) -> Option<String> {
+    output.lines().rev().find_map(|line| {
+        let (_, sid) = line.trim().rsplit_once(',')?;
+        let sid = sid.trim().trim_matches('"');
+        let components = sid.strip_prefix("S-1-")?;
+        let valid = !components.is_empty()
+            && components.split('-').all(|component| {
+                !component.is_empty() && component.bytes().all(|byte| byte.is_ascii_digit())
+            });
+        valid.then(|| sid.to_owned())
+    })
 }
 
 fn parse_password_hash_section(value: &Value) -> Result<Option<String>, StorageError> {
@@ -760,5 +846,48 @@ fn parse_vault_section(value: &Value) -> Result<Option<VaultEnvelope>, StorageEr
             section: "vault".to_owned(),
             reason: "vault must be an object or null".to_owned(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod private_path_tests {
+    use super::*;
+
+    #[test]
+    fn parses_current_user_sid_from_whoami_csv() {
+        let output = "\"WORKSTATION\\alice\",\"S-1-5-21-1234567890-123456789-123456789-1001\"\r\n";
+        assert_eq!(
+            parse_windows_user_sid(output).as_deref(),
+            Some("S-1-5-21-1234567890-123456789-123456789-1001")
+        );
+        assert!(parse_windows_user_sid("\"WORKSTATION\\alice\",\"not-a-sid\"").is_none());
+        assert!(parse_windows_user_sid("").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restricts_private_files_and_directories() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file = temp.path().join("secret");
+        fs::write(&file, b"secret").expect("write");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("chmod");
+        restrict_private_path(&file, false).expect("restrict file");
+        assert_eq!(
+            fs::metadata(&file).expect("metadata").permissions().mode() & 0o777,
+            0o600
+        );
+
+        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o755)).expect("chmod");
+        restrict_private_path(temp.path(), true).expect("restrict directory");
+        assert_eq!(
+            fs::metadata(temp.path())
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
     }
 }

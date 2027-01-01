@@ -376,6 +376,7 @@ pub fn read_key_file(path: &Path) -> Result<Option<DataKey>, VaultError> {
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(VaultError::UnsafeKeyFile(path.to_path_buf()));
     }
+    crate::restrict_private_path(path, false)?;
     let mut bytes = fs::read(path)?;
     let result = if bytes.len() != DATA_KEY_LENGTH {
         Err(VaultError::InvalidKeyFileLength {
@@ -410,6 +411,7 @@ pub fn write_key_file_atomic(path: &Path, key: &DataKey) -> Result<(), VaultErro
             options.mode(0o600);
         }
         let mut file = options.open(&temporary)?;
+        crate::restrict_private_path(&temporary, false)?;
         file.write_all(key.as_bytes())?;
         file.sync_all()?;
         drop(file);
@@ -482,6 +484,7 @@ fn create_key_file_exclusive(path: &Path, key: &DataKey) -> Result<bool, VaultEr
             options.mode(0o600);
         }
         let mut file = options.open(&temporary)?;
+        crate::restrict_private_path(&temporary, false)?;
         file.write_all(key.as_bytes())?;
         file.sync_all()?;
         drop(file);

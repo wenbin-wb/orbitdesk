@@ -1496,12 +1496,8 @@ fn ensure_private_data_dir(path: &Path) -> Result<(), RuntimeError> {
             "data directory path is not a directory",
         ));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .map_err(|error| RuntimeError::io("restrict data directory", path, error))?;
-    }
+    orbit_storage::restrict_private_path(path, true)
+        .map_err(|error| RuntimeError::io("restrict data directory", path, error))?;
     Ok(())
 }
 
@@ -1735,6 +1731,8 @@ fn write_new_private(path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
         let mut file = options
             .open(&temporary)
             .map_err(|error| RuntimeError::io("创建临时文件", &temporary, error))?;
+        orbit_storage::restrict_private_path(&temporary, false)
+            .map_err(|error| RuntimeError::io("限制备份文件权限", &temporary, error))?;
         file.write_all(bytes)
             .map_err(|error| RuntimeError::io("写入临时文件", &temporary, error))?;
         file.sync_all()
@@ -1758,12 +1756,8 @@ fn ensure_private_directory(path: &Path) -> Result<(), RuntimeError> {
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(RuntimeError::invalid_path(path, "不是普通目录"));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .map_err(|error| RuntimeError::io("限制恢复目录权限", path, error))?;
-    }
+    orbit_storage::restrict_private_path(path, true)
+        .map_err(|error| RuntimeError::io("限制恢复目录权限", path, error))?;
     Ok(())
 }
 
