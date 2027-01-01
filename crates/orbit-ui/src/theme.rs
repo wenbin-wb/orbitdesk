@@ -16,10 +16,6 @@ pub fn canvas() -> Hsla {
     hex(0x11151BFF)
 }
 
-pub fn canvas_top() -> Hsla {
-    hex(0x11151BFF)
-}
-
 pub fn sidebar() -> Hsla {
     hex(0x181C23FF)
 }

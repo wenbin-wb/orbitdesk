@@ -1185,18 +1185,14 @@ impl OrbitShell {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme::hex(0x040A12D9))
+            .bg(theme::hex(0x05080CD8))
             .child(
                 v_flex()
                     .w(px(500.))
-                    .rounded(px(16.))
+                    .rounded(px(12.))
                     .border_1()
-                    .border_color(theme::hairline_strong())
-                    .bg(theme::gradient(
-                        160.,
-                        theme::surface_raised(),
-                        theme::surface(),
-                    ))
+                    .border_color(theme::window_stroke())
+                    .bg(theme::surface())
                     .overflow_hidden()
                     .child(
                         v_flex()

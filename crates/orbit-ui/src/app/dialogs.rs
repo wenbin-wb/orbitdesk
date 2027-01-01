@@ -499,40 +499,36 @@ impl OrbitShell {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme::hex(0x040A12D9))
+            .bg(theme::hex(0x05080CD8))
             .child(
                 v_flex()
                     .w(px(640.))
                     .max_h(px(748.))
                     .overflow_hidden()
-                    .rounded(px(18.))
+                    .rounded(px(12.))
                     .border_1()
-                    .border_color(theme::hairline_strong())
-                    .bg(theme::gradient(
-                        160.,
-                        theme::surface_raised(),
-                        theme::surface(),
-                    ))
+                    .border_color(theme::window_stroke())
+                    .bg(theme::surface())
                     .child(
                         h_flex()
                             .flex_shrink_0()
                             .items_center()
-                            .gap(px(11.))
+                            .gap(px(10.))
                             .px(px(18.))
-                            .py(px(16.))
+                            .py(px(14.))
                             .border_b_1()
                             .border_color(theme::hairline_soft())
                             .child(
                                 div()
                                     .size(px(34.))
                                     .flex_shrink_0()
-                                    .rounded(px(10.))
+                                    .rounded(px(9.))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .bg(theme::accent().opacity(0.12))
+                                    .bg(theme::surface_raised())
                                     .border_1()
-                                    .border_color(theme::accent().opacity(0.22))
+                                    .border_color(theme::hairline())
                                     .child(theme::icon(
                                         if is_edit {
                                             IconName::Pencil
@@ -540,7 +536,7 @@ impl OrbitShell {
                                             IconName::UserPlus
                                         },
                                         16.,
-                                        theme::accent(),
+                                        theme::text_body(),
                                     )),
                             )
                             .child(
@@ -557,7 +553,7 @@ impl OrbitShell {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(px(11.5))
                                             .text_color(theme::text_muted())
                                             .child(subtitle),
                                     ),
@@ -790,15 +786,15 @@ impl OrbitShell {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme::hex(0x040A12D9))
+            .bg(theme::hex(0x05080CD8))
             .child(
                 v_flex()
                     .w(px(440.))
                     .overflow_hidden()
-                    .rounded(px(16.))
+                    .rounded(px(12.))
                     .border_1()
-                    .border_color(theme::hairline_strong())
-                    .bg(theme::gradient(160., theme::surface_raised(), theme::surface()))
+                    .border_color(theme::window_stroke())
+                    .bg(theme::surface())
                     .child(
                         v_flex()
                             .p(px(20.))

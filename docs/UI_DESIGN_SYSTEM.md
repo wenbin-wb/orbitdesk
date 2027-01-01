@@ -7,10 +7,10 @@
 ## 1. 设计原则
 
 1. **工作台而非展示页**：界面优先呈现可操作的数据（主机、会话、文件、监控），避免大标题、大色块与装饰性统计卡抢占空间。
-2. **中性层级**：窗口壳、主工作区、面板、悬停/选中态用四级中性灰区分；色彩留给状态、分组和极少数主操作。
-3. **近白主操作**：主要按钮使用近白底 + 深色文字（`primary` / `primary_ink`），青色只用于品牌标、选中指示、焦点环和终端光标。
-4. **分组即颜色**：主机按分组着色——每行带分组色浅底、左侧色条和同色系图标；分组筛选芯片复用同一套颜色，状态一眼可辨。
-5. **单屏主任务**：1320×840 默认窗口下，主机列表、详情面板与连接链路无需滚动即可完整展示；更多内容才进入滚动区。
+2. **中性层级**：窗口壳、主工作区、面板、悬停/选中态用四级中性灰区分；色彩留给状态、分组与监控指标。
+3. **近白主操作**：主要按钮与活动项使用近白前景（`primary` / `primary_ink`），青、绿、琥珀、紫色只用于品牌标、分组、状态与指标。
+4. **分组即颜色**：主机按分组着色——每行带分组色浅底、左侧色条和同色系圆形图标；分组筛选标签复用同一套颜色。
+5. **单屏主任务**：1440×900 默认窗口下，主机列表、会话面板与监控面板无需滚动即可完整展示；更多内容才进入滚动区。
 6. **原生渲染**：全部界面由 GPUI 原生绘制，无 WebView、HTML、CSS 或 JS 运行时。
 
 ## 2. 色彩令牌
@@ -19,33 +19,36 @@
 
 | 语义 | 值 | 用途 |
 | --- | --- | --- |
-| `sidebar` / `topbar` | `#181C23` | 窗口壳：侧栏、沉浸式标题栏、状态栏、终端标签栏 |
-| `canvas` / `canvas_top` | `#11151B` / `#131820` | 主工作区底色 |
-| `surface` / `surface_raised` | `#1A1F27` / `#1F242D` | 面板、输入框、次级按钮 |
-| `surface_hover` / `surface_inset` | `#262C36` / `#0E1218` | 悬停/选中行、内嵌槽位 |
-| `hairline` / `hairline_soft` / `hairline_strong` | `#2B323D` / `#222831` / `#3A4452` | 分隔线与描边 |
-| `text_strong` / `text_body` | `#ECEFF5` / `#CFD6E1` | 标题、正文 |
-| `text_muted` / `text_faint` | `#9AA5B4` / `#6E7887` | 次级信息、说明文字 |
-| `primary` / `primary_hover` / `primary_ink` | `#E4E9F1` / `#F5F7FA` / `#11151B` | 主按钮与重点操作 |
-| `accent` / `accent_bright` | `#5CD8E8` / `#8BEAF4` | 品牌标、选中指示、焦点环、终端光标 |
+| `shell` / `sidebar` / `topbar` | `#181C23` | 窗口壳：侧栏与 40px 沉浸式标题栏 |
+| `canvas` | `#11151B` | 圆角工作区面板底色 |
+| `surface` / `surface_raised` | `#1F242D` / `#252B35` | 面板、输入框、悬停行、筛选标签 |
+| `surface_hover` / `surface_inset` | `#3C4657` / `#0B0E13` | 活动导航项、选中态底色、终端底 |
+| `window_stroke` / `hairline` / `hairline_soft` | `#434E5F` / `#333C4A` / `#262E3A` | 面板描边、分隔线、柔和分隔线 |
+| `text_strong` / `text_body` | `#E2E7EE` / `#D5DCE6` | 标题、正文 |
+| `text_muted` / `text_faint` | `#9EA8B6` / `#717C8C` | 次级信息、说明文字 |
+| `primary` / `primary_hover` / `primary_active` / `primary_ink` | `#E2E7EE` / `#FFFFFF` / `#CFD6E1` / `#11151B` | 主按钮与重点操作 |
+| `accent` / `accent_bright` / `accent_ink` | `#E2E7EE` / `#FFFFFF` / `#11151B` | 中性强调色、焦点与终端光标 |
 | `success` / `warning` / `danger` | `#62CE88` / `#E8C048` / `#F07878` | 在线、需关注、离线与错误 |
+| `blue` / `violet` | `#6EA0F0` / `#B08CF0` | 监控指标与次要强调 |
+| `tab_hover` / `tab_active` / `tab_close_hot` | `#282F3A` / `#3B4657` / `#475365` | 标题栏会话标签 |
 | `group_color(n)` | `#5AA7E8` `#A896FF` `#62CE88` `#E8C048` `#E886C0` `#5CD8E8` | 主机分组色带（循环取色） |
-| `terminal_bg` / `terminal_chrome` | `#0B0E13` / `#181C23` | 终端内容区与窗框 |
+| `terminal_bg` | `#0B0E13` | 终端内容区与面板底 |
 
-渐变只用于登录/错误页背景与品牌标；工作区面板一律使用纯色 + 细描边。
+界面不使用渐变装饰；工作区面板、卡片与对话框一律使用纯色 + 细描边。
 
 ## 3. 字体与排版
 
 - **界面字体**：GPUI Kit 系统 UI 字体（macOS 为 SF Pro + PingFang SC 回退）。
 - **等宽字体**：`Theme::mono_font_family`（macOS 为 Menlo），用于地址、延迟、指纹、终端与路径。
-- **字号**：页面内容标题 24px semibold；面板标题 13px semibold；主机名 12.5px semibold；正文 12px；字段标签/说明 10–11px；终端 12.5px。
-- **密度**：默认窗口 1320×840；标题栏 42px；侧栏 208px；主机行 48px；分组头 26px；详情面板 336px；终端标签条 30px。
+- **字号**：页面/面板标题 14–18px semibold；主机名 15px semibold；导航 13px；正文 12–13px；字段标签/说明 10.5–11.5px；终端 12.5px。
+- **密度**：默认窗口 1440×900；标题栏 40px；侧栏 196px；工作区面板圆角 10px；主机行 64px；分组头 30px；文件面板 380px；监控面板 340px。
 
 ## 4. 形状与层级
 
-- 圆角：面板/浮层 12–18px；主机行 8px；按钮 7–8px；标签 4–6px。
-- 主机行：`分组色 7.5%` 底色，选中 `16%` 底色 + `45%` 描边，行首 2.5×22px 圆角色条；悬停提升到 `13%`。
-- 分组头：折叠箭头 + 分组色圆点 + 分组名 + 数量，32px 行高以内的静默层级。
+- 圆角：对话框/浮层 12px；工作区面板 10px；卡片与主机行 10px；按钮与输入框 8–10px；标签 6px。
+- 主机行：分组色 11% 底色，选中 36% 底色，整高 3px 左侧色条；悬停提升到 18% / 40%。
+- 分组头：折叠箭头 + 分组名 + 括号数量，30px 行高的静默层级。
+- 面板：`surface` 底 + `hairline_soft` 1px 描边 + 10px 圆角，不投影。
 - 焦点：输入控件与终端表面使用 `accent` 焦点环；不可用控件降低对比度且不绑定点击回调。
 
 ## 5. 品牌与图标
@@ -56,32 +59,38 @@
 
 ## 6. 窗口壳与页面结构
 
-### 沉浸式标题栏（42px）
+### 沉浸式标题栏（40px）
 
 - 使用 GPUI Kit `TitleBar`：窗口使用 `TitleBar::window_options()`（`appears_transparent: true` + `app_owns_titlebar_drag: true`），系统标题栏隐藏，红绿黄三色灯并入应用顶栏（`traffic_light_position = (16, 15)`）。
-- 顶栏左侧为当前面包屑（`工作台 > 页面`），右侧为工作区状态胶囊与刷新；空白区域可拖拽窗口，双击按系统习惯缩放/最大化。
-- 顶栏右侧提供「命令」按钮（`open-command-palette`，快捷键提示 `⌘K` / `Ctrl K`），用于打开命令面板。
-- 锁定页与启动错误页同样渲染一条 42px 的空标题栏，保证三色灯与拖拽可用。
+- 左侧为侧栏折叠按钮（`toggle-sidebar`）。会话页显示当前节点会话标签（图标、节点名、状态点、关闭 `close-session-tab`），主页在折叠按钮后显示 `+`（`topbar-new-node`）。
+- 右侧为命令面板（`open-command-palette`）、端口转发（`topbar-forwards`）、备份（`topbar-backup`）与刷新（`refresh-workspace`）图标按钮；空白区域可拖拽窗口，双击按系统习惯缩放/最大化。
+- 锁定页与启动错误页同样渲染一条 40px 的空标题栏，保证三色灯与拖拽可用。
 
-### 侧栏（208px）
+### 侧栏（196px）
 
-- 顶部品牌区：`brand_tile` + `OrbitDesk` 字标 + `星轨工作台` 副标。
-- 导航：机群总览（带节点计数）、原生终端、文件工作台、系统中心、AI 助手；选中态为 `surface_hover` 圆角底 + 高亮文字与图标。
-- 节点区：紧凑 30px 行（状态光点、名称、延迟），供任意页面快速切换当前节点。
-- 底部工作区状态：解锁状态 + 数据目录/SQLite 提示。
+- 顶部品牌区：`brand_tile(28)` + `OrbitDesk` 20px semibold 字标。
+- 导航（36px 行、圆角 8、16px 图标）：主机、终端、文件、监控、AI 助手；分隔线下列出端口转发（`sidebar-forwards`）与备份恢复（`sidebar-backup`）。
+- 底部动作：命令面板（`sidebar-command-palette`）与刷新工作区（`sidebar-refresh`）。
+- 选中态为 `surface_hover` 圆角底 + 近白文字与图标；未选中为 `text_muted`；悬停 `surface_raised`。
+- 侧栏不重复节点列表：节点切换与分组筛选集中在主机页。
+
+### 工作区面板
+
+- 侧栏右侧是圆角 10px 的工作区面板：`canvas` 底色 + `window_stroke` 1px 描边，右侧与底部各留 8px 窗口壳边距。
+- 会话类页面（终端/文件/监控/AI）的右上角固定 44px 图标栏：文件、终端、监控、AI 与底部返回主机（`back-to-fleet`）。
 
 ### 主机页（机群总览）
 
-- **工具条**：搜索框（`node-search`，实时过滤名称/地址/用户/分组/系统/区域）、`连接` 按钮（`quick-connect`，为选中在线节点打开终端标签）、`新建主机` 主按钮（`new-node`）。
-- **筛选条**：`全部 N` + 按分组着色的分组芯片（`filter-group-0…`，各自计数），右侧显示 `在线 · 需关注 · 平均延迟` 紧凑统计。
-- **主机列表**：按分组聚合；分组头 26px；主机行 48px（分组色条、分组色图标块、名称+等宽 endpoint、系统/区域标签、延迟、状态点+文字、右侧箭头）。点击行选中并更新详情面板。
-- **详情面板**：336px 扁平 `surface` 面板——节点标识与复制地址、分组/系统标签、近白主 CTA「打开服务器内网」、打开终端/标记离线（真实工作区为检测连接）、连接链路（本机浏览器 → SSH 隧道 → 服务器内网）、主机信任（TOFU 探测与固定），以及编辑/删除图标。
+- **工具条**：搜索框（`node-search`，实时过滤名称/地址/用户/分组/系统/区域）、`连接` 按钮（`quick-connect`，为选中在线节点打开终端标签）；右侧 `导入`（`import-backup`，恢复加密备份）与 `新建主机` 主按钮（`new-node`）。
+- **筛选条**：`全部 N` 胶囊 + 分组标签（`filter-group-0…`，各自计数），右侧显示 `在线 · 需关注 · 平均延迟` 紧凑统计。
+- **主机列表**：按分组聚合；分组头 30px；主机行 64px（勾选框、40px 分组色圆形图标、名称+用户名、地址、系统/区域标签、状态点+文字）。点击行选中；首行默认选中。
+- **选中操作条**：底部 58px 紧凑操作条——打开终端（`open-terminal`，近白主按钮）、服务器内网（`open-intranet`）、主机密钥（`probe-host-key`，探测后展开 `trust-host-key` / `cancel-host-key` 与指纹确认条）、标记离线/检测连接（`toggle-status`）、编辑（`edit-node`）与删除（`delete-node`）。
 
 ### 原生终端（多标签工作区）
 
-- 顶部 30px 标签条：每个会话为带状态点的标签（`terminal-tab-{node_id}`，可点击切换、内嵌关闭按钮 `terminal-tab-close-{node_id}`）、`+` 新建标签（`new-terminal-tab`，为当前选中在线节点开会话）、`关闭标签` 与 `返回主机`。
+- 会话标签位于窗口标题栏；当同时存在多个节点会话时，终端内容顶部显示 34px 紧凑标签条（`terminal-tab-{node_id}` 可切换、内嵌关闭 `terminal-tab-close-{node_id}`、`+` 新建 `new-terminal-tab`）。
 - 同一节点只保留一个标签：再次连接会聚焦已有会话；已结束/失败的标签在原位重连。
-- 终端窗框：36px 标签栏（状态点、节点名、SSH 徽标、尺寸）+ 终端表面（`terminal-surface`）+ 28px 状态栏（endpoint、状态点、状态文本）。
+- 终端面板铺满圆角工作区：34px 头部（状态点、节点名、等宽 endpoint、SSH 徽标；右侧 `terminal-search-open` 查找、`close-terminal-session` 关闭与行列数）+ 终端表面（`terminal-surface`）+ 26px 状态条（endpoint、状态点、状态文本、回看提示）。
 - 状态覆盖层：`Connecting`（琥珀）、`Closed`（灰）、`Failed`（红）在终端内居中显示图标、标题、详情与 `重新连接`（`reconnect-terminal`）；`Connected` 时仅显示终端内容与光标。
 - 渲染：ANSI 颜色 + 按列重建等宽网格（`mono_cell_width`），可打印字符、Enter/Backspace/Tab/Shift-Tab/Esc/Delete/Insert、方向键（application cursor）、Home/End/PgUp/PgDn、Ctrl 组合键、Alt 元键、`Cmd+V` / `Ctrl+Shift+V` 粘贴与 bracketed paste。
 - 滚动回看：鼠标滚轮或 Shift+PageUp / Shift+PageDown / Shift+Home / Shift+End 在 10k 回滚缓冲中浏览（备用屏幕内不滚动历史）；回看时底部显示「回看 · 距最新 N 行」与 `terminal-scroll-bottom`「回到最新」，输入或粘贴自动回到底部。
@@ -92,9 +101,10 @@
 
 ### 文件工作台（SFTP）
 
-- 顶部工具条：`file-up`（上级目录）、`files-refresh`（刷新）、`files-sort`（目录优先，名称/大小/时间循环排序）、`files-upload`（上传本地文件）、`files-upload-folder`（递归上传文件夹）、`files-new-folder`（新建文件夹）、只读路径栏（等宽路径）、当前节点上下文、`返回主机`。
+- 两栏工作区：左侧 380px 文件面板（`file-list` 文件列表），右侧为编辑/预览区；最右为 44px 图标栏。编辑文本文件时文件面板保持可见，右侧切换为编辑器或十六进制查看器。
+- 文件面板头部：`文件` 标题 + 图标按钮 `files-upload`（上传本地文件）、`files-upload-folder`（递归上传文件夹）、`files-new-folder`（新建文件夹）与 `files-sort`（目录优先，名称/大小/时间循环排序，当前排序名显示在末尾）；其下为 36px 导航行：`file-up`（上级目录）、当前路径、`files-bookmark-toggle`（收藏当前目录）。
 - 真实工作区：进入文件页时对选中在线节点打开 SFTP 会话读取当前目录；`start-files-browser` 就绪页、加载态、失败态（`files-retry`）与空目录提示齐全。
-- 文件列表：34px 行高，按目录优先、名称不区分大小写排序；目录/归档/图片/代码/文本使用对应 Lucide 图标，右侧显示大小与 UTC 修改时间（`MM-DD HH:MM`）。
+- 文件列表：32px 行高，按目录优先、名称不区分大小写排序；目录（琥珀）、配置（蓝）、脚本/代码（绿）、归档（琥珀）、图片（紫）、文本（灰）使用对应颜色的 Lucide 图标，右侧显示大小与 UTC 修改时间（`MM-DD HH:MM`）。行尾操作在悬停时于右侧浮出，平时保持列表干净。
 - 交互：点击目录进入并支持返回上级；目录行提供 `file-download-dir-{name}`，选择本机目录后递归下载到新子目录，拒绝符号链接与危险名称、不覆盖已有本地目录、失败自动清理；文本/配置/源码文件进入内置编辑器；其他文件点击进入只读十六进制查看（`hex-viewer`、前 4 KiB、`hex-dump` 的偏移/HEX/ASCII 三列、截断提示、`hex-retry` 与 `hex-close`），可在查看器顶栏点击 `hex-download` 下载到 `<data_dir>/downloads/<node_id>/<安全文件名>`（文件名清洗防路径穿越）后通过系统默认应用打开（macOS `open` / Windows `start` / Linux `xdg-open`），底部状态条展示下载进度文案与结果/错误。
 - 上传队列：`files-upload` 通过系统文件选择器选择一个或多个本地文件，加入当前目录的上传队列并串行执行；同名条目自动改名为 `name (1).ext`（同时避让目录中已有条目与队列内已占用的名字）。`files-upload-folder` 递归扫描本地文件夹，保留相对目录结构、拒绝符号链接并限制 10,000 项/64 层，远端父目录自动创建，顶层同名文件夹自动避让。队列面板（`upload-queue`）顶部显示活动任务进度条与摘要（上传中/排队/完成/失败/已取消），每行（`upload-task-{id}`）显示状态图标、本地相对路径/状态文案与远端路径，并提供 `upload-cancel-{id}`（上传中取消并清理远端 partial；排队中移除）、`upload-retry-{id}`（失败/已取消重试）与 `upload-dismiss-{id}`（移除非活动任务）；队列清空后刷新目录并提示结果。
 - 文件操作：`files-new-folder` 展开内联新建条（`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`）；每个文件行尾提供 `file-rename-{name}` 与 `file-delete-{name}`，分别展开内联重命名条（`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`）与删除确认条（`file-delete-confirm`、`file-delete-cancel`），错误统一显示在 `file-action-error`。名称校验拒绝空值、`/` 与 `..`；新建/重命名目标已存在时返回冲突且不覆盖；删除仅支持空文件夹，成功后刷新目录并在状态条提示。
@@ -106,9 +116,9 @@
 
 ### 系统中心（只读盘点）
 
-- 顶部工具条：`system-refresh`（刷新）、当前节点上下文、`返回主机`；离线或无选中节点时显示锁定/空状态。
+- 两栏工作区：左侧为系统详情（主机身份、网络/DNS/路由、Swap 与时间、systemd 与 Docker、进程与日志），右侧 340px 为「监控」停靠面板（`system-monitor`，`system-refresh` 刷新）；离线或无选中节点时显示锁定/空状态。
 - 真实工作区：进入系统页时通过 SSH exec 执行只读盘点脚本，读取主机名、OS、内核、架构、CPU 核数、1/5/15 分钟负载、内存、根分区、Swap、运行时间、DNS、路由、时区与 NTP 同步状态；`start-system-inventory` 就绪页、加载态、失败态（`system-retry`）与刷新时保留旧数据的错误横幅齐全。
-- 仪表盘（`system-dashboard`）：主机身份卡（主机名、只读盘点徽标、OS/内核/架构/运行时间标签）与三张等宽指标卡（处理器、内存、根分区）；内存与根分区显示已用/总量、百分比和用量条，按 75% / 90% 阈值切换警告/危险色。
+- 仪表盘（`system-dashboard`）：左侧为详情区；右侧监控面板顶部为 2×2 彩色指标卡——CPU（蓝）、内存（绿）、系统盘（琥珀）、网络（紫，地址数与监听端口数），显示主数值、说明与用量条；其下为 28px 行高的键值卡（主机名、系统、内核、架构、运行时间、负载、时区）与「自动刷新 · 只读盘点 · 刚刚同步」说明。
 - 只读细节面板：两列卡片展示 IP 地址与监听端口（chips，端口最多 12 个）、DNS 服务器与路由表（目标/网关/接口）、Swap 用量、时区/NTP/UTC 时间、失败的 systemd 单元（红色告警文本）与运行中的 Docker 容器（名称/镜像/状态）；下方整行卡片列出按 CPU 排序的 Top 8 进程（PID、命令、CPU%、MEM%）与最近 10 行系统日志。日志自动脱敏密码、令牌、Authorization、URL 凭据和私钥标记。缺失或未安装对应工具时显示空态文案，不影响其余指标。
 - 受控操作：失败 systemd 单元行提供 `system-restart-{unit}`；Docker 行按状态提供 `system-container-restart-{name}` / `system-container-start-{name}`，运行中容器另有 `system-container-stop-{name}`。点击后统一进入 `system-action-dialog` 二次确认，`system-action-confirm` 执行、`system-action-cancel` 取消；失败显示 `system-action-error`，成功后自动刷新盘点。
 - 预览模式（无数据目录）：显示「预览数据」说明与示例仪表盘（`system-preview`），不发起网络请求。
@@ -123,7 +133,7 @@
 
 - 命令面板的「导出加密备份」/「恢复加密备份」打开 `backup-dialog`；导出选择保存位置，恢复选择已有备份文件。路径可通过 `backup-path` 手输或 `backup-pick-path` 调用系统路径选择器。
 - `backup-password` 为 8–128 字符的独立备份口令；导出还需 `backup-confirm` 二次确认。提交显示 `backup-status`，失败显示 `backup-error` 且保留输入以修正。
-- 恢复成功后关闭终端与工作台缓存并重新读取工作区；恢复前快照路径显示在状态栏。若备份中的工作区受密码保护，则切回锁屏并要求原工作区密码。
+- 恢复成功后关闭终端与工作台缓存并重新读取工作区；恢复前快照路径显示在备份对话框中。若备份中的工作区受密码保护，则切回锁屏并要求原工作区密码。
 
 ### 端口转发对话框
 
@@ -140,14 +150,14 @@
 
 ### 节点编辑器 / 删除确认
 
-- `new-node` 与详情面板编辑图标打开 640px 原生表单弹层：名称、分组、主机地址、端口、用户名、认证方式（密码登录 / 私钥认证）、密码或 PEM 私钥内容+路径、ProxyJump、备注。
+- `new-node` 与选中操作条编辑图标（`edit-node`）打开 640px 原生表单弹层：名称、分组、主机地址、端口、用户名、认证方式（密码登录 / 私钥认证）、密码或 PEM 私钥内容+路径、ProxyJump、备注。
 - 提交前校验；编辑时留空凭据字段保留原金库凭据，切换认证方式必须提供新凭据；保存通过 `create_node_blocking` / `update_node_blocking` 写入 SQLite；目标变更提示重新确认主机密钥。编辑真实节点时显示 `node-reset-host-key`，点击后展开警告条与 `node-reset-host-key-confirm` / `node-reset-host-key-cancel`，确认后才清除 known_hosts 与节点信任状态。
-- 删除通过详情面板垃圾桶图标进入二次确认弹层；确认后调用 `delete_node_blocking`。
+- 删除通过选中操作条垃圾桶图标（`delete-node`）进入二次确认弹层；确认后调用 `delete_node_blocking`。
 - 预览工作区可打开表单并校验，但不写 SQLite，并显示琥珀色提示条。
 
 ### 锁定页 / 启动错误页
 
-- 全屏品牌场景（含 42px 可拖拽标题栏）：品牌标、大卡片、数据目录等宽路径；错误使用红色语义色与独立错误框，不覆盖旧数据。
+- 全屏品牌场景（含 40px 可拖拽标题栏）：品牌标、居中卡片、数据目录等宽路径；错误使用红色语义色与独立错误框，不覆盖旧数据。
 
 ## 7. 交互与测试锚点
 
@@ -207,7 +217,6 @@ open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace --env ORBITDESK_PREVI
 - AI 助手模块页：`docs/screenshots/native-ai.png`
 - 锁定工作区：`docs/screenshots/native-locked.png`
 - 新建/编辑/私钥/删除弹层：`docs/screenshots/native-node-editor*.png`、`docs/screenshots/native-delete-confirm.png`
-- 含跳板机与备注的节点详情：`docs/screenshots/native-node-detail.png`
 
 ## 10. 美术素材说明
 

@@ -122,50 +122,6 @@ pub(super) fn eyebrow(label: impl Into<SharedString>) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn ambient_rings() -> AnyElement {
-    div()
-        .absolute()
-        .top(px(-190.))
-        .right(px(-150.))
-        .size(px(560.))
-        .rounded(px(999.))
-        .border_1()
-        .border_color(theme::accent().opacity(0.055))
-        .child(
-            div()
-                .absolute()
-                .top(px(70.))
-                .right(px(70.))
-                .size(px(420.))
-                .rounded(px(999.))
-                .border_1()
-                .border_color(theme::accent().opacity(0.045)),
-        )
-        .into_any_element()
-}
-
-pub(super) fn orbital_arcs(color: Hsla) -> AnyElement {
-    div()
-        .absolute()
-        .top(px(-44.))
-        .right(px(-50.))
-        .size(px(124.))
-        .rounded(px(999.))
-        .border_1()
-        .border_color(color.opacity(0.10))
-        .child(
-            div()
-                .absolute()
-                .top(px(20.))
-                .right(px(20.))
-                .size(px(84.))
-                .rounded(px(999.))
-                .border_1()
-                .border_color(color.opacity(0.07)),
-        )
-        .into_any_element()
-}
-
 pub(super) fn node_context_chip(node: &NodeSummary) -> AnyElement {
     h_flex()
         .items_center()

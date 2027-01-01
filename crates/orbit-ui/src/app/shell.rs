@@ -417,25 +417,27 @@ impl OrbitShell {
             _ => theme::accent(),
         };
 
-        v_flex()
+        h_flex()
             .relative()
             .flex_1()
-            .min_w_0()
+            .min_w(px(0.))
             .h_full()
+            .items_start()
             .overflow_hidden()
-            .bg(theme::gradient(165., theme::canvas_top(), theme::canvas()))
-            .child(ambient_rings())
+            .bg(theme::canvas())
             .child(
                 v_flex()
                     .relative()
                     .flex_1()
+                    .min_w(px(0.))
                     .min_h_0()
-                    .p(px(22.))
-                    .gap(px(16.))
+                    .h_full()
+                    .p(px(24.))
+                    .gap(px(14.))
                     .child(
                         h_flex()
                             .flex_shrink_0()
-                            .items_end()
+                            .items_center()
                             .justify_between()
                             .gap(px(16.))
                             .child(
@@ -444,7 +446,7 @@ impl OrbitShell {
                                     .child(eyebrow(copy.eyebrow))
                                     .child(
                                         div()
-                                            .text_size(px(24.))
+                                            .text_size(px(18.))
                                             .font_semibold()
                                             .text_color(theme::text_strong())
                                             .child(copy.title),
@@ -468,7 +470,7 @@ impl OrbitShell {
                                             .outline()
                                             .h(px(32.))
                                             .px(px(12.))
-                                            .rounded(px(9.))
+                                            .rounded(px(8.))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.model.select_section(AppSection::Fleet);
                                                 cx.notify();
@@ -502,12 +504,11 @@ impl OrbitShell {
                             .flex_shrink_0()
                             .w_full()
                             .overflow_hidden()
-                            .rounded(px(16.))
+                                            .rounded(px(10.))
                             .border_1()
-                            .border_color(theme::hairline())
-                            .bg(theme::gradient(150., theme::surface_raised(), theme::surface()))
+                                            .border_color(theme::hairline_soft())
+                                            .bg(theme::surface())
                             .opacity(if online { 1. } else { 0.6 })
-                            .child(orbital_arcs(accent))
                             .child(
                                 v_flex()
                                     .relative()
@@ -521,14 +522,18 @@ impl OrbitShell {
                                                 div()
                                                     .size(px(42.))
                                                     .flex_shrink_0()
-                                                    .rounded(px(12.))
+                                                            .rounded(px(10.))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .bg(accent.opacity(0.12))
+                                                            .bg(theme::surface_raised())
                                                     .border_1()
-                                                    .border_color(accent.opacity(0.22))
-                                                    .child(theme::icon(copy.icon, 20., accent)),
+                                                            .border_color(theme::hairline())
+                                                            .child(theme::icon(
+                                                                copy.icon,
+                                                                20.,
+                                                                theme::text_body(),
+                                                            )),
                                             )
                                             .child(
                                                 v_flex()
@@ -550,13 +555,13 @@ impl OrbitShell {
                                                                 div()
                                                                     .px(px(8.))
                                                                     .py(px(2.))
-                                                                    .rounded(px(999.))
-                                                                    .bg(accent.opacity(0.12))
+                                                                    .rounded(px(6.))
+                                                                    .bg(theme::surface_raised())
                                                                     .border_1()
-                                                                    .border_color(accent.opacity(0.22))
+                                                                    .border_color(theme::hairline())
                                                                     .text_size(px(9.5))
                                                                     .font_medium()
-                                                                    .text_color(accent)
+                                                                    .text_color(theme::text_muted())
                                                                     .child("原生模块 · 接入中"),
                                                             ),
                                                     )
@@ -579,6 +584,7 @@ impl OrbitShell {
                     )
                     .child(module_note(section)),
             )
+            .child(self.session_rail(cx))
             .into_any_element()
     }
 
@@ -608,19 +614,18 @@ impl OrbitShell {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .bg(theme::gradient(160., theme::canvas_top(), background))
+            .bg(background)
             .text_color(foreground)
-            .child(ambient_rings())
             .child(
                 v_flex()
                     .relative()
-                    .w(px(440.))
-                    .p(px(30.))
-                    .gap(px(18.))
-                    .rounded(px(18.))
+                    .w(px(420.))
+                    .p(px(26.))
+                    .gap(px(16.))
+                    .rounded(px(12.))
                     .border_1()
-                    .border_color(theme::hairline_strong())
-                    .bg(theme::gradient(155., theme::surface_raised(), theme::surface()))
+                    .border_color(theme::window_stroke())
+                    .bg(theme::surface())
                     .child(
                         h_flex()
                             .gap(px(11.))
@@ -726,23 +731,18 @@ impl OrbitShell {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .bg(theme::gradient(160., theme::canvas_top(), theme::canvas()))
+            .bg(theme::canvas())
             .text_color(theme::text_strong())
-            .child(ambient_rings())
             .child(
                 v_flex()
                     .relative()
                     .w(px(480.))
-                    .p(px(28.))
+                    .p(px(24.))
                     .gap(px(14.))
-                    .rounded(px(18.))
+                    .rounded(px(12.))
                     .border_1()
-                    .border_color(theme::hairline_strong())
-                    .bg(theme::gradient(
-                        155.,
-                        theme::surface_raised(),
-                        theme::surface(),
-                    ))
+                    .border_color(theme::window_stroke())
+                    .bg(theme::surface())
                     .child(
                         h_flex()
                             .gap(px(11.))
