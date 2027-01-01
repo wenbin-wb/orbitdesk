@@ -86,7 +86,7 @@ fn encrypt_with_material(
     salt: &[u8; SALT_LENGTH],
     iv: &[u8; IV_LENGTH],
 ) -> Result<EncryptedBackup, EnvelopeError> {
-    let payload = NativeBackupPayload {
+    let mut payload = NativeBackupPayload {
         format: NATIVE_PAYLOAD_FORMAT.to_owned(),
         version: NATIVE_PAYLOAD_VERSION,
         created_at: metadata.created_at.clone(),
@@ -95,8 +95,15 @@ fn encrypt_with_material(
         key_file: data.key_file.as_deref().map(encode_base64),
         known_hosts: data.known_hosts.as_deref().map(encode_base64),
     };
-    let payload_bytes =
+    let mut payload_bytes =
         serde_json::to_vec(&payload).map_err(|_| EnvelopeError::BackupInvalidPayload)?;
+    payload.database.zeroize();
+    if let Some(value) = payload.key_file.as_mut() {
+        value.zeroize();
+    }
+    if let Some(value) = payload.known_hosts.as_mut() {
+        value.zeroize();
+    }
     if payload_bytes.len() > MAX_PAYLOAD_BYTES {
         return Err(EnvelopeError::PayloadTooLarge);
     }
@@ -124,6 +131,7 @@ fn encrypt_with_material(
     let mut key = derive_key(password, salt)?;
     let combined = encrypt_payload(&key, iv, &payload_bytes, &aad);
     key.zeroize();
+    payload_bytes.zeroize();
     let combined = combined?;
     let split_at = combined
         .len()
@@ -225,13 +233,20 @@ pub fn decrypt_native_backup(
     let mut key = derive_key(password, &salt)?;
     let plaintext = decrypt_payload(&key, &iv, &tag, &encrypted, &aad);
     key.zeroize();
-    let plaintext = plaintext?;
+    let mut plaintext = plaintext?;
     if plaintext.len() > MAX_PAYLOAD_BYTES {
+        plaintext.zeroize();
         return Err(EnvelopeError::PayloadTooLarge);
     }
 
-    let payload: NativeBackupPayload =
-        serde_json::from_slice(&plaintext).map_err(|_| EnvelopeError::BackupInvalidJson)?;
+    let payload: NativeBackupPayload = match serde_json::from_slice(&plaintext) {
+        Ok(payload) => payload,
+        Err(_) => {
+            plaintext.zeroize();
+            return Err(EnvelopeError::BackupInvalidJson);
+        }
+    };
+    plaintext.zeroize();
     if payload.format != NATIVE_PAYLOAD_FORMAT
         || payload.version != NATIVE_PAYLOAD_VERSION
         || payload.created_at != envelope.created_at

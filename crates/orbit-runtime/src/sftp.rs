@@ -1,5 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use orbit_domain::Machine;
 use orbit_transport::{
@@ -209,9 +211,17 @@ pub(crate) async fn download_directory(
         let connection = SshConnection::connect(&config, cancel.clone()).await?;
         let client = connection.open_sftp(cancel.clone()).await?;
         let source = client
-            .stat(&remote_path)
+            .lstat(&remote_path)
             .await?
             .ok_or_else(|| conflict_error("源目录不存在"))?;
+        if source.is_symlink {
+            let _ = client.close().await;
+            let _ = connection.close().await;
+            return Err(RuntimeError::invalid_path(
+                &remote_path,
+                "源路径是符号链接，拒绝递归下载",
+            ));
+        }
         if !source.is_dir {
             let _ = client.close().await;
             let _ = connection.close().await;
@@ -293,9 +303,32 @@ fn download_directory_children<'a>(
                         "目录下载总大小超过 2 GiB 上限".to_owned(),
                     ));
                 }
+                // Enforce the total size limit against real progress too, not
+                // only the directory listing's reported size.
+                let baseline = state.bytes;
+                let limit_exceeded = Arc::new(AtomicBool::new(false));
+                let progress_flag = Arc::clone(&limit_exceeded);
+                let file_cancel = cancel.child_token();
+                let progress_cancel = file_cancel.clone();
                 let downloaded = client
-                    .download(&entry.path, &destination, cancel, |_, _| {})
-                    .await?;
+                    .download(
+                        &entry.path,
+                        &destination,
+                        &file_cancel,
+                        move |written, _| {
+                            if baseline.saturating_add(written) > MAX_FOLDER_DOWNLOAD_BYTES {
+                                progress_flag.store(true, Ordering::SeqCst);
+                                progress_cancel.cancel();
+                            }
+                        },
+                    )
+                    .await;
+                if limit_exceeded.load(Ordering::SeqCst) {
+                    return Err(RuntimeError::InvalidArgument(
+                        "目录下载总大小超过 2 GiB 上限".to_owned(),
+                    ));
+                }
+                let downloaded = downloaded?;
                 state.files += 1;
                 state.bytes = state.bytes.saturating_add(downloaded);
             }
@@ -356,7 +389,13 @@ async fn ensure_remote_parents(
         if cancel.is_cancelled() {
             return Err(RuntimeError::Transport(TransportError::Cancelled));
         }
-        match client.stat(&current).await? {
+        match client.lstat(&current).await? {
+            Some(stat) if stat.is_symlink => {
+                return Err(RuntimeError::invalid_path(
+                    &current,
+                    "远端路径包含符号链接，拒绝写入",
+                ));
+            }
             Some(stat) if stat.is_dir => {}
             Some(_) => {
                 return Err(conflict_error(&format!(
@@ -513,6 +552,7 @@ pub(crate) async fn save_text_file(
         modified_ms: expected.modified_ms,
         is_dir: false,
         is_file: true,
+        is_symlink: false,
     });
     let result = client
         .write_file(remote_path, &bytes, expected_stat.as_ref())
@@ -896,8 +936,14 @@ pub(crate) async fn set_permissions(
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
     let outcome = async {
-        if client.stat(&path).await?.is_none() {
+        let Some(stat) = client.lstat(&path).await? else {
             return Err(conflict_error("目标路径不存在"));
+        };
+        if stat.is_symlink {
+            return Err(RuntimeError::invalid_path(
+                &path,
+                "不允许修改符号链接的权限",
+            ));
         }
         client
             .set_permissions(&path, mode)
@@ -912,6 +958,7 @@ pub(crate) async fn set_permissions(
 
 const MAX_COPY_ENTRIES: usize = 10_000;
 const MAX_COPY_DEPTH: usize = 64;
+const MAX_COPY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 pub(crate) async fn copy_entry(
     machine: &Machine,
@@ -935,20 +982,25 @@ pub(crate) async fn copy_entry(
     let client = connection.open_sftp(cancel.clone()).await?;
     let outcome = async {
         let source = client
-            .stat(&source_path)
+            .lstat(&source_path)
             .await?
             .ok_or_else(|| conflict_error("源路径不存在"))?;
-        if client.stat(&target_path).await?.is_some() {
+        if source.is_symlink {
+            return Err(RuntimeError::invalid_path(&source_path, "不能复制符号链接"));
+        }
+        if client.lstat(&target_path).await?.is_some() {
             return Err(conflict_error("目标路径已存在"));
         }
         if source.is_dir {
             let mut entry_count = 0_usize;
+            let mut byte_count = 0_u64;
             if let Err(error) = copy_directory(
                 &client,
                 &source_path,
                 &target_path,
                 0,
                 &mut entry_count,
+                &mut byte_count,
                 &cancel,
             )
             .await
@@ -976,6 +1028,7 @@ fn copy_directory<'a>(
     target_path: &'a str,
     depth: usize,
     entry_count: &'a mut usize,
+    byte_count: &'a mut u64,
     cancel: &'a CancellationToken,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), RuntimeError>> + Send + 'a>> {
     Box::pin(async move {
@@ -1003,13 +1056,28 @@ fn copy_directory<'a>(
             }
             let target = join_remote_child(target_path, &entry.name);
             if entry.is_dir {
-                copy_directory(client, &entry.path, &target, depth + 1, entry_count, cancel)
-                    .await?;
+                copy_directory(
+                    client,
+                    &entry.path,
+                    &target,
+                    depth + 1,
+                    entry_count,
+                    byte_count,
+                    cancel,
+                )
+                .await?;
             } else {
+                let next_total = byte_count.saturating_add(entry.size);
+                if next_total > MAX_COPY_BYTES {
+                    return Err(RuntimeError::InvalidArgument(
+                        "目录复制总大小超过 2 GiB 上限".to_owned(),
+                    ));
+                }
                 client
                     .copy_file(&entry.path, &target, cancel)
                     .await
                     .map_err(RuntimeError::from)?;
+                *byte_count = next_total;
             }
         }
         Ok(())
@@ -1017,9 +1085,13 @@ fn copy_directory<'a>(
 }
 
 async fn remove_remote_tree(client: &orbit_transport::SftpClient, path: &str) {
-    let Ok(Some(stat)) = client.stat(path).await else {
+    let Ok(Some(stat)) = client.lstat(path).await else {
         return;
     };
+    if stat.is_symlink {
+        let _ = client.remove_file(path).await;
+        return;
+    }
     if stat.is_dir {
         if let Ok(entries) = client.list_dir(path).await {
             for entry in entries {
@@ -1063,10 +1135,10 @@ pub(crate) async fn delete_entry(
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
     let outcome = async {
-        let Some(stat) = client.stat(&path).await? else {
+        let Some(stat) = client.lstat(&path).await? else {
             return Err(conflict_error("目标路径不存在"));
         };
-        if stat.is_dir {
+        if stat.is_dir && !stat.is_symlink {
             client.remove_dir(&path).await.map_err(RuntimeError::from)
         } else {
             client.remove_file(&path).await.map_err(RuntimeError::from)
@@ -1547,6 +1619,10 @@ mod tests {
                 id,
                 attrs: file_attributes(false, size),
             })
+        }
+
+        async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
+            self.stat(id, path).await
         }
 
         async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {

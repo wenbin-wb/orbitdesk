@@ -1,7 +1,7 @@
 use std::fmt;
 use std::fs;
 use std::fs::OpenOptions;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -34,6 +34,7 @@ use orbit_transport::{
 use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
+use zeroize::Zeroize as _;
 
 use crate::browser::{browser_runtime, build_browser_manager, build_ssh_config};
 use crate::error::RuntimeError;
@@ -131,6 +132,7 @@ pub struct NativeRuntime {
     paths: RuntimePaths,
     state: Arc<Mutex<RuntimeState>>,
     navigation_write: Arc<tokio::sync::Mutex<()>>,
+    lifecycle: Arc<Mutex<()>>,
 }
 
 impl fmt::Debug for NativeRuntime {
@@ -179,6 +181,7 @@ impl NativeRuntime {
             paths,
             state: Arc::new(Mutex::new(state)),
             navigation_write: Arc::new(tokio::sync::Mutex::new(())),
+            lifecycle: Arc::new(Mutex::new(())),
         })
     }
 
@@ -191,8 +194,11 @@ impl NativeRuntime {
     }
 
     pub fn unlock(&self, password: &str) -> Result<RuntimeStatus, RuntimeError> {
-        let mut state = self.state()?;
-        if let RuntimeState::Open(open) = &*state {
+        let _lifecycle = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let RuntimeState::Open(open) = &*self.state()? {
             return Ok(open.status);
         }
 
@@ -203,30 +209,36 @@ impl NativeRuntime {
             unlock_protected(&self.paths, &inspection, password)?
         };
         let status = opened.status;
-        *state = RuntimeState::Open(opened);
+        *self.state()? = RuntimeState::Open(opened);
         Ok(status)
     }
 
     pub fn lock(&self) -> Result<RuntimeStatus, RuntimeError> {
-        let mut state = self.state()?;
-        if let RuntimeState::Open(open) = &*state
-            && !open.status.has_password()
-        {
-            return Ok(open.status);
-        }
-        let browser = match &*state {
-            RuntimeState::Open(open) => open.browser.get().cloned(),
-            RuntimeState::Locked(_) => None,
+        let _lifecycle = self
+            .lifecycle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (browser, forwards) = {
+            let state = self.state()?;
+            match &*state {
+                RuntimeState::Open(open) if !open.status.has_password() => {
+                    return Ok(open.status);
+                }
+                RuntimeState::Open(open) => (
+                    open.browser.get().cloned(),
+                    Some(Arc::clone(&open.port_forwards)),
+                ),
+                RuntimeState::Locked(_) => (None, None),
+            }
         };
-        let forwards = match &*state {
-            RuntimeState::Open(open) => Some(Arc::clone(&open.port_forwards)),
-            RuntimeState::Locked(_) => None,
-        };
-        if let Some(manager) = browser
-            && tokio::runtime::Handle::try_current().is_err()
-            && let Ok(runtime) = browser_runtime()
-        {
-            let _ = runtime.block_on(manager.close_all());
+        if let Some(manager) = browser {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    manager.close_all().await;
+                });
+            } else if let Ok(runtime) = browser_runtime() {
+                let _ = runtime.block_on(manager.close_all());
+            }
         }
         if let Some(manager) = forwards {
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -240,7 +252,7 @@ impl NativeRuntime {
         let inspection = inspect_workspace(&self.paths)?;
         let status = RuntimeStatus::from_security(&inspection.security);
         if status.is_locked() {
-            *state = RuntimeState::Locked(status);
+            *self.state()? = RuntimeState::Locked(status);
         }
         Ok(status)
     }
@@ -290,6 +302,26 @@ impl NativeRuntime {
         settings: WorkspaceSettings,
     ) -> Result<WorkspaceSettings, RuntimeError> {
         Ok(self.service()?.save_settings(settings).await?)
+    }
+
+    /// Serialized read-modify-write for workspace settings shared with file
+    /// navigation persistence, so UI preferences and navigation state never
+    /// overwrite each other.
+    pub async fn update_settings(
+        &self,
+        update: impl FnOnce(&mut WorkspaceSettings) + Send,
+    ) -> Result<WorkspaceSettings, RuntimeError> {
+        let _guard = self.navigation_write.lock().await;
+        let mut settings = self.settings().await?;
+        update(&mut settings);
+        self.save_settings(settings).await
+    }
+
+    pub fn update_settings_blocking(
+        &self,
+        update: impl FnOnce(&mut WorkspaceSettings) + Send,
+    ) -> Result<WorkspaceSettings, RuntimeError> {
+        block_on(self.update_settings(update))
     }
 
     pub fn list_nodes_blocking(&self) -> Result<Vec<PublicMachine>, RuntimeError> {
@@ -445,9 +477,19 @@ impl NativeRuntime {
                 "备份文件超过安全上限".to_owned(),
             ));
         }
-        let encrypted = fs::read(&backup_path)
+        let mut file = fs::File::open(&backup_path)
             .map_err(|error| RuntimeError::io("读取加密备份", &backup_path, error))?;
-        let data = decrypt_native_backup(&encrypted, password)?;
+        let mut encrypted = Vec::new();
+        std::io::Read::by_ref(&mut file)
+            .take(MAX_BACKUP_BYTES as u64 + 1)
+            .read_to_end(&mut encrypted)
+            .map_err(|error| RuntimeError::io("读取加密备份", &backup_path, error))?;
+        if encrypted.len() > MAX_BACKUP_BYTES {
+            return Err(RuntimeError::InvalidArgument(
+                "备份文件超过安全上限".to_owned(),
+            ));
+        }
+        let mut data = decrypt_native_backup(&encrypted, password)?;
         if data.database.len() > MAX_NATIVE_DATABASE_BYTES {
             return Err(RuntimeError::InvalidArgument(
                 "备份中的数据库超过安全上限".to_owned(),
@@ -492,6 +534,13 @@ impl NativeRuntime {
             .transpose()?;
         if let Some(path) = staged_hosts.as_ref() {
             staged.paths.push(path.clone());
+        }
+        data.database.zeroize();
+        if let Some(bytes) = data.key_file.as_mut() {
+            bytes.zeroize();
+        }
+        if let Some(bytes) = data.known_hosts.as_mut() {
+            bytes.zeroize();
         }
 
         if let Some(manager) = self.initialized_browser_manager()? {
@@ -757,19 +806,24 @@ impl NativeRuntime {
                 "主机密钥探测结果与节点目标不匹配".to_owned(),
             ));
         }
+        let (fingerprint, algorithm) = orbit_transport::verify_public_key_fingerprint(
+            &probe.public_key,
+            &probe.fingerprint,
+        )
+        .map_err(|error| RuntimeError::InvalidArgument(format!("主机公钥校验失败: {error}")))?;
         let record = upsert_known_host_line(
             &self.paths.data_dir.join("known-hosts"),
             &machine.host,
             machine.port,
             &probe.public_key,
         )?;
-        if record.fingerprint != probe.fingerprint {
+        if record.fingerprint != fingerprint {
             return Err(RuntimeError::InvalidArgument(
                 "主机公钥与声明的指纹不一致".to_owned(),
             ));
         }
-        machine.host_key.fingerprint = record.fingerprint;
-        machine.host_key.algorithm = record.algorithm;
+        machine.host_key.fingerprint = fingerprint;
+        machine.host_key.algorithm = algorithm;
         machine.host_key.verified_at = now_ms();
         machine.updated_at = now_ms();
         if !repository.update(machine.clone()).await? {

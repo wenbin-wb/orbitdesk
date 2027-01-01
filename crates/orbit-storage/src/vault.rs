@@ -452,8 +452,47 @@ pub fn ensure_key_file(path: &Path) -> Result<DataKey, VaultError> {
         return Ok(key);
     }
     let key = DataKey::generate()?;
-    write_key_file_atomic(path, &key)?;
-    Ok(key)
+    if create_key_file_exclusive(path, &key)? {
+        return Ok(key);
+    }
+    read_key_file(path)?.ok_or_else(|| VaultError::UnsafeKeyFile(path.to_path_buf()))
+}
+
+/// Creates the data key file without ever replacing an existing one. The key
+/// is written to a private temporary file and then hard-linked into place; a
+/// concurrent creator wins the race and every other caller reads that key.
+fn create_key_file_exclusive(path: &Path, key: &DataKey) -> Result<bool, VaultError> {
+    let parent = parent_directory(path);
+    fs::create_dir_all(parent)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(VaultError::UnsafeKeyFile(path.to_path_buf()));
+        }
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let temporary = temporary_key_path(path)?;
+    let result = (|| {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        file.write_all(key.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        match fs::hard_link(&temporary, path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(VaultError::from(error)),
+        }
+    })();
+    let _ = fs::remove_file(&temporary);
+    result
 }
 
 pub fn hydrate_workspace_secrets(
@@ -894,5 +933,34 @@ mod tests {
         let parsed: VaultEnvelope =
             serde_json::from_value(fixture["vault"].clone()).expect("deserialize envelope");
         assert_eq!(parsed.unwrap(password).expect("unwrap"), data_key);
+    }
+
+    #[test]
+    fn ensure_key_file_has_a_single_winner_under_concurrency() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("data.key");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let handles = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    ensure_key_file(&path).expect("ensure key")
+                })
+            })
+            .collect::<Vec<_>>();
+        let keys = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("join"))
+            .collect::<Vec<_>>();
+        assert!(keys.iter().all(|key| key.as_bytes() == keys[0].as_bytes()));
+        assert_eq!(
+            read_key_file(&path)
+                .expect("read key")
+                .expect("key exists")
+                .as_bytes(),
+            keys[0].as_bytes()
+        );
     }
 }

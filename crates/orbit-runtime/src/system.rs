@@ -165,12 +165,13 @@ impl SystemOperation {
 
 fn validate_systemd_unit(unit: &str) -> Result<(), RuntimeError> {
     let valid = unit.len() <= 128
+        && !unit.starts_with('-')
         && unit.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'@' | b':' | b'-')
         })
         && [".service", ".socket", ".mount", ".timer", ".path", ".scope"]
             .iter()
-            .any(|suffix| unit.ends_with(suffix));
+            .any(|suffix| unit.ends_with(suffix) && unit.len() > suffix.len());
     if !valid {
         return Err(RuntimeError::InvalidArgument(
             "systemd 单元名称无效".to_owned(),
@@ -233,8 +234,8 @@ pub(crate) async fn run_operation(
         }
     };
     let _ = connection.close().await;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let stdout = redact_command_output(&output.stdout);
+    let stderr = redact_command_output(&output.stderr);
     if output.exit_status != Some(0) {
         let detail = if stderr.is_empty() { stdout } else { stderr };
         return Err(RuntimeError::InvalidArgument(format!(
@@ -269,8 +270,15 @@ pub(crate) async fn collect_inventory(
     )
     .await
     {
-        Ok(result) => result?,
-        Err(_) => return Err(RuntimeError::InvalidArgument("系统盘点请求超时".to_owned())),
+        Ok(Ok(output)) => output,
+        Ok(Err(error)) => {
+            let _ = connection.close().await;
+            return Err(error.into());
+        }
+        Err(_) => {
+            let _ = connection.close().await;
+            return Err(RuntimeError::InvalidArgument("系统盘点请求超时".to_owned()));
+        }
     };
     let _ = connection.close().await;
     if output.exit_status.is_some_and(|status| status != 0) && output.stdout.is_empty() {
@@ -472,6 +480,16 @@ fn parse_routes(lines: Vec<&str>) -> Vec<RouteInfo> {
     routes
 }
 
+fn redact_command_output(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .map(redact_sensitive_log_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
 fn redact_sensitive_log_line(line: &str) -> String {
     let trimmed = line.trim_end();
     if trimmed.to_ascii_lowercase().contains("private key") {
@@ -490,9 +508,12 @@ fn redact_sensitive_log_line(line: &str) -> String {
         "authorization",
         "cookie",
     ];
-    let mut output = Vec::new();
+    let tokens = line.split_whitespace().collect::<Vec<_>>();
+    let mut output: Vec<String> = Vec::new();
     let mut redact_next = false;
-    for token in line.split_whitespace() {
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index];
         if redact_next {
             let lower = token.to_ascii_lowercase();
             redact_next = lower.trim_matches(|character: char| !character.is_ascii_alphanumeric())
@@ -500,42 +521,82 @@ fn redact_sensitive_log_line(line: &str) -> String {
                 || lower.trim_matches(|character: char| !character.is_ascii_alphanumeric())
                     == "basic";
             output.push("[REDACTED]".to_owned());
+            index += 1;
             continue;
         }
         let lower = token.to_ascii_lowercase();
         let sensitive = SENSITIVE_KEYS.iter().find_map(|key| {
-            let index = lower.find(key)?;
-            let after = index + key.len();
+            let position = lower.find(key)?;
+            let after = position + key.len();
             let boundary = token[after..].chars().next();
             if boundary.is_some_and(|character| character.is_ascii_alphanumeric()) {
                 return None;
             }
-            Some(after)
+            Some((position, after))
         });
-        let Some(after) = sensitive else {
+        let Some((position, after)) = sensitive else {
             output.push(token.to_owned());
+            index += 1;
             continue;
         };
-        let Some(separator) = token[after..].find(['=', ':']) else {
-            output.push(token.to_owned());
+        // `password=value` / `authorization: value` inside one token.
+        if let Some(separator) = token[after..].find(['=', ':']) {
+            let separator = after + separator;
+            let value = token[separator + 1..]
+                .trim_matches(|character: char| {
+                    matches!(character, '"' | '\'' | ',' | ';' | '{' | '}' | '[' | ']')
+                })
+                .to_owned();
+            let prefix = &token[..=separator];
+            let redact_following = value.is_empty()
+                || value.eq_ignore_ascii_case("bearer")
+                || value.eq_ignore_ascii_case("basic");
+            if redact_following {
+                output.push(format!("{prefix} [REDACTED]"));
+                redact_next = true;
+            } else {
+                output.push(format!("{prefix}[REDACTED]"));
+            }
+            index += 1;
             continue;
-        };
-        let separator = after + separator;
-        let value = token[separator + 1..]
-            .trim_matches(|character: char| {
-                matches!(character, '"' | '\'' | ',' | ';' | '{' | '}' | '[' | ']')
-            })
-            .to_owned();
-        let prefix = &token[..=separator];
-        let redact_following = value.is_empty()
-            || value.eq_ignore_ascii_case("bearer")
-            || value.eq_ignore_ascii_case("basic");
-        if redact_following {
-            output.push(format!("{prefix} [REDACTED]"));
-            redact_next = true;
-        } else {
-            output.push(format!("{prefix}[REDACTED]"));
         }
+        // `password = secret` / `password : secret`: the separator is its own token.
+        let bare_key = lower
+            .trim_matches(|character: char| !character.is_ascii_alphanumeric() && character != '_');
+        if SENSITIVE_KEYS.contains(&bare_key) && index + 1 < tokens.len() {
+            let next = tokens[index + 1];
+            if let Some(separator) = next.chars().next().filter(|c| *c == '=' || *c == ':') {
+                let attached = next[separator.len_utf8()..].trim_matches(|character: char| {
+                    matches!(character, '"' | '\'' | ',' | ';' | '{' | '}' | '[' | ']')
+                });
+                output.push(token.to_owned());
+                output.push(separator.to_string());
+                if attached.is_empty() {
+                    if let Some(value) = tokens.get(index + 2) {
+                        let bare = value
+                            .trim_matches(|character: char| !character.is_ascii_alphanumeric())
+                            .to_ascii_lowercase();
+                        redact_next = bare == "bearer" || bare == "basic";
+                        output.push("[REDACTED]".to_owned());
+                        index += 3;
+                        continue;
+                    }
+                    output.push("[REDACTED]".to_owned());
+                    index += 2;
+                    continue;
+                }
+                let bare = attached.to_ascii_lowercase();
+                redact_next = bare == "bearer" || bare == "basic";
+                output.push("[REDACTED]".to_owned());
+                index += 2;
+                continue;
+            }
+        }
+        // Keep the key (and punctuation) but hide everything from it onward in
+        // this token when it is a bare assignment such as `password:`.
+        let masked = format!("{}{}", &token[..position], "[REDACTED]");
+        output.push(masked);
+        index += 1;
     }
     output.join(" ")
 }
@@ -545,16 +606,27 @@ fn redact_url_credentials(line: &str) -> String {
     let mut search_from = 0_usize;
     while let Some(relative) = output[search_from..].find("://") {
         let start = search_from + relative + 3;
-        let Some(relative_at) = output[start..].find('@') else {
-            break;
-        };
-        let at = start + relative_at;
-        if let Some(relative_colon) = output[start..at].find(':') {
-            let colon = start + relative_colon;
-            output.replace_range(colon + 1..at, "[REDACTED]");
-            search_from = colon + 1 + "[REDACTED]".len() + 1;
-        } else {
+        let authority_end = output[start..]
+            .find(|character: char| {
+                character.is_whitespace()
+                    || matches!(character, '/' | '?' | '#' | '"' | '\'' | '<' | '>')
+            })
+            .map_or(output.len(), |offset| start + offset);
+        let relative_at = output[start..authority_end].rfind('@');
+        if let Some(relative_at) = relative_at {
+            let at = start + relative_at;
+            if let Some(relative_colon) = output[start..at].find(':') {
+                let colon = start + relative_colon;
+                output.replace_range(colon + 1..at, "[REDACTED]");
+                search_from = colon + 1 + "[REDACTED]".len() + 1;
+                continue;
+            }
             search_from = at + 1;
+        } else {
+            search_from = authority_end.max(start);
+        }
+        if search_from >= output.len() {
+            break;
         }
     }
     output
@@ -1011,5 +1083,33 @@ mod tests {
         let without_available = parse_inventory("MEMTOTAL=8589934592\n");
         assert_eq!(without_available.memory_total, Some(8_589_934_592));
         assert_eq!(without_available.memory_used(), None);
+    }
+
+    #[test]
+    fn redacts_spaced_assignments_and_keeps_url_boundaries() {
+        let redacted = redact_sensitive_log_line("password = super-secret");
+        assert!(!redacted.contains("super-secret"));
+        assert!(redacted.contains("password = [REDACTED]"));
+
+        let redacted = redact_sensitive_log_line("Authorization: Bearer abc.def.ghi");
+        assert!(!redacted.contains("abc.def.ghi"));
+        assert!(redacted.contains("Authorization: [REDACTED]"));
+
+        let redacted = redact_sensitive_log_line("token: refresh_token_value");
+        assert!(!redacted.contains("refresh_token_value"));
+
+        let redacted =
+            redact_sensitive_log_line("fetch https://user:pass@example.com/a and mention @someone");
+        assert!(!redacted.contains("pass"));
+        assert!(redacted.contains("and mention @someone"));
+    }
+
+    #[test]
+    fn rejects_invalid_systemd_unit_names() {
+        assert!(validate_systemd_unit("nginx.service").is_ok());
+        assert!(validate_systemd_unit("-x.service").is_err());
+        assert!(validate_systemd_unit(".service").is_err());
+        assert!(validate_systemd_unit("nginx").is_err());
+        assert!(validate_systemd_unit("nginx.service; rm").is_err());
     }
 }

@@ -199,6 +199,30 @@ pub fn upsert_known_host_line(
     upsert_known_host_key(path, host, port, &public_key)
 }
 
+/// Validates a probe's OpenSSH public key line against its claimed
+/// fingerprint without touching `known_hosts`, returning the verified
+/// fingerprint and algorithm.
+pub fn verify_public_key_fingerprint(
+    public_key_line: &str,
+    expected_fingerprint: &str,
+) -> Result<(String, String), TransportError> {
+    let public_key = PublicKey::from_openssh(public_key_line.trim())
+        .map_err(|error| TransportError::Ssh(error.to_string()))?;
+    let fingerprint = host_key_fingerprint(&public_key);
+    if fingerprint != expected_fingerprint {
+        return Err(TransportError::Ssh("主机公钥与声明的指纹不一致".to_owned()));
+    }
+    let encoded = public_key
+        .to_openssh()
+        .map_err(|error| TransportError::Ssh(error.to_string()))?;
+    let algorithm = encoded
+        .split_whitespace()
+        .next()
+        .unwrap_or("unknown")
+        .to_owned();
+    Ok((fingerprint, algorithm))
+}
+
 pub fn remove_known_host_keys(path: &Path, host: &str, port: u16) -> Result<bool, TransportError> {
     if port == 0 {
         return Err(TransportError::InvalidEndpoint);
@@ -495,5 +519,18 @@ mod tests {
             read_known_hosts(&large).unwrap_err(),
             TransportError::KnownHostsTooLarge
         );
+    }
+
+    #[test]
+    fn verifies_public_key_fingerprint_before_writing_known_hosts() {
+        let public_key = key();
+        let encoded = public_key.to_openssh().expect("encoded");
+        let fingerprint = host_key_fingerprint(&public_key);
+        let (verified, algorithm) =
+            verify_public_key_fingerprint(&encoded, &fingerprint).expect("verified");
+        assert_eq!(verified, fingerprint);
+        assert_eq!(algorithm, "ssh-ed25519");
+        assert!(verify_public_key_fingerprint(&encoded, "SHA256:wrong").is_err());
+        assert!(verify_public_key_fingerprint("not-a-key", &fingerprint).is_err());
     }
 }

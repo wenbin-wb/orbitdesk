@@ -31,6 +31,7 @@ struct PortForwardEntry {
 pub struct PortForwardManager {
     next_id: AtomicU64,
     entries: Mutex<Vec<PortForwardEntry>>,
+    cancel: CancellationToken,
 }
 
 impl PortForwardManager {
@@ -38,6 +39,7 @@ impl PortForwardManager {
         Self {
             next_id: AtomicU64::new(1),
             entries: Mutex::new(Vec::new()),
+            cancel: CancellationToken::new(),
         }
     }
 
@@ -51,7 +53,7 @@ impl PortForwardManager {
         remote_port: u16,
     ) -> Result<PortForwardInfo, RuntimeError> {
         let target = TcpTarget::new(remote_host, remote_port)?;
-        let connection = SshConnection::connect(&config, CancellationToken::new()).await?;
+        let connection = SshConnection::connect(&config, self.cancel.child_token()).await?;
         let connector: Arc<dyn DirectTcpIpConnector> = Arc::new(connection);
         let server = match LocalForwardServer::start(
             Arc::clone(&connector),
@@ -107,6 +109,7 @@ impl PortForwardManager {
     }
 
     pub async fn close_all(&self) {
+        self.cancel.cancel();
         let entries = {
             let mut entries = self.entries.lock().await;
             std::mem::take(&mut *entries)

@@ -9,6 +9,7 @@ use orbit_transport::{
 };
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio_util::sync::CancellationToken;
+use zeroize::Zeroize as _;
 
 use crate::browser::{browser_runtime, build_ssh_config};
 use crate::error::RuntimeError;
@@ -29,9 +30,10 @@ enum ShellCommand {
 }
 
 pub struct TerminalSession {
-    commands: tokio_mpsc::UnboundedSender<ShellCommand>,
+    commands: tokio_mpsc::Sender<ShellCommand>,
     events: mpsc::Receiver<TerminalSessionEvent>,
     closed: Arc<AtomicBool>,
+    cancel: CancellationToken,
 }
 
 impl fmt::Debug for TerminalSession {
@@ -48,7 +50,9 @@ impl TerminalSession {
         if self.closed.load(Ordering::SeqCst) {
             return false;
         }
-        self.commands.send(ShellCommand::Input(data.into())).is_ok()
+        self.commands
+            .try_send(ShellCommand::Input(data.into()))
+            .is_ok()
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> bool {
@@ -56,12 +60,13 @@ impl TerminalSession {
             return false;
         }
         self.commands
-            .send(ShellCommand::Resize { cols, rows })
+            .try_send(ShellCommand::Resize { cols, rows })
             .is_ok()
     }
 
     pub fn close(&self) {
-        let _ = self.commands.send(ShellCommand::Close);
+        self.cancel.cancel();
+        let _ = self.commands.try_send(ShellCommand::Close);
     }
 
     pub fn try_recv(&self) -> Option<TerminalSessionEvent> {
@@ -79,7 +84,8 @@ impl TerminalSession {
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
-        let _ = self.commands.send(ShellCommand::Close);
+        self.cancel.cancel();
+        let _ = self.commands.try_send(ShellCommand::Close);
     }
 }
 
@@ -92,12 +98,14 @@ pub(crate) fn start_terminal_session(
     let config = build_ssh_config(machine, known_hosts_file)?;
     let size = TerminalSize::new(cols, rows)?;
     let runtime = browser_runtime()?;
-    let (command_tx, mut command_rx) = tokio_mpsc::unbounded_channel();
+    let (command_tx, mut command_rx) = tokio_mpsc::channel(256);
     let (event_tx, event_rx) = mpsc::channel();
     let closed = Arc::new(AtomicBool::new(false));
     let task_closed = Arc::clone(&closed);
+    let cancel = CancellationToken::new();
+    let task_cancel = cancel.clone();
     runtime.spawn(async move {
-        if let Err(error) = run_shell(config, size, &mut command_rx, &event_tx).await {
+        if let Err(error) = run_shell(config, size, &mut command_rx, &event_tx, task_cancel).await {
             let _ = event_tx.send(TerminalSessionEvent::Error(format!(
                 "{}: {error}",
                 error.code()
@@ -110,16 +118,17 @@ pub(crate) fn start_terminal_session(
         commands: command_tx,
         events: event_rx,
         closed,
+        cancel,
     })
 }
 
 async fn run_shell(
     config: SshConfig,
     size: TerminalSize,
-    commands: &mut tokio_mpsc::UnboundedReceiver<ShellCommand>,
+    commands: &mut tokio_mpsc::Receiver<ShellCommand>,
     events: &mpsc::Sender<TerminalSessionEvent>,
+    cancel: CancellationToken,
 ) -> Result<(), orbit_transport::TransportError> {
-    let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let mut shell = connection.open_shell(size, cancel.clone()).await?;
     if events.send(TerminalSessionEvent::Connected).is_err() {
@@ -129,8 +138,13 @@ async fn run_shell(
     }
     loop {
         tokio::select! {
+            _ = cancel.cancelled() => break,
             command = commands.recv() => match command {
-                Some(ShellCommand::Input(data)) => shell.send_input(&data).await?,
+                Some(ShellCommand::Input(mut data)) => {
+                    let result = shell.send_input(&data).await;
+                    data.zeroize();
+                    result?;
+                }
                 Some(ShellCommand::Resize { cols, rows }) => {
                     if let Ok(new_size) = TerminalSize::new(cols, rows) {
                         shell.resize(new_size).await?;

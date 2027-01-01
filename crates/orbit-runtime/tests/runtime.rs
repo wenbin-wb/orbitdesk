@@ -442,6 +442,22 @@ fn host_key_trust_persists_to_machine_and_isolated_known_hosts() {
         Some(probe.fingerprint.clone())
     );
 
+    let forged = HostKeyProbe {
+        fingerprint: "SHA256:forged-fingerprint".to_owned(),
+        ..probe.clone()
+    };
+    assert_eq!(
+        runtime
+            .trust_host_key_blocking(&machine_id, &forged)
+            .expect_err("forged fingerprint")
+            .code(),
+        "INVALID_ARGUMENT"
+    );
+    assert_eq!(
+        known_host_pin(&paths.data_dir.join("known-hosts"), "192.0.2.10", 22).expect("known_hosts"),
+        Some(probe.fingerprint.clone())
+    );
+
     let wrong_host = HostKeyProbe {
         host: "192.0.2.99".to_owned(),
         ..probe

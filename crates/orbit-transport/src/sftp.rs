@@ -25,6 +25,7 @@ pub struct SftpFileStat {
     pub modified_ms: Option<i64>,
     pub is_dir: bool,
     pub is_file: bool,
+    pub is_symlink: bool,
 }
 
 pub struct SftpClient {
@@ -94,37 +95,52 @@ impl SftpClient {
                 .await
                 .map_err(|error| TransportError::Ssh(format!("创建下载目录失败: {error}")))?;
         }
-        let mut local = tokio::fs::File::create(local_path)
-            .await
-            .map_err(|error| TransportError::Ssh(format!("创建本地文件失败: {error}")))?;
-        let mut buffer = vec![0_u8; 64 * 1024];
-        let mut written = 0_u64;
-        loop {
-            let read = tokio::select! {
-                _ = cancel.cancelled() => {
-                    let _ = remote.close().await;
-                    drop(local);
-                    let _ = tokio::fs::remove_file(local_path).await;
-                    return Err(TransportError::Cancelled);
+        // Download into a sibling temporary file and rename only once the
+        // whole file arrived, so a cancelled or failed transfer never
+        // damages an existing local file.
+        let temporary_path = temporary_sibling_path(local_path);
+        let result: Result<u64, TransportError> = async {
+            let mut local = tokio::fs::File::create(&temporary_path)
+                .await
+                .map_err(|error| TransportError::Ssh(format!("创建本地文件失败: {error}")))?;
+            let mut buffer = vec![0_u8; 64 * 1024];
+            let mut written = 0_u64;
+            loop {
+                let read = tokio::select! {
+                    _ = cancel.cancelled() => return Err(TransportError::Cancelled),
+                    read = remote.read(&mut buffer) => read
+                        .map_err(|error| TransportError::Ssh(format!("读取远程文件失败: {error}")))?,
+                };
+                if read == 0 {
+                    break;
                 }
-                read = remote.read(&mut buffer) => read
-                    .map_err(|error| TransportError::Ssh(format!("读取远程文件失败: {error}")))?,
-            };
-            if read == 0 {
-                break;
+                local
+                    .write_all(&buffer[..read])
+                    .await
+                    .map_err(|error| TransportError::Ssh(format!("写入本地文件失败: {error}")))?;
+                written += read as u64;
+                on_progress(written, total);
             }
             local
-                .write_all(&buffer[..read])
+                .flush()
                 .await
-                .map_err(|error| TransportError::Ssh(format!("写入本地文件失败: {error}")))?;
-            written += read as u64;
-            on_progress(written, total);
+                .map_err(|error| TransportError::Ssh(format!("刷新本地文件失败: {error}")))?;
+            local
+                .sync_all()
+                .await
+                .map_err(|error| TransportError::Ssh(format!("同步本地文件失败: {error}")))?;
+            drop(local);
+            tokio::fs::rename(&temporary_path, local_path)
+                .await
+                .map_err(|error| TransportError::Ssh(format!("替换本地文件失败: {error}")))?;
+            Ok(written)
         }
-        local
-            .flush()
-            .await
-            .map_err(|error| TransportError::Ssh(format!("刷新本地文件失败: {error}")))?;
-        Ok(written)
+        .await;
+        let _ = remote.close().await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(&temporary_path).await;
+        }
+        result
     }
 
     pub async fn upload<F>(
@@ -251,6 +267,21 @@ impl SftpClient {
         }
     }
 
+    /// Like [`Self::stat`] but never follows a symbolic link at the final path
+    /// component. Callers that operate on a path tree root use this to reject
+    /// symlinks instead of traversing through them.
+    pub async fn lstat(&self, remote_path: &str) -> Result<Option<SftpFileStat>, TransportError> {
+        match self.session.symlink_metadata(remote_path).await {
+            Ok(metadata) => Ok(Some(file_stat(&metadata))),
+            Err(russh_sftp::client::error::Error::Status(status))
+                if status.status_code == StatusCode::NoSuchFile =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(sftp_error(error)),
+        }
+    }
+
     pub async fn read_file(
         &self,
         remote_path: &str,
@@ -267,6 +298,7 @@ impl SftpClient {
                 modified_ms: None,
                 is_dir: false,
                 is_file: true,
+                is_symlink: false,
             });
         if stat.is_dir {
             let _ = remote.close().await;
@@ -314,6 +346,7 @@ impl SftpClient {
                 modified_ms: None,
                 is_dir: false,
                 is_file: true,
+                is_symlink: false,
             });
         if stat.is_dir {
             let _ = remote.close().await;
@@ -353,6 +386,15 @@ impl SftpClient {
         bytes: &[u8],
         expected: Option<&SftpFileStat>,
     ) -> Result<SftpFileStat, TransportError> {
+        if self
+            .lstat(remote_path)
+            .await?
+            .is_some_and(|stat| stat.is_symlink)
+        {
+            return Err(TransportError::SftpConflict(
+                "目标是符号链接，拒绝写入".to_owned(),
+            ));
+        }
         let current = self.stat(remote_path).await?;
         match (current.as_ref(), expected) {
             (None, None) => {}
@@ -375,24 +417,46 @@ impl SftpClient {
                 ));
             }
         }
-        let mut remote = self.session.create(remote_path).await.map_err(sftp_error)?;
-        remote
-            .write_all(bytes)
-            .await
-            .map_err(|error| TransportError::Ssh(format!("写入远程文件失败: {error}")))?;
-        remote
-            .flush()
-            .await
-            .map_err(|error| TransportError::Ssh(format!("刷新远程文件失败: {error}")))?;
-        remote
-            .close()
-            .await
-            .map_err(|error| TransportError::Ssh(format!("关闭远程文件失败: {error}")))?;
+        // Write to a sibling temporary path and rename over the destination
+        // only after the content is flushed, so a interrupted write cannot
+        // leave a truncated remote file behind.
+        let temporary_path = format!(
+            "{}.orbitdesk-tmp-{}-{}",
+            remote_path,
+            std::process::id(),
+            unix_nanos()
+        );
+        let write_result: Result<(), TransportError> = async {
+            let mut remote = self
+                .session
+                .create(temporary_path.as_str())
+                .await
+                .map_err(sftp_error)?;
+            remote
+                .write_all(bytes)
+                .await
+                .map_err(|error| TransportError::Ssh(format!("写入远程文件失败: {error}")))?;
+            remote
+                .flush()
+                .await
+                .map_err(|error| TransportError::Ssh(format!("刷新远程文件失败: {error}")))?;
+            remote
+                .close()
+                .await
+                .map_err(|error| TransportError::Ssh(format!("关闭远程文件失败: {error}")))?;
+            self.rename(&temporary_path, remote_path).await
+        }
+        .await;
+        if write_result.is_err() {
+            let _ = self.session.remove_file(temporary_path.as_str()).await;
+            write_result?;
+        }
         Ok(self.stat(remote_path).await?.unwrap_or(SftpFileStat {
             size: bytes.len() as u64,
             modified_ms: None,
             is_dir: false,
             is_file: true,
+            is_symlink: false,
         }))
     }
 
@@ -462,6 +526,7 @@ fn file_stat(metadata: &FileAttributes) -> SftpFileStat {
         modified_ms: file_modified_ms(metadata),
         is_dir: metadata.is_dir(),
         is_file: metadata.file_type().is_file(),
+        is_symlink: metadata.is_symlink(),
     }
 }
 
@@ -471,6 +536,25 @@ fn join_remote(root: &str, name: &str) -> String {
     } else {
         format!("{}/{}", root.trim_end_matches('/'), name)
     }
+}
+
+fn unix_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0)
+}
+
+fn temporary_sibling_path(path: &Path) -> std::path::PathBuf {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("download");
+    path.with_file_name(format!(
+        ".{file_name}.{}-{}.orbitpart",
+        std::process::id(),
+        unix_nanos()
+    ))
 }
 
 fn sftp_error(error: russh_sftp::client::error::Error) -> TransportError {
