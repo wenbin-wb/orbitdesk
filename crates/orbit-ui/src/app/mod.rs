@@ -118,6 +118,9 @@ pub struct OrbitShell {
     window_bounds_subscription: Option<Subscription>,
     log_clear_confirm: Option<u64>,
     log_filter_input: Option<Entity<InputState>>,
+    log_filter_subscription: Option<Subscription>,
+    snippet_search_input: Option<Entity<InputState>>,
+    snippet_search_subscription: Option<Subscription>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -496,6 +499,9 @@ impl OrbitShell {
             window_bounds_subscription: None,
             log_clear_confirm: None,
             log_filter_input: None,
+            log_filter_subscription: None,
+            snippet_search_input: None,
+            snippet_search_subscription: None,
         };
         if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
             && let Some(section) = preview_section(&section)
@@ -576,6 +582,9 @@ impl OrbitShell {
                     window_bounds_subscription: None,
                     log_clear_confirm: None,
                     log_filter_input: None,
+                    log_filter_subscription: None,
+                    snippet_search_input: None,
+                    snippet_search_subscription: None,
                 }
             }
             Ok(_) => {
@@ -645,6 +654,9 @@ impl OrbitShell {
                     window_bounds_subscription: None,
                     log_clear_confirm: None,
                     log_filter_input: None,
+                    log_filter_subscription: None,
+                    snippet_search_input: None,
+                    snippet_search_subscription: None,
                 };
                 if shell.system_auto_refresh {
                     shell.start_system_auto_refresh(cx);
@@ -702,6 +714,9 @@ impl OrbitShell {
             window_bounds_subscription: None,
             log_clear_confirm: None,
             log_filter_input: None,
+            log_filter_subscription: None,
+            snippet_search_input: None,
+            snippet_search_subscription: None,
         }
     }
 
@@ -903,7 +918,24 @@ impl Render for OrbitShell {
                 }
                 if self.log_filter_input.is_none() {
                     let input = cx.new(|cx| InputState::new(window, cx).placeholder("过滤日志行…"));
+                    let subscription = cx.subscribe(&input, |_this, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    });
                     self.log_filter_input = Some(input);
+                    self.log_filter_subscription = Some(subscription);
+                }
+                if self.snippet_search_input.is_none() {
+                    let input =
+                        cx.new(|cx| InputState::new(window, cx).placeholder("搜索快捷指令…"));
+                    let subscription = cx.subscribe(&input, |_this, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    });
+                    self.snippet_search_input = Some(input);
+                    self.snippet_search_subscription = Some(subscription);
                 }
                 let mut root = v_flex()
                     .id("orbit-shell")

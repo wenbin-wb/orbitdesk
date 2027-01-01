@@ -25,8 +25,8 @@ impl OrbitShell {
             .child(
                 h_flex()
                     .items_center()
-                    .gap(px(10.))
-                    .px(px(20.))
+                    .gap(px(8.))
+                    .px(px(16.))
                     .pt(px(14.))
                     .pb(px(14.))
                     .child(theme::brand_tile(28.))
@@ -36,6 +36,29 @@ impl OrbitShell {
                             .font_semibold()
                             .text_color(theme::text_strong())
                             .child("OrbitDesk"),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("collapse-sidebar")
+                            .size(px(26.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::tab_hover()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar_collapsed = true;
+                                this.persist_sidebar_collapsed();
+                                cx.notify();
+                            }))
+                            .child(theme::icon(
+                                IconName::PanelLeftClose,
+                                15.,
+                                theme::text_faint(),
+                            ))
+                            .test_support(),
                     ),
             )
             .child(
@@ -204,6 +227,8 @@ impl OrbitShell {
             .pb(px(10.))
             .gap(px(2.))
             .bg(theme::shell())
+            .child(theme::brand_tile(28.))
+            .child(div().h(px(8.)))
             .child(
                 div()
                     .id("expand-sidebar")
@@ -219,10 +244,14 @@ impl OrbitShell {
                         this.persist_sidebar_collapsed();
                         cx.notify();
                     }))
-                    .child(theme::brand_tile(28.))
+                    .child(theme::icon(
+                        IconName::PanelLeftOpen,
+                        17.,
+                        theme::text_muted(),
+                    ))
                     .test_support(),
             )
-            .child(div().h(px(10.)));
+            .child(div().h(px(6.)));
         for section in AppSection::ALL {
             let active = self.model.active_section == section;
             rail = rail.child(

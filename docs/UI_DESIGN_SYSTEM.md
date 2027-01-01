@@ -75,7 +75,7 @@
 - 底部动作行：设置（`open-settings`）与刷新（`sidebar-refresh`）两个 32px 图标按钮，柔和描边。
 - 选中态为 `surface_hover` 圆角底 + 近白文字与图标；未选中为 `text_muted`；悬停 `surface_raised`。
 - 侧栏不重复节点列表：节点切换与分组筛选集中在主机页。
-- **折叠**：顶栏 `toggle-sidebar`、快捷键 `⌘B`（macOS）/ `Ctrl+Shift+B`（其他平台）或命令面板「切换侧栏折叠」将侧栏折叠为 60px 图标栏（品牌标 `expand-sidebar`、导航图标、工具图标、工作区状态点、设置与刷新），再次点击展开；折叠状态保存到工作区设置 `ui.sidebarCollapsed`，重启后保持。
+- **折叠**：侧栏标题行右侧 `collapse-sidebar`、顶栏 `toggle-sidebar`、快捷键 `⌘B`（macOS）/ `Ctrl+Shift+B`（其他平台）或命令面板「切换侧栏折叠」将侧栏折叠为 60px 图标栏（品牌标、`expand-sidebar` 展开按钮、导航图标、工具图标、工作区状态点、设置与刷新）；折叠状态保存到工作区设置 `ui.sidebarCollapsed`，重启后保持。
 
 ### 工作区面板
 
@@ -154,6 +154,7 @@
 ### 快捷指令（Snippets）
 
 - 侧栏 `快捷指令`（`nav-snippets`）与命令面板「前往 · 快捷指令」进入；48px 页头显示标题、条目数与当前节点，右侧为 44px 图标栏。
+- 页头 `snippet-search-input` 按名称或命令过滤，计数显示为 `匹配/总数 条`，无匹配时显示空态。
 - 表单卡：名称（`snippet-name-input`，可选）、命令（`snippet-command-input`）与主按钮 `snippet-save`（编辑时显示 `snippet-cancel`）；空命令会被拒绝并在表单内显示红色错误。
 - 列表卡：图标、名称与等宽命令预览，右侧为 `snippet-run-{id}`「发送到终端」近白主按钮、`snippet-copy-{id}` 复制、`snippet-edit-{id}` 编辑与 `snippet-delete-{id}` 删除。
 - 安全：`snippet-fill-{id}`「仅填充」只写入不回车；高风险命令（rm -rf / reboot / dd / mkfs 等）标记「高风险」，点击 `snippet-run-{id}` 后展开行内确认条（`snippet-run-confirm-{id}` / `snippet-run-cancel-{id}`）；删除需 `snippet-delete-confirm-{id}` 确认；连接前发送按顺序进入 `pending_commands` 队列。
@@ -179,7 +180,7 @@
 ### 设置对话框
 
 - 入口：侧栏底部 `open-settings`、折叠图标栏的设置图标、命令面板「打开设置」；窗口 `settings-dialog` 为 560px 居中弹层，底部「完成」（`settings-done`）或右上角关闭（`settings-close`）。
-- 界面：`settings-sidebar` 切换侧栏折叠（与 `toggle-sidebar` / `⌘B` 同一状态）；`settings-host-view-list` / `settings-host-view-grid` 切换主机列表/网格视图。
+- 界面：`settings-host-view-list` / `settings-host-view-grid` 切换主机列表/网格视图（侧栏折叠在侧栏/顶栏直接操作，不放在设置里）。
 - 终端与监控：`settings-font-dec` / `settings-font-inc` 调整终端字号（9–20px）；`settings-auto-refresh` 切换系统监控自动刷新；全部即时生效并复用已有持久化键（`ui.sidebarCollapsed`、`ui.terminalFontSize`、`autoRefresh`）。
 - 工作区信息卡：工作区名称、数据目录（或预览说明）与主机/在线数量；页脚说明偏好只保存在本地工作区。
 
@@ -203,12 +204,12 @@
 
 - 自定义交互元素通过 `TestSupportExt::test_support()` 注册到 GPUI 测试观察器；内置 `Button`、`Input`、`Label` 自带注册。
 - 核心测试 ID：`node-{id}`、`nav-{section}`、`open-intranet`、`toggle-status`、`back-to-fleet`、`probe-host-key`、`workspace-password`、`unlock-workspace`、`unlock-error`、`refresh-workspace` / `reset-demo`。
-- 侧栏：`toggle-sidebar`、`expand-sidebar`、`sidebar-forwards`、`sidebar-backup`、`open-settings`、`sidebar-refresh`、`rail-snippets`、`rail-logs`、`rail-known-hosts`、`rail-settings`。
+- 侧栏：`toggle-sidebar`、`collapse-sidebar`、`expand-sidebar`、`sidebar-forwards`、`sidebar-backup`、`open-settings`、`sidebar-refresh`、`rail-snippets`、`rail-logs`、`rail-known-hosts`、`rail-settings`。
 - 主机页：`node-search`、`quick-connect`、`new-node`、`filter-all`、`filter-group-{n}`、`edit-node`、`delete-node`。
-- 主机视图与快捷指令：`host-view-list`、`host-view-grid`、`snippets-scroll`、`snippet-name-input`、`snippet-command-input`、`snippet-save`、`snippet-cancel`、`snippet-run-{id}`、`snippet-fill-{id}`、`snippet-run-confirm-{id}`、`snippet-run-cancel-{id}`、`snippet-copy-{id}`、`snippet-edit-{id}`、`snippet-delete-{id}`、`snippet-delete-confirm-{id}`、`snippet-delete-cancel-{id}`。
+- 主机视图与快捷指令：`host-view-list`、`host-view-grid`、`snippets-scroll`、`snippet-search-input`、`snippet-name-input`、`snippet-command-input`、`snippet-save`、`snippet-cancel`、`snippet-run-{id}`、`snippet-fill-{id}`、`snippet-run-confirm-{id}`、`snippet-run-cancel-{id}`、`snippet-copy-{id}`、`snippet-edit-{id}`、`snippet-delete-{id}`、`snippet-delete-confirm-{id}`、`snippet-delete-cancel-{id}`。
 - 会话日志：`nav-logs`、`session-log-tabs`、`session-log-tab-{id}`、`session-log-scroll`、`session-log-filter`、`session-log-copy`、`session-log-export`、`session-log-clear`、`session-log-clear-confirm`、`session-log-clear-cancel`、`logs-open-terminal`。
 - 已知主机：`nav-known-hosts`、`known-hosts-scroll`、`known-host-probe-{id}`、`known-host-reset-{id}`、`known-host-reset-confirm-{id}`、`known-host-reset-cancel-{id}`。
-- 设置：`open-settings`、`settings-dialog`、`settings-close`、`settings-done`、`settings-sidebar`、`settings-host-view-list`、`settings-host-view-grid`、`settings-font-dec`、`settings-font-inc`、`settings-auto-refresh`。
+- 设置：`open-settings`、`settings-dialog`、`settings-close`、`settings-done`、`settings-host-view-list`、`settings-host-view-grid`、`settings-font-dec`、`settings-font-inc`、`settings-auto-refresh`。
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`、`terminal-search-open`、`terminal-search-input`、`terminal-search-prev`、`terminal-search-next`、`terminal-search-close`。
 - 终端字号与屏幕复制：`terminal-font-dec`、`terminal-font-inc`、`terminal-copy-screen`、`terminal-open-snippets`、`terminal-open-logs`。
 - 文件工作台：`file-up`、`files-refresh`、`files-sort`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`files-bookmark-toggle`、`file-bookmark-{index}`、`file-recent-{index}`、`file-download-dir-{name}`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。

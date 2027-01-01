@@ -69,12 +69,14 @@ fn sidebar_collapses_to_icon_rail_and_expands(cx: &mut TestAppContext) {
 
     cx.update(|window, app| {
         window.render_frame(app);
+        assert!(window.try_find("collapse-sidebar").is_some());
 
-        window.click("toggle-sidebar", app);
+        window.click("collapse-sidebar", app);
         window.render_frame(app);
         assert!(view.read(app).sidebar_collapsed);
         assert!(window.try_find("nav-terminal").is_some());
         assert!(window.try_find("expand-sidebar").is_some());
+        assert!(window.try_find("collapse-sidebar").is_none());
 
         window.click("nav-snippets", app);
         window.render_frame(app);
@@ -83,7 +85,13 @@ fn sidebar_collapses_to_icon_rail_and_expands(cx: &mut TestAppContext) {
         window.click("expand-sidebar", app);
         window.render_frame(app);
         assert!(!view.read(app).sidebar_collapsed);
+        assert!(window.try_find("collapse-sidebar").is_some());
         assert!(window.try_find("toggle-sidebar").is_some());
+
+        window.click("toggle-sidebar", app);
+        window.render_frame(app);
+        assert!(view.read(app).sidebar_collapsed);
+        assert!(window.try_find("expand-sidebar").is_some());
     });
 }
 
@@ -97,6 +105,23 @@ fn snippets_add_edit_delete_and_validate_in_demo(cx: &mut TestAppContext) {
         window.click("nav-snippets", app);
         window.render_frame(app);
         assert!(window.try_find("snippets-scroll").is_some());
+        assert!(window.try_find("snippet-search-input").is_some());
+
+        let search = view
+            .read(app)
+            .snippet_search_input
+            .clone()
+            .expect("snippet search input");
+        search.update(app, |state, cx| {
+            state.set_value("df", window, cx);
+        });
+        window.render_frame(app);
+        assert!(window.try_find("snippet-run-1").is_some());
+        assert!(window.try_find("snippet-run-2").is_none());
+        search.update(app, |state, cx| {
+            state.set_value("", window, cx);
+        });
+        window.render_frame(app);
 
         window.click("snippet-save", app);
         window.render_frame(app);
@@ -261,6 +286,19 @@ fn dangerous_snippet_commands_are_detected() {
     assert!(super::snippets::is_dangerous_command("mkfs.ext4 /dev/sdb"));
     assert!(!super::snippets::is_dangerous_command("df -h"));
     assert!(!super::snippets::is_dangerous_command("echo asphalt"));
+}
+
+#[test]
+fn snippet_search_matches_name_and_command() {
+    let snippet = super::snippets::SnippetEntry {
+        id: 1,
+        name: "磁盘占用".to_owned(),
+        command: "df -h".to_owned(),
+    };
+    assert!(super::snippets::snippet_matches_query(&snippet, ""));
+    assert!(super::snippets::snippet_matches_query(&snippet, "磁盘"));
+    assert!(super::snippets::snippet_matches_query(&snippet, "df"));
+    assert!(!super::snippets::snippet_matches_query(&snippet, "uptime"));
 }
 
 #[gpui_kit::test]
@@ -451,10 +489,7 @@ fn settings_dialog_toggles_preferences_and_closes(cx: &mut TestAppContext) {
         window.render_frame(app);
         assert!(view.read(app).settings_open);
         assert!(window.try_find("settings-dialog").is_some());
-
-        window.click("settings-sidebar", app);
-        window.render_frame(app);
-        assert!(view.read(app).sidebar_collapsed);
+        assert!(window.try_find("settings-sidebar").is_none());
 
         window.click("settings-host-view-grid", app);
         window.render_frame(app);
@@ -472,7 +507,6 @@ fn settings_dialog_toggles_preferences_and_closes(cx: &mut TestAppContext) {
         window.render_frame(app);
         assert!(!view.read(app).settings_open);
         assert!(window.try_find("settings-dialog").is_none());
-        assert!(window.try_find("expand-sidebar").is_some());
     });
 }
 

@@ -25,11 +25,6 @@ impl OrbitShell {
     pub(super) fn settings_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let workspace_name = self.workspace_display_name();
         let workspace_hint = self.workspace_hint();
-        let sidebar_label = if self.sidebar_collapsed {
-            "已折叠"
-        } else {
-            "已展开"
-        };
         let auto_label = if self.system_auto_refresh {
             "已开启"
         } else {
@@ -123,27 +118,6 @@ impl OrbitShell {
                             .py(px(14.))
                             .gap(px(10.))
                             .child(settings_section_caption("界面"))
-                            .child(settings_row(
-                                "侧边栏",
-                                "折叠为 60px 图标栏，快捷键 ⌘B / Ctrl+Shift+B",
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .child(
-                                        Button::new("settings-sidebar")
-                                            .secondary()
-                                            .h(px(28.))
-                                            .px(px(10.))
-                                            .rounded(px(6.))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.sidebar_collapsed = !this.sidebar_collapsed;
-                                                this.persist_sidebar_collapsed();
-                                                cx.notify();
-                                            }))
-                                            .label(sidebar_label),
-                                    )
-                                    .into_any_element(),
-                            ))
                             .child(settings_row(
                                 "主机视图",
                                 "列表适合批量浏览，网格以卡片展示",

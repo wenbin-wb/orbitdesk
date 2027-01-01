@@ -91,6 +91,17 @@ impl OrbitShell {
     pub(super) fn snippets_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.model.selected().cloned();
         let editing = self.snippet_editing.is_some();
+        let query = self
+            .snippet_search_input
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        let visible = self
+            .snippets
+            .iter()
+            .filter(|snippet| snippet_matches_query(snippet, &query))
+            .cloned()
+            .collect::<Vec<_>>();
 
         let form = v_flex()
             .w_full()
@@ -162,8 +173,7 @@ impl OrbitShell {
                     .child("名称可选；「仅填充」只写入不回车，「发送到终端」会回车执行，高风险命令需二次确认。"),
             );
 
-        let rows = self
-            .snippets
+        let rows = visible
             .iter()
             .map(|snippet| {
                 let run_command = snippet.command.clone();
@@ -489,6 +499,29 @@ impl OrbitShell {
                         .child("在上方填写名称和命令，保存后即可一键发送到终端。"),
                 )
                 .into_any_element()
+        } else if visible.is_empty() {
+            v_flex()
+                .w_full()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .py(px(48.))
+                .child(icon_tile(IconName::Search, theme::text_faint(), 44.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_medium()
+                        .text_color(theme::text_body())
+                        .child("没有匹配的快捷指令"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(theme::text_faint())
+                        .child("换个关键词，或清空搜索框查看全部指令。"),
+                )
+                .into_any_element()
         } else {
             v_flex()
                 .w_full()
@@ -534,9 +567,20 @@ impl OrbitShell {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(theme::text_faint())
-                                    .child(format!("{} 条", self.snippets.len())),
+                                    .child(if query.is_empty() {
+                                        format!("{} 条", self.snippets.len())
+                                    } else {
+                                        format!("{}/{} 条", visible.len(), self.snippets.len())
+                                    }),
                             )
                             .child(div().flex_1())
+                            .when_some(self.snippet_search_input.as_ref(), |this, input| {
+                                this.child(
+                                    div().w(px(190.)).child(
+                                        Input::new(input).id("snippet-search-input").w_full(),
+                                    ),
+                                )
+                            })
                             .when_some(selected, |this, node| this.child(node_context_chip(&node))),
                     )
                     .child(
@@ -756,6 +800,13 @@ impl OrbitShell {
         }
         cx.notify();
     }
+}
+
+pub(super) fn snippet_matches_query(snippet: &SnippetEntry, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    snippet.name.to_lowercase().contains(query) || snippet.command.to_lowercase().contains(query)
 }
 
 pub(super) fn is_dangerous_command(command: &str) -> bool {
