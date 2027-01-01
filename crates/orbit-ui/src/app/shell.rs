@@ -4,6 +4,9 @@ use super::*;
 
 impl OrbitShell {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.sidebar_collapsed {
+            return self.sidebar_rail(cx);
+        }
         let (workspace_label, workspace_dot) = match &self.binding {
             RuntimeBinding::Demo => ("预览工作区", theme::success()),
             RuntimeBinding::Open { .. } => ("本地工作区", theme::success()),
@@ -33,6 +36,29 @@ impl OrbitShell {
                             .font_semibold()
                             .text_color(theme::text_strong())
                             .child("OrbitDesk"),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("collapse-sidebar")
+                            .size(px(26.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::tab_hover()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar_collapsed = true;
+                                this.persist_sidebar_collapsed();
+                                cx.notify();
+                            }))
+                            .child(theme::icon(
+                                IconName::PanelLeftClose,
+                                15.,
+                                theme::text_faint(),
+                            ))
+                            .test_support(),
                     ),
             )
             .child(
@@ -191,6 +217,147 @@ impl OrbitShell {
                     ),
             )
             .into_any_element()
+    }
+
+    fn sidebar_rail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let workspace_dot = match &self.binding {
+            RuntimeBinding::Demo | RuntimeBinding::Open { .. } => theme::success(),
+            RuntimeBinding::Locked { .. } => theme::warning(),
+            RuntimeBinding::Failed { .. } => theme::danger(),
+        };
+        let mut rail = v_flex()
+            .w(px(60.))
+            .h_full()
+            .flex_shrink_0()
+            .items_center()
+            .pt(px(12.))
+            .pb(px(10.))
+            .gap(px(2.))
+            .bg(theme::shell())
+            .child(
+                div()
+                    .id("expand-sidebar")
+                    .size(px(36.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::tab_hover()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sidebar_collapsed = false;
+                        this.persist_sidebar_collapsed();
+                        cx.notify();
+                    }))
+                    .child(theme::brand_tile(28.))
+                    .test_support(),
+            )
+            .child(div().h(px(10.)));
+        for section in AppSection::ALL {
+            let active = self.model.active_section == section;
+            rail = rail.child(
+                self.rail_item(
+                    format!("nav-{}", section.id()),
+                    section_icon(section),
+                    active,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.enter_section(section, window, cx);
+                }))
+                .test_support(),
+            );
+        }
+        rail.child(
+            div()
+                .w(px(26.))
+                .h(px(1.))
+                .my(px(6.))
+                .bg(theme::hairline_soft()),
+        )
+        .child(
+            self.rail_item(
+                "sidebar-forwards".to_owned(),
+                IconName::ArrowLeftRight,
+                false,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_port_forward_dialog(window, cx);
+            }))
+            .test_support(),
+        )
+        .child(
+            self.rail_item("sidebar-backup".to_owned(), IconName::Archive, false)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_backup_export(window, cx);
+                }))
+                .test_support(),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .id("sidebar-workspace-status")
+                .size(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme::hairline_soft())
+                .child(div().size(px(8.)).rounded(px(999.)).bg(workspace_dot))
+                .test_support(),
+        )
+        .child(div().h(px(4.)))
+        .child(
+            self.rail_item(
+                "sidebar-command-palette".to_owned(),
+                IconName::Search,
+                false,
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_command_palette(window, cx);
+            }))
+            .test_support(),
+        )
+        .child(
+            self.rail_item("sidebar-refresh".to_owned(), IconName::RefreshCw, false)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.refresh_model(cx);
+                }))
+                .test_support(),
+        )
+        .into_any_element()
+    }
+
+    fn rail_item(&self, id: String, icon: IconName, active: bool) -> Stateful<Div> {
+        div()
+            .id(id)
+            .size(px(36.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .when(active, |this| this.bg(theme::surface_hover()))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::surface_raised()))
+            .child(theme::icon(
+                icon,
+                18.,
+                if active {
+                    theme::text_strong()
+                } else {
+                    theme::text_muted()
+                },
+            ))
+    }
+
+    pub(super) fn persist_sidebar_collapsed(&self) {
+        if let Some(runtime) = self.open_runtime() {
+            save_sidebar_collapsed(&runtime, self.sidebar_collapsed);
+        }
+    }
+
+    pub(super) fn sidebar_width(&self) -> f32 {
+        if self.sidebar_collapsed { 60. } else { 208. }
     }
 
     pub(super) fn nav_item(&self, section: AppSection, cx: &mut Context<Self>) -> AnyElement {
@@ -364,12 +531,21 @@ impl OrbitShell {
                     .pr(px(10.))
                     .items_center()
                     .gap(px(6.))
-                    .child(icon_button("toggle-sidebar", IconName::PanelLeft).on_click(
-                        cx.listener(|this, _, _, cx| {
+                    .child(
+                        icon_button(
+                            "toggle-sidebar",
+                            if self.sidebar_collapsed {
+                                IconName::PanelLeftOpen
+                            } else {
+                                IconName::PanelLeftClose
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
                             this.sidebar_collapsed = !this.sidebar_collapsed;
+                            this.persist_sidebar_collapsed();
                             cx.notify();
-                        }),
-                    ))
+                        })),
+                    )
                     .when(session_open, |this| {
                         this.child(
                             h_flex()
@@ -836,6 +1012,7 @@ pub(super) fn nav_label(section: AppSection) -> &'static str {
         AppSection::Files => "文件",
         AppSection::System => "监控",
         AppSection::Ai => "AI 助手",
+        AppSection::Snippets => "快捷指令",
     }
 }
 
@@ -849,6 +1026,32 @@ fn sidebar_caption(label: &'static str) -> AnyElement {
         .text_color(theme::text_faint())
         .child(label)
         .into_any_element()
+}
+
+pub(super) fn load_sidebar_collapsed(runtime: &NativeRuntime) -> bool {
+    runtime
+        .settings_blocking()
+        .ok()
+        .and_then(|settings| {
+            settings
+                .extra
+                .get("ui.sidebarCollapsed")
+                .and_then(serde_json::Value::as_bool)
+        })
+        .unwrap_or(false)
+}
+
+fn save_sidebar_collapsed(runtime: &NativeRuntime, collapsed: bool) {
+    if let Ok(mut settings) = runtime.settings_blocking() {
+        let key = "ui.sidebarCollapsed";
+        if settings.extra.get(key).and_then(serde_json::Value::as_bool) == Some(collapsed) {
+            return;
+        }
+        settings
+            .extra
+            .insert(key.to_owned(), serde_json::Value::Bool(collapsed));
+        let _ = runtime.save_settings_blocking(settings);
+    }
 }
 
 pub(super) fn offline_module_banner(node: Option<&NodeSummary>) -> AnyElement {

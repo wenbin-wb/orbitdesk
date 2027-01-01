@@ -63,6 +63,171 @@ fn native_shell_renders_and_drives_node_and_browser_state(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn sidebar_collapses_to_icon_rail_and_expands(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("collapse-sidebar").is_some());
+
+        window.click("toggle-sidebar", app);
+        window.render_frame(app);
+        assert!(view.read(app).sidebar_collapsed);
+        assert!(window.try_find("nav-terminal").is_some());
+        assert!(window.try_find("expand-sidebar").is_some());
+        assert!(window.try_find("collapse-sidebar").is_none());
+
+        window.click("nav-snippets", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).model.active_section, AppSection::Snippets);
+
+        window.click("expand-sidebar", app);
+        window.render_frame(app);
+        assert!(!view.read(app).sidebar_collapsed);
+        assert!(window.try_find("collapse-sidebar").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn snippets_add_edit_delete_and_validate_in_demo(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("nav-snippets", app);
+        window.render_frame(app);
+        assert!(window.try_find("snippets-scroll").is_some());
+
+        window.click("snippet-save", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).snippets.len(), 3);
+        assert!(view.read(app).snippet_error.is_some());
+
+        view.update(app, |shell, cx| {
+            let name = shell.snippet_name_input.clone().expect("name input");
+            let command = shell.snippet_command_input.clone().expect("command input");
+            name.update(cx, |state, cx| state.set_value("看负载", window, cx));
+            command.update(cx, |state, cx| state.set_value("uptime", window, cx));
+        });
+        window.click("snippet-save", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .snippets
+                .iter()
+                .any(|snippet| snippet.name == "看负载" && snippet.command == "uptime")
+        );
+        assert!(view.read(app).snippet_error.is_none());
+
+        let id = view.read(app).snippets.last().expect("snippet").id;
+        window.click(format!("snippet-edit-{id}"), app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).snippet_editing, Some(id));
+        view.update(app, |shell, cx| {
+            let command = shell.snippet_command_input.clone().expect("command input");
+            command.update(cx, |state, cx| state.set_value("uptime -p", window, cx));
+        });
+        window.click("snippet-save", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .snippets
+                .iter()
+                .any(|snippet| snippet.command == "uptime -p")
+        );
+        assert!(view.read(app).snippet_editing.is_none());
+
+        window.click(format!("snippet-delete-{id}"), app);
+        window.render_frame(app);
+        assert!(
+            !view
+                .read(app)
+                .snippets
+                .iter()
+                .any(|snippet| snippet.id == id)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn hosts_grid_view_toggle_keeps_selection_and_actions(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert_eq!(view.read(app).host_view, super::HostViewMode::List);
+
+        window.click("host-view-grid", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).host_view, super::HostViewMode::Grid);
+        assert!(window.try_find("node-gpu-lab-03").is_some());
+
+        window.click("node-gpu-lab-03", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).model.selected_node, Some(2));
+        assert!(window.try_find("toggle-status").is_some());
+
+        window.click("toggle-status", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .model
+                .selected()
+                .expect("selected")
+                .is_online()
+        );
+
+        window.click("host-view-list", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).host_view, super::HostViewMode::List);
+        assert!(window.try_find("node-gpu-lab-03").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn sidebar_state_and_snippets_persist_in_runtime_settings(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let runtime = NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("toggle-sidebar", app);
+        window.render_frame(app);
+        assert!(view.read(app).sidebar_collapsed);
+        window.click("nav-snippets", app);
+        window.render_frame(app);
+        view.update(app, |shell, cx| {
+            let name = shell.snippet_name_input.clone().expect("name input");
+            let command = shell.snippet_command_input.clone().expect("command input");
+            name.update(cx, |state, cx| state.set_value("磁盘", window, cx));
+            command.update(cx, |state, cx| state.set_value("df -h", window, cx));
+        });
+        window.click("snippet-save", app);
+        window.render_frame(app);
+    });
+
+    let reopened = NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("reopen");
+    let settings = reopened.settings_blocking().expect("settings");
+    assert_eq!(
+        settings
+            .extra
+            .get("ui.sidebarCollapsed")
+            .and_then(|value| value.as_bool()),
+        Some(true)
+    );
+    assert!(super::shell::load_sidebar_collapsed(&reopened));
+    let snippets = super::snippets::load_snippets(&reopened);
+    assert_eq!(snippets.len(), 1);
+    assert_eq!(snippets[0].name, "磁盘");
+    assert_eq!(snippets[0].command, "df -h");
+}
+
+#[gpui_kit::test]
 fn command_palette_opens_filters_selects_and_toggles(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     cx.update(super::bind_command_keys);
@@ -926,6 +1091,7 @@ fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut Tes
                 grid_bounds: Default::default(),
                 selection: None,
                 search: None,
+                pending_command: None,
             });
             shell.active_terminal = Some(99);
             shell.model.select_section(AppSection::Terminal);
@@ -937,7 +1103,7 @@ fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut Tes
     vcx.update(|window, app| {
         assert!(window.try_find("terminal-surface").is_some());
         assert!(window.try_find("terminal-scroll-bottom").is_none());
-        let expected_size = super::terminal_size_for_window(window);
+        let expected_size = super::terminal_size_for_window(window, 208.0);
         let resized = &view.read(app).terminal_tabs[0].snapshot.size;
         assert_eq!((resized.cols, resized.rows), expected_size);
 

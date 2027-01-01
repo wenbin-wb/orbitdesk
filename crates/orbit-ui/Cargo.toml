@@ -12,12 +12,12 @@ gpui-kit.workspace = true
 orbit-domain = { path = "../orbit-domain" }
 orbit-runtime = { path = "../orbit-runtime" }
 orbit-terminal = { path = "../orbit-terminal" }
+serde_json.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 orbit-storage = { path = "../orbit-storage" }
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

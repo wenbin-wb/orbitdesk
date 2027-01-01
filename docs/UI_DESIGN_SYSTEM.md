@@ -75,6 +75,7 @@
 - 底部动作行：`命令面板`（`sidebar-command-palette`）与刷新图标按钮（`sidebar-refresh`），32px 高、柔和描边。
 - 选中态为 `surface_hover` 圆角底 + 近白文字与图标；未选中为 `text_muted`；悬停 `surface_raised`。
 - 侧栏不重复节点列表：节点切换与分组筛选集中在主机页。
+- **折叠**：顶栏 `toggle-sidebar` 或侧栏标题栏的 `collapse-sidebar` 将侧栏折叠为 60px 图标栏（品牌标 `expand-sidebar`、6 个导航图标、工具图标、工作区状态点、命令面板与刷新），再次点击展开；折叠状态保存到工作区设置 `ui.sidebarCollapsed`，重启后保持。
 
 ### 工作区面板
 
@@ -85,6 +86,7 @@
 
 - **工具条**：搜索框（`node-search`，实时过滤名称/地址/用户/分组/系统/区域）、`连接` 按钮（`quick-connect`，为选中在线节点打开终端标签）；右侧 `导入`（`import-backup`，恢复加密备份）与 `新建主机` 主按钮（`new-node`）。
 - **筛选条**：`全部 N` 胶囊 + 分组标签（`filter-group-0…`，各自计数），右侧显示 `在线 · 需关注 · 平均延迟` 紧凑统计。
+- **视图切换**：筛选条右侧提供列表（`host-view-list`）与网格（`host-view-grid`）切换；网格模式按分组以 272px 卡片流式排列（头像、名称/用户、状态、地址、标签；选中卡片展开同一组操作图标）。
 - **主机列表**：按分组聚合；分组头 30px；主机行 64px（勾选框、40px 分组色圆形图标、名称+用户名、地址、系统/区域标签、状态点+文字）。点击行选中；首行默认选中。
 - **行内操作**：选中行在标签位置展示紧凑图标操作——打开终端（`open-terminal`，近白主按钮）、服务器内网（`open-intranet`）、主机密钥（`probe-host-key`）、标记离线/检测连接（`toggle-status`）、编辑（`edit-node`）与删除（`delete-node`）；未选中行仍显示系统/区域标签。
 - **主机密钥提示**：探测到主机指纹后，在页面底部居中浮出确认卡（`trust-host-key` / `cancel-host-key` 与指纹）；失败时以同样的浮动条显示错误。
@@ -146,6 +148,14 @@
 - 键盘：↑↓（或 Ctrl+P/Ctrl+N）循环选择、Enter 执行、Esc 关闭并把焦点恢复到打开前的控件；点击结果同样执行并关闭。
 - 预览：`ORBITDESK_PREVIEW_PALETTE=1` 在启动时直接展开命令面板。
 
+### 快捷指令（Snippets）
+
+- 侧栏 `快捷指令`（`nav-snippets`）与命令面板「前往 · 快捷指令」进入；48px 页头显示标题、条目数与当前节点，右侧为 44px 图标栏。
+- 表单卡：名称（`snippet-name-input`，可选）、命令（`snippet-command-input`）与主按钮 `snippet-save`（编辑时显示 `snippet-cancel`）；空命令会被拒绝并在表单内显示红色错误。
+- 列表卡：图标、名称与等宽命令预览，右侧为 `snippet-run-{id}`「发送到终端」近白主按钮、`snippet-copy-{id}` 复制、`snippet-edit-{id}` 编辑与 `snippet-delete-{id}` 删除。
+- 「发送到终端」：当前节点已有 SSH 会话时直接写入命令并回车；会话未就绪时排入 `pending_command`，连接成功后自动发送；否则为选中在线节点新建终端会话并排队。预览模式或节点离线时复制命令到剪贴板并提示。
+- 快捷指令保存到工作区设置 `ui.snippets`（JSON 数组：`id` / `name` / `command`）；无数据目录的预览模式内置 3 条示例指令。
+
 ### 模块页（AI）
 
 - 统一的模块预览页：eyebrow、标题、摘要、当前节点上下文、返回按钮；离线时显示锁定横幅并淡出内容。
@@ -166,7 +176,9 @@
 
 - 自定义交互元素通过 `TestSupportExt::test_support()` 注册到 GPUI 测试观察器；内置 `Button`、`Input`、`Label` 自带注册。
 - 核心测试 ID：`node-{id}`、`nav-{section}`、`open-intranet`、`toggle-status`、`back-to-fleet`、`probe-host-key`、`workspace-password`、`unlock-workspace`、`unlock-error`、`refresh-workspace` / `reset-demo`。
+- 侧栏：`toggle-sidebar`、`collapse-sidebar`、`expand-sidebar`、`sidebar-forwards`、`sidebar-backup`、`sidebar-command-palette`、`sidebar-refresh`。
 - 主机页：`node-search`、`quick-connect`、`new-node`、`filter-all`、`filter-group-{n}`、`edit-node`、`delete-node`。
+- 主机视图与快捷指令：`host-view-list`、`host-view-grid`、`snippets-scroll`、`snippet-name-input`、`snippet-command-input`、`snippet-save`、`snippet-cancel`、`snippet-run-{id}`、`snippet-copy-{id}`、`snippet-edit-{id}`、`snippet-delete-{id}`。
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`、`terminal-search-open`、`terminal-search-input`、`terminal-search-prev`、`terminal-search-next`、`terminal-search-close`。
 - 文件工作台：`file-up`、`files-refresh`、`files-sort`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`files-bookmark-toggle`、`file-bookmark-{index}`、`file-recent-{index}`、`file-download-dir-{name}`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。
 - 文本编辑器：`file-editor`、`editor-dirty`、`editor-find-replace`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
@@ -191,6 +203,9 @@ open -n --env ORBITDESK_PREVIEW_SECTION=terminal "build/OrbitDesk Native Preview
 open -n --env ORBITDESK_PREVIEW_SECTION=files "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=system "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=ai "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_SECTION=snippets "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_SIDEBAR=collapsed "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_HOST_VIEW=grid "build/OrbitDesk Native Preview.app"
 
 # 选中节点 / 打开弹层
 open -n --env ORBITDESK_PREVIEW_NODE=2 "build/OrbitDesk Native Preview.app"
@@ -205,11 +220,14 @@ open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace --env ORBITDESK_PREVI
 open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace --env ORBITDESK_PREVIEW_SECTION=terminal --env ORBITDESK_PREVIEW_TERMINAL=start "build/OrbitDesk Native Preview.app"
 ```
 
-`ORBITDESK_PREVIEW_SECTION`、`ORBITDESK_PREVIEW_NODE`、`ORBITDESK_PREVIEW_DIALOG` 与 `ORBITDESK_PREVIEW_TERMINAL` 仅用于预览截图，不影响真实工作区。
+`ORBITDESK_PREVIEW_SECTION`、`ORBITDESK_PREVIEW_NODE`、`ORBITDESK_PREVIEW_DIALOG`、`ORBITDESK_PREVIEW_TERMINAL`、`ORBITDESK_PREVIEW_SIDEBAR` 与 `ORBITDESK_PREVIEW_HOST_VIEW` 仅用于预览截图，不影响真实工作区。
 
 ## 9. 截图
 
 - 主机工作台：`docs/screenshots/native-fleet.png`
+- 主机网格视图：`docs/screenshots/native-hosts-grid.png`
+- 侧栏折叠：`docs/screenshots/native-sidebar-collapsed.png`
+- 快捷指令：`docs/screenshots/native-snippets.png`
 - 离线节点与门控：`docs/screenshots/native-offline.png`
 - 原生终端（预览）：`docs/screenshots/native-terminal.png`
 - 终端就绪页：`docs/screenshots/native-terminal-ready.png`

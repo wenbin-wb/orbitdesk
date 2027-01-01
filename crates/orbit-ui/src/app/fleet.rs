@@ -399,11 +399,45 @@ impl OrbitShell {
                     })),
             )
             .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(11.5))
-                    .text_color(theme::text_faint())
-                    .child(stats.to_owned()),
+                h_flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.5))
+                            .text_color(theme::text_faint())
+                            .child(stats.to_owned()),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(
+                                view_toggle_button(
+                                    "host-view-list",
+                                    IconName::List,
+                                    self.host_view == HostViewMode::List,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.host_view = HostViewMode::List;
+                                    cx.notify();
+                                }))
+                                .test_support(),
+                            )
+                            .child(
+                                view_toggle_button(
+                                    "host-view-grid",
+                                    IconName::LayoutGrid,
+                                    self.host_view == HostViewMode::Grid,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.host_view = HostViewMode::Grid;
+                                    cx.notify();
+                                }))
+                                .test_support(),
+                            ),
+                    ),
             )
             .into_any_element()
     }
@@ -482,8 +516,31 @@ impl OrbitShell {
             .when(empty, |this| this.child(self.empty_nodes()))
             .children(groups.iter().map(|(order, name, nodes)| {
                 let color = theme::group_color(*order);
+                let body = if self.host_view == HostViewMode::Grid {
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .children(
+                            nodes
+                                .iter()
+                                .map(|(index, node)| self.node_card(*index, node, color, cx)),
+                        )
+                        .into_any_element()
+                } else {
+                    v_flex()
+                        .w_full()
+                        .gap(px(4.))
+                        .children(
+                            nodes
+                                .iter()
+                                .map(|(index, node)| self.node_row(*index, node, color, cx)),
+                        )
+                        .into_any_element()
+                };
                 v_flex()
                     .flex_shrink_0()
+                    .w_full()
                     .gap(px(4.))
                     .child(
                         h_flex()
@@ -506,11 +563,7 @@ impl OrbitShell {
                                     .child(format!("({})", nodes.len())),
                             ),
                     )
-                    .children(
-                        nodes
-                            .iter()
-                            .map(|(index, node)| self.node_row(*index, node, color, cx)),
-                    )
+                    .child(body)
             }))
             .into_any_element()
     }
@@ -567,9 +620,6 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.model.selected_node == Some(index);
-        let online = node.is_online();
-        let simulate = !self.is_runtime_open();
-        let runtime_open = self.is_runtime_open();
         let status = status_color(node.status);
         let user = if node.user.trim().is_empty() {
             "root"
@@ -584,93 +634,13 @@ impl OrbitShell {
         let tags = host_tags(node);
         let selected_bg = theme::mix(theme::hex(0x323B49FF), group_color, 0.24);
         let selected_hover_bg = theme::mix(theme::hex(0x3A4556FF), group_color, 0.26);
-        let has_pending_host_key = self
-            .pending_host_key
-            .as_ref()
-            .is_some_and(|(machine_id, _)| machine_id.as_str() == node.id.as_str());
 
         let trailing = if selected {
-            let toggle_icon = if simulate {
-                if online {
-                    IconName::CircleX
-                } else {
-                    IconName::CircleCheck
-                }
-            } else {
-                IconName::Activity
-            };
-            let edit_node = node.clone();
-            let delete_node = node.clone();
-
-            let mut terminal_action =
-                row_action_button("open-terminal", IconName::SquareTerminal, true, online);
-            if online {
-                terminal_action = terminal_action.on_click(cx.listener(|this, _, window, cx| {
-                    this.model.select_section(AppSection::Terminal);
-                    this.open_terminal_for_selected(window, cx);
-                    cx.notify();
-                    cx.stop_propagation();
-                }));
-            }
-            let mut intranet_action =
-                row_action_button("open-intranet", IconName::Globe, false, online);
-            if online {
-                intranet_action = intranet_action.on_click(cx.listener(|this, _, _, cx| {
-                    this.open_intranet(cx);
-                    cx.stop_propagation();
-                }));
-            }
-            let mut key_action = row_action_button(
-                "probe-host-key",
-                IconName::ShieldCheck,
-                false,
-                runtime_open && !has_pending_host_key,
-            );
-            if runtime_open && !has_pending_host_key {
-                key_action = key_action.on_click(cx.listener(|this, _, _, cx| {
-                    this.probe_selected_host_key(cx);
-                    cx.stop_propagation();
-                }));
-            }
-
             h_flex()
                 .w(px(210.))
                 .flex_shrink_0()
                 .items_center()
-                .gap(px(4.))
-                .child(terminal_action.test_support())
-                .child(intranet_action.test_support())
-                .child(key_action.test_support())
-                .child(
-                    row_action_button("toggle-status", toggle_icon, false, true)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if simulate {
-                                if this.model.toggle_selected_status().is_some() {
-                                    cx.notify();
-                                }
-                            } else {
-                                this.check_selected_node(cx);
-                            }
-                            cx.stop_propagation();
-                        }))
-                        .test_support(),
-                )
-                .child(
-                    row_action_button("edit-node", IconName::Pencil, false, true)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_edit_node(&edit_node, window, cx);
-                            cx.stop_propagation();
-                        }))
-                        .test_support(),
-                )
-                .child(
-                    row_action_button_danger("delete-node", IconName::Trash)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.request_delete_node(delete_node.clone(), cx);
-                            cx.stop_propagation();
-                        }))
-                        .test_support(),
-                )
+                .child(self.node_inline_actions(node, cx))
                 .into_any_element()
         } else {
             h_flex()
@@ -824,6 +794,263 @@ impl OrbitShell {
                                     .child(node.status.label()),
                             ),
                     ),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
+    fn node_inline_actions(&self, node: &NodeSummary, cx: &mut Context<Self>) -> AnyElement {
+        let online = node.is_online();
+        let simulate = !self.is_runtime_open();
+        let runtime_open = self.is_runtime_open();
+        let has_pending_host_key = self
+            .pending_host_key
+            .as_ref()
+            .is_some_and(|(machine_id, _)| machine_id.as_str() == node.id.as_str());
+        let toggle_icon = if simulate {
+            if online {
+                IconName::CircleX
+            } else {
+                IconName::CircleCheck
+            }
+        } else {
+            IconName::Activity
+        };
+        let edit_node = node.clone();
+        let delete_node = node.clone();
+
+        let mut terminal_action =
+            row_action_button("open-terminal", IconName::SquareTerminal, true, online);
+        if online {
+            terminal_action = terminal_action.on_click(cx.listener(|this, _, window, cx| {
+                this.model.select_section(AppSection::Terminal);
+                this.open_terminal_for_selected(window, cx);
+                cx.notify();
+                cx.stop_propagation();
+            }));
+        }
+        let mut intranet_action =
+            row_action_button("open-intranet", IconName::Globe, false, online);
+        if online {
+            intranet_action = intranet_action.on_click(cx.listener(|this, _, _, cx| {
+                this.open_intranet(cx);
+                cx.stop_propagation();
+            }));
+        }
+        let mut key_action = row_action_button(
+            "probe-host-key",
+            IconName::ShieldCheck,
+            false,
+            runtime_open && !has_pending_host_key,
+        );
+        if runtime_open && !has_pending_host_key {
+            key_action = key_action.on_click(cx.listener(|this, _, _, cx| {
+                this.probe_selected_host_key(cx);
+                cx.stop_propagation();
+            }));
+        }
+
+        h_flex()
+            .items_center()
+            .gap(px(4.))
+            .child(terminal_action.test_support())
+            .child(intranet_action.test_support())
+            .child(key_action.test_support())
+            .child(
+                row_action_button("toggle-status", toggle_icon, false, true)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if simulate {
+                            if this.model.toggle_selected_status().is_some() {
+                                cx.notify();
+                            }
+                        } else {
+                            this.check_selected_node(cx);
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .test_support(),
+            )
+            .child(
+                row_action_button("edit-node", IconName::Pencil, false, true)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_edit_node(&edit_node, window, cx);
+                        cx.stop_propagation();
+                    }))
+                    .test_support(),
+            )
+            .child(
+                row_action_button_danger("delete-node", IconName::Trash)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.request_delete_node(delete_node.clone(), cx);
+                        cx.stop_propagation();
+                    }))
+                    .test_support(),
+            )
+            .into_any_element()
+    }
+
+    fn node_card(
+        &self,
+        index: usize,
+        node: &NodeSummary,
+        group_color: Hsla,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = self.model.selected_node == Some(index);
+        let status = status_color(node.status);
+        let user = if node.user.trim().is_empty() {
+            "root"
+        } else {
+            node.user.trim()
+        };
+        let address = if node.port == 22 {
+            node.host.clone()
+        } else {
+            format!("{}:{}", node.host, node.port)
+        };
+        let tags = host_tags(node);
+        let selected_bg = theme::mix(theme::hex(0x323B49FF), group_color, 0.24);
+        let selected_hover_bg = theme::mix(theme::hex(0x3A4556FF), group_color, 0.26);
+
+        v_flex()
+            .id(format!("node-{}", node.id))
+            .relative()
+            .w(px(272.))
+            .flex_shrink_0()
+            .rounded(px(10.))
+            .overflow_hidden()
+            .bg(if selected {
+                selected_bg
+            } else {
+                group_color.opacity(0.08)
+            })
+            .cursor_pointer()
+            .hover(move |style| {
+                style.bg(if selected {
+                    selected_hover_bg
+                } else {
+                    group_color.opacity(0.14)
+                })
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_node(index, cx);
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .bottom(px(0.))
+                    .w(px(3.))
+                    .bg(group_color),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .pl(px(16.))
+                    .pr(px(12.))
+                    .py(px(10.))
+                    .gap(px(8.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap(px(9.))
+                            .child(
+                                div()
+                                    .size(px(30.))
+                                    .flex_shrink_0()
+                                    .rounded(px(999.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(group_color)
+                                    .child(theme::icon(
+                                        IconName::Server,
+                                        15.,
+                                        theme::accent_bright(),
+                                    )),
+                            )
+                            .child(
+                                v_flex()
+                                    .min_w(px(0.))
+                                    .flex_1()
+                                    .gap(px(1.))
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(px(13.5))
+                                            .font_semibold()
+                                            .text_color(theme::text_strong())
+                                            .child(node.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(px(11.5))
+                                            .text_color(theme::text_muted())
+                                            .child(user.to_owned()),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .child(div().size(px(6.)).rounded(px(999.)).bg(status))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(theme::text_muted())
+                                            .child(node.status.label()),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .min_w(px(0.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(12.5))
+                                    .text_color(theme::text_body())
+                                    .child(address),
+                            )
+                            .child(div().flex_1())
+                            .when(!selected, |this| {
+                                this.children(tags.into_iter().map(|tag| {
+                                    div()
+                                        .max_w(px(84.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .px(px(6.))
+                                        .py(px(2.))
+                                        .rounded(px(5.))
+                                        .bg(theme::surface().opacity(0.62))
+                                        .text_size(px(10.5))
+                                        .text_color(theme::text_body())
+                                        .child(tag)
+                                }))
+                            }),
+                    )
+                    .when(selected, |this| {
+                        this.child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .child(self.node_inline_actions(node, cx)),
+                        )
+                    }),
             )
             .test_support()
             .into_any_element()
@@ -1032,6 +1259,28 @@ fn row_action_button(
     } else {
         base
     }
+}
+
+fn view_toggle_button(id: &'static str, icon: IconName, active: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(26.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .when(active, |this| this.bg(theme::surface_hover()))
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_raised()))
+        .child(theme::icon(
+            icon,
+            14.,
+            if active {
+                theme::text_strong()
+            } else {
+                theme::text_muted()
+            },
+        ))
 }
 
 fn row_action_button_danger(id: &'static str, icon: IconName) -> Stateful<Div> {

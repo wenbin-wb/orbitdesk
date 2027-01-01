@@ -40,7 +40,7 @@ impl OrbitShell {
             return;
         }
 
-        let (cols, rows) = terminal_size_for_window(window);
+        let (cols, rows) = terminal_size_for_window(window, self.sidebar_width());
         let Some((emulator, snapshot)) = new_terminal_emulator(cols, rows) else {
             return;
         };
@@ -61,6 +61,7 @@ impl OrbitShell {
             grid_bounds: Default::default(),
             selection: None,
             search: None,
+            pending_command: None,
         });
         self.active_terminal = Some(tab_id);
         window.focus(&focus, cx);
@@ -78,7 +79,7 @@ impl OrbitShell {
         let Some(runtime) = self.open_runtime() else {
             return;
         };
-        let (cols, rows) = terminal_size_for_window(window);
+        let (cols, rows) = terminal_size_for_window(window, self.sidebar_width());
         let Some((emulator, snapshot)) = new_terminal_emulator(cols, rows) else {
             return;
         };
@@ -128,6 +129,9 @@ impl OrbitShell {
                 };
                 match result {
                     Ok(session) => {
+                        if let Some(command) = tab.pending_command.take() {
+                            session.send_input(format!("{command}\r").into_bytes());
+                        }
                         tab.session = Some(session);
                         true
                     }
@@ -660,7 +664,7 @@ impl OrbitShell {
     }
 
     pub(super) fn sync_terminal_sizes(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (cols, rows) = terminal_size_for_window(window);
+        let (cols, rows) = terminal_size_for_window(window, self.sidebar_width());
         let mut changed = false;
         for tab in &mut self.terminal_tabs {
             if tab.snapshot.size.cols == cols && tab.snapshot.size.rows == rows {
@@ -1456,9 +1460,9 @@ pub(super) fn demo_terminal_snapshot() -> TerminalSnapshot {
     terminal.snapshot()
 }
 
-pub(super) fn terminal_size_for_window(window: &Window) -> (u16, u16) {
+pub(super) fn terminal_size_for_window(window: &Window, sidebar_width: f32) -> (u16, u16) {
     let bounds = window.bounds();
-    let available_width = f32::from(bounds.size.width) - 208.0 - 8.0 - 44.0 - 32.0;
+    let available_width = f32::from(bounds.size.width) - sidebar_width - 8.0 - 44.0 - 32.0;
     let available_height = f32::from(bounds.size.height) - 40.0 - 8.0 - 34.0 - 26.0 - 32.0;
     let cols = ((available_width / 7.6).floor() as i64).clamp(60, 200) as u16;
     let rows = ((available_height / TERMINAL_ROW_HEIGHT).floor() as i64).clamp(8, 60) as u16;

@@ -1,0 +1,535 @@
+//! 快捷指令：保存常用命令片段，一键复制或发送到当前 SSH 终端。
+
+use super::*;
+use serde_json::{Value, json};
+
+const SNIPPETS_SETTING_KEY: &str = "ui.snippets";
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SnippetEntry {
+    pub id: u64,
+    pub name: String,
+    pub command: String,
+}
+
+pub(super) fn demo_snippets() -> Vec<SnippetEntry> {
+    vec![
+        SnippetEntry {
+            id: 1,
+            name: "磁盘占用".to_owned(),
+            command: "df -h".to_owned(),
+        },
+        SnippetEntry {
+            id: 2,
+            name: "失败的服务".to_owned(),
+            command: "systemctl --failed".to_owned(),
+        },
+        SnippetEntry {
+            id: 3,
+            name: "容器状态".to_owned(),
+            command: "docker ps --format 'table {{.Names}}\\t{{.Status}}'".to_owned(),
+        },
+    ]
+}
+
+pub(super) fn load_snippets(runtime: &NativeRuntime) -> Vec<SnippetEntry> {
+    runtime
+        .settings_blocking()
+        .ok()
+        .and_then(|settings| settings.extra.get(SNIPPETS_SETTING_KEY).cloned())
+        .and_then(|value| value.as_array().cloned())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let command = item.get("command")?.as_str()?.trim().to_owned();
+                    if command.is_empty() {
+                        return None;
+                    }
+                    let name = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("未命名指令")
+                        .to_owned();
+                    let id = item.get("id").and_then(Value::as_u64).unwrap_or(0);
+                    Some(SnippetEntry { id, name, command })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn save_snippets(runtime: &NativeRuntime, snippets: &[SnippetEntry]) {
+    let value = json!(
+        snippets
+            .iter()
+            .map(|snippet| json!({
+                "id": snippet.id,
+                "name": snippet.name,
+                "command": snippet.command,
+            }))
+            .collect::<Vec<_>>()
+    );
+    if let Ok(mut settings) = runtime.settings_blocking() {
+        if settings.extra.get(SNIPPETS_SETTING_KEY) == Some(&value) {
+            return;
+        }
+        settings
+            .extra
+            .insert(SNIPPETS_SETTING_KEY.to_owned(), value);
+        let _ = runtime.save_settings_blocking(settings);
+    }
+}
+
+pub(super) fn next_snippet_id(snippets: &[SnippetEntry]) -> u64 {
+    snippets.iter().map(|snippet| snippet.id).max().unwrap_or(0) + 1
+}
+
+impl OrbitShell {
+    pub(super) fn snippets_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.model.selected().cloned();
+        let editing = self.snippet_editing.is_some();
+
+        let form = v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .p(px(12.))
+            .gap(px(8.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(theme::hairline_soft())
+            .bg(theme::surface())
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().w(px(190.)).flex_shrink_0().when_some(
+                        self.snippet_name_input.as_ref(),
+                        |this, input| {
+                            this.child(Input::new(input).id("snippet-name-input").w_full())
+                        },
+                    ))
+                    .child(div().flex_1().min_w(px(0.)).when_some(
+                        self.snippet_command_input.as_ref(),
+                        |this, input| {
+                            this.child(Input::new(input).id("snippet-command-input").w_full())
+                        },
+                    ))
+                    .child(
+                        Button::new("snippet-save")
+                            .primary()
+                            .h(px(32.))
+                            .px(px(12.))
+                            .rounded(px(8.))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.save_snippet(window, cx)),
+                            )
+                            .label(if editing {
+                                "保存修改"
+                            } else {
+                                "添加快捷指令"
+                            }),
+                    )
+                    .when(editing, |this| {
+                        this.child(
+                            Button::new("snippet-cancel")
+                                .ghost()
+                                .h(px(32.))
+                                .px(px(10.))
+                                .rounded(px(8.))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel_snippet_edit(window, cx)
+                                }))
+                                .label("取消"),
+                        )
+                    }),
+            )
+            .when_some(self.snippet_error.clone(), |this, error| {
+                this.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(theme::danger())
+                        .child(error),
+                )
+            })
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme::text_faint())
+                    .child("名称可选；发送会把指令写入当前节点的 SSH 终端并回车执行。"),
+            );
+
+        let rows = self
+            .snippets
+            .iter()
+            .map(|snippet| {
+                let run = snippet.clone();
+                let copy = snippet.command.clone();
+                let edit = snippet.clone();
+                let delete_id = snippet.id;
+                h_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px(px(14.))
+                    .py(px(11.))
+                    .gap(px(12.))
+                    .items_center()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(if self.snippet_editing == Some(snippet.id) {
+                        theme::text_faint()
+                    } else {
+                        theme::hairline_soft()
+                    })
+                    .bg(theme::surface())
+                    .child(
+                        div()
+                            .size(px(34.))
+                            .flex_shrink_0()
+                            .rounded(px(9.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme::surface_raised())
+                            .border_1()
+                            .border_color(theme::hairline())
+                            .child(theme::icon(
+                                IconName::SquareTerminal,
+                                15.,
+                                theme::text_muted(),
+                            )),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_medium()
+                                    .text_color(theme::text_strong())
+                                    .child(snippet.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .font_family("monospace")
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_muted())
+                                    .child(snippet.command.clone()),
+                            ),
+                    )
+                    .child(
+                        Button::new(format!("snippet-run-{}", snippet.id))
+                            .primary()
+                            .h(px(30.))
+                            .px(px(10.))
+                            .rounded(px(8.))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.run_snippet_command(run.command.clone(), window, cx);
+                            }))
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .child(theme::icon(IconName::Play, 12., theme::primary_ink()))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .font_medium()
+                                            .text_color(theme::primary_ink())
+                                            .child("发送到终端"),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        Button::new(format!("snippet-copy-{}", snippet.id))
+                            .ghost()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                                this.model.activity = format!("已复制快捷指令 {copy}");
+                                cx.notify();
+                            }))
+                            .child(theme::icon(IconName::Copy, 14., theme::text_muted())),
+                    )
+                    .child(
+                        Button::new(format!("snippet-edit-{}", snippet.id))
+                            .ghost()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.begin_edit_snippet(edit.clone(), window, cx);
+                            }))
+                            .child(theme::icon(IconName::Pencil, 14., theme::text_muted())),
+                    )
+                    .child(
+                        Button::new(format!("snippet-delete-{}", snippet.id))
+                            .ghost()
+                            .size(px(30.))
+                            .rounded(px(8.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.delete_snippet(delete_id, cx);
+                            }))
+                            .child(theme::icon(IconName::Trash, 14., theme::text_muted())),
+                    )
+            })
+            .collect::<Vec<_>>();
+
+        let list = if self.snippets.is_empty() {
+            v_flex()
+                .w_full()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .py(px(48.))
+                .child(icon_tile(IconName::Zap, theme::text_faint(), 44.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_medium()
+                        .text_color(theme::text_body())
+                        .child("还没有快捷指令"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(theme::text_faint())
+                        .child("在上方填写名称和命令，保存后即可一键发送到终端。"),
+                )
+                .into_any_element()
+        } else {
+            v_flex()
+                .w_full()
+                .gap(px(8.))
+                .children(rows)
+                .into_any_element()
+        };
+
+        h_flex()
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .h_full()
+            .overflow_hidden()
+            .bg(theme::canvas())
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .h_full()
+                    .overflow_hidden()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .h(px(48.))
+                            .flex_shrink_0()
+                            .px(px(24.))
+                            .items_center()
+                            .gap(px(10.))
+                            .border_b_1()
+                            .border_color(theme::hairline_soft())
+                            .child(theme::icon(IconName::Zap, 16., theme::text_muted()))
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .font_semibold()
+                                    .text_color(theme::text_strong())
+                                    .child("快捷指令"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(theme::text_faint())
+                                    .child(format!("{} 条", self.snippets.len())),
+                            )
+                            .child(div().flex_1())
+                            .when_some(selected, |this, node| this.child(node_context_chip(&node))),
+                    )
+                    .child(
+                        v_flex()
+                            .id("snippets-scroll")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .px(px(24.))
+                            .pt(px(16.))
+                            .pb(px(16.))
+                            .gap(px(12.))
+                            .child(form)
+                            .child(list)
+                            .test_support(),
+                    ),
+            )
+            .child(self.session_rail(cx))
+            .into_any_element()
+    }
+
+    pub(super) fn save_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self
+            .snippet_name_input
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_owned())
+            .unwrap_or_default();
+        let command = self
+            .snippet_command_input
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_owned())
+            .unwrap_or_default();
+        if command.is_empty() {
+            self.snippet_error = Some("请填写要执行的命令。".to_owned());
+            cx.notify();
+            return;
+        }
+        let display_name = if name.is_empty() {
+            command.chars().take(24).collect::<String>()
+        } else {
+            name
+        };
+        if let Some(editing) = self.snippet_editing {
+            if let Some(entry) = self.snippets.iter_mut().find(|entry| entry.id == editing) {
+                entry.name = display_name;
+                entry.command = command;
+            }
+            self.model.activity = "已更新快捷指令".to_owned();
+        } else {
+            let id = self.next_snippet_id;
+            self.next_snippet_id += 1;
+            self.snippets.push(SnippetEntry {
+                id,
+                name: display_name,
+                command,
+            });
+            self.model.activity = "已添加快捷指令".to_owned();
+        }
+        self.snippet_editing = None;
+        self.snippet_error = None;
+        self.clear_snippet_inputs(window, cx);
+        self.persist_snippets();
+        cx.notify();
+    }
+
+    fn clear_snippet_inputs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = &self.snippet_name_input {
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        if let Some(input) = &self.snippet_command_input {
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+    }
+
+    pub(super) fn begin_edit_snippet(
+        &mut self,
+        snippet: SnippetEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(input) = &self.snippet_name_input {
+            input.update(cx, |state, cx| {
+                state.set_value(snippet.name.clone(), window, cx)
+            });
+        }
+        if let Some(input) = &self.snippet_command_input {
+            input.update(cx, |state, cx| {
+                state.set_value(snippet.command.clone(), window, cx)
+            });
+        }
+        self.snippet_editing = Some(snippet.id);
+        self.snippet_error = None;
+        cx.notify();
+    }
+
+    pub(super) fn cancel_snippet_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.snippet_editing = None;
+        self.snippet_error = None;
+        self.clear_snippet_inputs(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn delete_snippet(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.snippets.retain(|snippet| snippet.id != id);
+        if self.snippet_editing == Some(id) {
+            self.snippet_editing = None;
+        }
+        self.model.activity = "已删除快捷指令".to_owned();
+        self.persist_snippets();
+        cx.notify();
+    }
+
+    pub(super) fn persist_snippets(&self) {
+        if let Some(runtime) = self.open_runtime() {
+            save_snippets(&runtime, &self.snippets);
+        }
+    }
+
+    pub(super) fn run_snippet_command(
+        &mut self,
+        command: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(node) = self.model.selected().cloned() else {
+            self.model.activity = "请先选择一台在线主机".to_owned();
+            cx.notify();
+            return;
+        };
+        if !node.is_online() || !self.is_runtime_open() {
+            cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+            self.model.activity = "预览模式或节点离线：已复制指令到剪贴板".to_owned();
+            cx.notify();
+            return;
+        }
+        let existing = self
+            .terminal_tabs
+            .iter()
+            .find(|tab| tab.node_id == node.id)
+            .map(|tab| tab.id);
+        if let Some(tab_id) = existing
+            && let Some(index) = self.terminal_tabs.iter().position(|tab| tab.id == tab_id)
+        {
+            let tab = &mut self.terminal_tabs[index];
+            let name = tab.node_name.clone();
+            let focus = tab.focus.clone();
+            self.active_terminal = Some(tab_id);
+            self.model.select_section(AppSection::Terminal);
+            if let Some(session) = tab.session.as_ref() {
+                tab.emulator.scroll_to_bottom();
+                tab.snapshot = tab.emulator.snapshot();
+                session.send_input(format!("{command}\r").into_bytes());
+                window.focus(&focus, cx);
+                self.model.activity = format!("已向 {name} 发送指令：{command}");
+            } else {
+                tab.pending_command = Some(command.clone());
+                self.model.activity = format!("会话尚未就绪，指令已排队：{command}");
+            }
+            cx.notify();
+            return;
+        }
+        self.model.select_section(AppSection::Terminal);
+        self.open_terminal_for_selected(window, cx);
+        if let Some(tab) = self
+            .terminal_tabs
+            .iter_mut()
+            .find(|tab| tab.node_id == node.id)
+        {
+            if let Some(session) = tab.session.as_ref() {
+                session.send_input(format!("{command}\r").into_bytes());
+                self.model.activity = format!("已向 {} 发送指令：{command}", tab.node_name);
+            } else {
+                tab.pending_command = Some(command.clone());
+                self.model.activity = format!("会话就绪后将执行指令：{command}");
+            }
+        }
+        cx.notify();
+    }
+}

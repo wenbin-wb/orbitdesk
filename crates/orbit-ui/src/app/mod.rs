@@ -43,6 +43,7 @@ mod fleet;
 mod forwards;
 mod palette;
 mod shell;
+mod snippets;
 mod system;
 mod terminal;
 #[cfg(test)]
@@ -53,6 +54,8 @@ use self::common::*;
 use self::files::*;
 use self::forwards::PortForwardDialog;
 use self::palette::*;
+use self::shell::load_sidebar_collapsed;
+use self::snippets::*;
 use self::terminal::*;
 
 gpui_kit::actions!(
@@ -92,6 +95,19 @@ pub struct OrbitShell {
     command_palette: Option<CommandPalette>,
     shell_focus: Option<FocusHandle>,
     sidebar_collapsed: bool,
+    snippets: Vec<SnippetEntry>,
+    next_snippet_id: u64,
+    snippet_name_input: Option<Entity<InputState>>,
+    snippet_command_input: Option<Entity<InputState>>,
+    snippet_editing: Option<u64>,
+    snippet_error: Option<String>,
+    host_view: HostViewMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostViewMode {
+    List,
+    Grid,
 }
 
 struct CommandPalette {
@@ -308,6 +324,7 @@ struct LiveTerminal {
     grid_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     selection: Option<TerminalSelection>,
     search: Option<TerminalSearch>,
+    pending_command: Option<String>,
 }
 
 struct TerminalSearch {
@@ -438,6 +455,13 @@ impl OrbitShell {
             command_palette: None,
             shell_focus: None,
             sidebar_collapsed: false,
+            snippets: demo_snippets(),
+            next_snippet_id: 4,
+            snippet_name_input: None,
+            snippet_command_input: None,
+            snippet_editing: None,
+            snippet_error: None,
+            host_view: HostViewMode::List,
         };
         if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
             && let Some(section) = preview_section(&section)
@@ -448,6 +472,12 @@ impl OrbitShell {
             && let Ok(index) = index.parse::<usize>()
         {
             shell.model.select_node(index);
+        }
+        if env::var("ORBITDESK_PREVIEW_SIDEBAR").is_ok_and(|value| value == "collapsed") {
+            shell.sidebar_collapsed = true;
+        }
+        if env::var("ORBITDESK_PREVIEW_HOST_VIEW").is_ok_and(|value| value == "grid") {
+            shell.host_view = HostViewMode::Grid;
         }
         shell
     }
@@ -490,10 +520,20 @@ impl OrbitShell {
                     command_palette: None,
                     shell_focus: None,
                     sidebar_collapsed: false,
+                    snippets: Vec::new(),
+                    next_snippet_id: 1,
+                    snippet_name_input: None,
+                    snippet_command_input: None,
+                    snippet_editing: None,
+                    snippet_error: None,
+                    host_view: HostViewMode::List,
                 }
             }
             Ok(_) => {
                 let model = model_from_runtime(&runtime);
+                let snippets = load_snippets(&runtime);
+                let next_snippet_id = next_snippet_id(&snippets);
+                let sidebar_collapsed = load_sidebar_collapsed(&runtime);
                 Self {
                     model,
                     binding: RuntimeBinding::Open { runtime },
@@ -519,7 +559,14 @@ impl OrbitShell {
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
-                    sidebar_collapsed: false,
+                    sidebar_collapsed,
+                    snippets,
+                    next_snippet_id,
+                    snippet_name_input: None,
+                    snippet_command_input: None,
+                    snippet_editing: None,
+                    snippet_error: None,
+                    host_view: HostViewMode::List,
                 }
             }
             Err(error) => Self::from_startup_error(error.to_string()),
@@ -554,6 +601,13 @@ impl OrbitShell {
             command_palette: None,
             shell_focus: None,
             sidebar_collapsed: false,
+            snippets: Vec::new(),
+            next_snippet_id: 1,
+            snippet_name_input: None,
+            snippet_command_input: None,
+            snippet_editing: None,
+            snippet_error: None,
+            host_view: HostViewMode::List,
         }
     }
 
@@ -666,7 +720,7 @@ impl OrbitShell {
             AppSection::Terminal => self.open_terminal_for_selected(window, cx),
             AppSection::Files => self.open_files_for_selected(cx),
             AppSection::System => self.open_system_for_selected(cx),
-            AppSection::Fleet | AppSection::Ai => {}
+            AppSection::Fleet | AppSection::Ai | AppSection::Snippets => {}
         }
         cx.notify();
     }
@@ -677,7 +731,8 @@ impl OrbitShell {
             AppSection::Terminal => self.terminal_view(cx),
             AppSection::Files => self.files_view(cx),
             AppSection::System => self.system_view(cx),
-            section => self.module_page(section, cx),
+            AppSection::Ai => self.module_page(AppSection::Ai, cx),
+            AppSection::Snippets => self.snippets_view(cx),
         }
     }
 }
@@ -736,6 +791,13 @@ impl Render for OrbitShell {
                     self.search_input = Some(input);
                     self.search_subscription = Some(subscription);
                 }
+                if self.snippet_name_input.is_none() {
+                    let name = cx.new(|cx| InputState::new(window, cx).placeholder("名称（可选）"));
+                    let command =
+                        cx.new(|cx| InputState::new(window, cx).placeholder("命令，例如 df -h"));
+                    self.snippet_name_input = Some(name);
+                    self.snippet_command_input = Some(command);
+                }
                 let mut root = v_flex()
                     .id("orbit-shell")
                     .relative()
@@ -750,30 +812,25 @@ impl Render for OrbitShell {
                     }))
                     .child(self.top_bar(cx))
                     .child(
-                        h_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .when(!self.sidebar_collapsed, |this| this.child(self.sidebar(cx)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .pr(px(8.))
-                                    .pb(px(8.))
-                                    .when(self.sidebar_collapsed, |this| this.pl(px(8.)))
-                                    .child(
-                                        v_flex()
-                                            .relative()
-                                            .size_full()
-                                            .overflow_hidden()
-                                            .rounded(px(10.))
-                                            .border_1()
-                                            .border_color(theme::panel_stroke())
-                                            .bg(theme::canvas())
-                                            .child(self.content(cx)),
-                                    ),
-                            ),
+                        h_flex().flex_1().min_h_0().child(self.sidebar(cx)).child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .pr(px(8.))
+                                .pb(px(8.))
+                                .child(
+                                    v_flex()
+                                        .relative()
+                                        .size_full()
+                                        .overflow_hidden()
+                                        .rounded(px(10.))
+                                        .border_1()
+                                        .border_color(theme::panel_stroke())
+                                        .bg(theme::canvas())
+                                        .child(self.content(cx)),
+                                ),
+                        ),
                     );
                 if let Some(palette) = self.command_palette.as_ref() {
                     root = root.child(self.command_palette_overlay(palette, cx));
@@ -901,6 +958,7 @@ fn preview_section(value: &str) -> Option<AppSection> {
         "files" => Some(AppSection::Files),
         "system" => Some(AppSection::System),
         "ai" => Some(AppSection::Ai),
+        "snippets" => Some(AppSection::Snippets),
         _ => None,
     }
 }

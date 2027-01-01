@@ -104,6 +104,7 @@ pub(super) fn section_icon(section: AppSection) -> IconName {
         AppSection::Files => IconName::Folder,
         AppSection::System => IconName::Activity,
         AppSection::Ai => IconName::Sparkles,
+        AppSection::Snippets => IconName::Zap,
     }
 }
 
