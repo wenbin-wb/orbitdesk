@@ -720,6 +720,8 @@ fn restrict_file_permissions(path: &Path) -> Result<(), StorageError> {
         use std::os::unix::fs::PermissionsExt as _;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 
