@@ -110,6 +110,11 @@ impl OrbitShell {
             PaletteAction::ExportBackup => self.open_backup_export(window, cx),
             PaletteAction::RestoreBackup => self.open_backup_restore(window, cx),
             PaletteAction::PortForwards => self.open_port_forward_dialog(window, cx),
+            PaletteAction::ToggleSidebar => {
+                self.sidebar_collapsed = !self.sidebar_collapsed;
+                self.persist_sidebar_collapsed();
+                cx.notify();
+            }
         }
     }
 
@@ -176,6 +181,12 @@ impl OrbitShell {
             label: "刷新工作区".to_owned(),
             detail: "重新读取节点列表".to_owned(),
             action: PaletteAction::RefreshWorkspace,
+        });
+        commands.push(PaletteCommand {
+            id: "action-toggle-sidebar".to_owned(),
+            label: "切换侧栏折叠".to_owned(),
+            detail: "折叠或展开左侧导航".to_owned(),
+            action: PaletteAction::ToggleSidebar,
         });
         if self.is_runtime_open() {
             commands.push(PaletteCommand {
@@ -413,6 +424,18 @@ pub(super) fn bind_command_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-up", MoveLineUp, Some("Input")),
         KeyBinding::new("ctrl-shift-down", MoveLineDown, Some("Input")),
     ]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new(
+        "cmd-b",
+        ToggleSidebar,
+        Some("OrbitShell && !Input && !Terminal"),
+    )]);
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([KeyBinding::new(
+        "ctrl-shift-b",
+        ToggleSidebar,
+        Some("OrbitShell && !Input && !Terminal"),
+    )]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
         KeyBinding::new("cmd-alt-shift-up", CopyLineUp, Some("Input")),

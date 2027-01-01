@@ -65,7 +65,8 @@ gpui_kit::actions!(
         PaletteCancel,
         PaletteConfirm,
         PaletteSelectNext,
-        PaletteSelectPrevious
+        PaletteSelectPrevious,
+        ToggleSidebar
     ]
 );
 
@@ -141,6 +142,7 @@ enum PaletteAction {
     ExportBackup,
     RestoreBackup,
     PortForwards,
+    ToggleSidebar,
 }
 
 struct SystemState {
@@ -809,6 +811,11 @@ impl Render for OrbitShell {
                     .key_context("OrbitShell")
                     .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                         this.open_command_palette(window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                        this.sidebar_collapsed = !this.sidebar_collapsed;
+                        this.persist_sidebar_collapsed();
+                        cx.notify();
                     }))
                     .child(self.top_bar(cx))
                     .child(

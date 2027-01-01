@@ -75,7 +75,7 @@
 - 底部动作行：`命令面板`（`sidebar-command-palette`）与刷新图标按钮（`sidebar-refresh`），32px 高、柔和描边。
 - 选中态为 `surface_hover` 圆角底 + 近白文字与图标；未选中为 `text_muted`；悬停 `surface_raised`。
 - 侧栏不重复节点列表：节点切换与分组筛选集中在主机页。
-- **折叠**：顶栏 `toggle-sidebar` 或侧栏标题栏的 `collapse-sidebar` 将侧栏折叠为 60px 图标栏（品牌标 `expand-sidebar`、6 个导航图标、工具图标、工作区状态点、命令面板与刷新），再次点击展开；折叠状态保存到工作区设置 `ui.sidebarCollapsed`，重启后保持。
+- **折叠**：顶栏 `toggle-sidebar`、侧栏标题栏的 `collapse-sidebar`、快捷键 `⌘B`（macOS）/ `Ctrl+Shift+B`（其他平台）或命令面板「切换侧栏折叠」将侧栏折叠为 60px 图标栏（品牌标 `expand-sidebar`、6 个导航图标、工具图标、工作区状态点、命令面板与刷新），再次点击展开；折叠状态保存到工作区设置 `ui.sidebarCollapsed`，重启后保持。
 
 ### 工作区面板
 
