@@ -220,13 +220,13 @@ jobs:
           ORBITDESK_VERSION: ${{ steps.version.outputs.version }}
 
       - name: Download Linux packages
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: orbitdesk-linux-packages
           path: build
 
       - name: Download Windows packages
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: orbitdesk-windows-packages
           path: build
