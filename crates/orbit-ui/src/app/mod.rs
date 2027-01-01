@@ -108,6 +108,7 @@ pub struct OrbitShell {
     system_auto_refresh: bool,
     system_refresh_generation: u64,
     terminal_font_size: f32,
+    log_status: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -475,6 +476,7 @@ impl OrbitShell {
             system_auto_refresh: true,
             system_refresh_generation: 0,
             terminal_font_size: 12.5,
+            log_status: None,
         };
         if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
             && let Some(section) = preview_section(&section)
@@ -544,6 +546,7 @@ impl OrbitShell {
                     system_auto_refresh: false,
                     system_refresh_generation: 0,
                     terminal_font_size: 12.5,
+                    log_status: None,
                 }
             }
             Ok(_) => {
@@ -605,6 +608,7 @@ impl OrbitShell {
                     system_auto_refresh,
                     system_refresh_generation: 0,
                     terminal_font_size,
+                    log_status: None,
                 };
                 if shell.system_auto_refresh {
                     shell.start_system_auto_refresh(cx);
@@ -654,6 +658,7 @@ impl OrbitShell {
             system_auto_refresh: false,
             system_refresh_generation: 0,
             terminal_font_size: 12.5,
+            log_status: None,
         }
     }
 

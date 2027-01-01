@@ -207,6 +207,12 @@ fn session_log_cleaning_strips_ansi_and_applies_overwrites() {
     assert!(truncated);
     assert!(log.len() <= super::terminal::MAX_SESSION_LOG_BYTES);
     assert!(log.chars().all(|character| character == '汉'));
+    assert_eq!(
+        super::logs::sanitize_log_file_stem("edge-gateway-01"),
+        "edge-gateway-01"
+    );
+    assert_eq!(super::logs::sanitize_log_file_stem("主机 A/1"), "A-1");
+    assert_eq!(super::logs::sanitize_log_file_stem("!!!"), "session");
 }
 
 #[gpui_kit::test]

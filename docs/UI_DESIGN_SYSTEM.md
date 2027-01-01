@@ -160,7 +160,7 @@
 ### 会话日志（Session Logs）
 
 - 侧栏 `会话日志`（`nav-logs`）与命令面板「前往 · 会话日志」进入；48px 页头显示标题、会话数与当前节点，右侧为 44px 图标栏。
-- 两栏布局：左侧 248px 会话列表（状态点、节点名、endpoint、字符数，`session-log-tab-{id}` 切换，选中态 `surface_hover`）；右侧为日志查看区（40px 头部显示节点与 endpoint，`session-log-copy` 复制日志，`session-log-clear` 清空当前日志）。
+- 两栏布局：左侧 248px 会话列表（状态点、节点名、endpoint、字符数，`session-log-tab-{id}` 切换，选中态 `surface_hover`）；右侧为日志查看区（40px 头部显示节点与 endpoint，`session-log-copy` 复制日志、`session-log-export` 通过系统保存对话框导出为本地 `.log` 文件（默认名 `orbitdesk-{node}-session.log`），`session-log-clear` 清空当前日志；复制/导出结果显示在头部状态文本）。
 - 输出捕获：每个终端标签在收到 SSH 输出时追加清理后的纯文本（`output_log`），去除 CSI/OSC 转义、应用回车覆盖与退格，仅保留最近 200 KB（`MAX_SESSION_LOG_BYTES`，超出时在日志前提示已略去较早输出）。
 - 无活动会话时显示空态与 `logs-open-terminal` 按钮；预览模式使用演示终端的快照文本展示日志布局，并标注「预览」。
 - 日志按会话保存在内存中，关闭标签后释放；不写入磁盘。
@@ -188,7 +188,7 @@
 - 侧栏：`toggle-sidebar`、`collapse-sidebar`、`expand-sidebar`、`sidebar-forwards`、`sidebar-backup`、`sidebar-command-palette`、`sidebar-refresh`。
 - 主机页：`node-search`、`quick-connect`、`new-node`、`filter-all`、`filter-group-{n}`、`edit-node`、`delete-node`。
 - 主机视图与快捷指令：`host-view-list`、`host-view-grid`、`snippets-scroll`、`snippet-name-input`、`snippet-command-input`、`snippet-save`、`snippet-cancel`、`snippet-run-{id}`、`snippet-copy-{id}`、`snippet-edit-{id}`、`snippet-delete-{id}`。
-- 会话日志：`nav-logs`、`session-log-tabs`、`session-log-tab-{id}`、`session-log-scroll`、`session-log-copy`、`session-log-clear`、`logs-open-terminal`。
+- 会话日志：`nav-logs`、`session-log-tabs`、`session-log-tab-{id}`、`session-log-scroll`、`session-log-copy`、`session-log-export`、`session-log-clear`、`logs-open-terminal`。
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`、`terminal-search-open`、`terminal-search-input`、`terminal-search-prev`、`terminal-search-next`、`terminal-search-close`。
 - 终端字号：`terminal-font-dec`、`terminal-font-inc`。
 - 文件工作台：`file-up`、`files-refresh`、`files-sort`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`files-bookmark-toggle`、`file-bookmark-{index}`、`file-recent-{index}`、`file-download-dir-{name}`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。

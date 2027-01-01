@@ -278,6 +278,22 @@ impl OrbitShell {
                                 .child(tab_endpoint),
                         )
                         .child(div().flex_1())
+                        .when_some(self.log_status.clone(), |this, status| {
+                            this.child(
+                                div()
+                                    .max_w(px(260.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(11.))
+                                    .text_color(if status.starts_with("已导出") {
+                                        theme::success()
+                                    } else {
+                                        theme::danger()
+                                    })
+                                    .child(status),
+                            )
+                        })
                         .when_some(tab_id, |this, tab_id| {
                             this.child(
                                 Button::new("session-log-clear")
@@ -331,6 +347,32 @@ impl OrbitShell {
                                                 .text_size(px(11.5))
                                                 .text_color(theme::text_body())
                                                 .child("复制日志"),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            Button::new("session-log-export")
+                                .secondary()
+                                .h(px(28.))
+                                .px(px(9.))
+                                .rounded(px(6.))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.export_session_log(window, cx);
+                                }))
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap(px(5.))
+                                        .child(theme::icon(
+                                            IconName::Download,
+                                            12.,
+                                            theme::text_body(),
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_size(px(11.5))
+                                                .text_color(theme::text_body())
+                                                .child("导出"),
                                         ),
                                 ),
                         ),
@@ -406,5 +448,75 @@ impl OrbitShell {
             )
             .child(self.session_rail(cx))
             .into_any_element()
+    }
+
+    pub(super) fn export_session_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut selected_tab = None;
+        if let Some(id) = self.log_tab {
+            selected_tab = self.terminal_tabs.iter().find(|tab| tab.id == id);
+        }
+        if selected_tab.is_none()
+            && let Some(id) = self.active_terminal
+        {
+            selected_tab = self.terminal_tabs.iter().find(|tab| tab.id == id);
+        }
+        if selected_tab.is_none() {
+            selected_tab = self.terminal_tabs.first();
+        }
+        let (text, file_stem) = if let Some(tab) = selected_tab {
+            (
+                tab.output_log.clone(),
+                sanitize_log_file_stem(&tab.node_name),
+            )
+        } else if self.terminal_tabs.is_empty() && !self.is_runtime_open() {
+            (
+                snapshot_plain_text(&self.terminal_preview),
+                "edge-gateway-01-preview".to_owned(),
+            )
+        } else {
+            self.model.activity = "没有可导出的会话日志".to_owned();
+            cx.notify();
+            return;
+        };
+        let directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let suggested = format!("orbitdesk-{file_stem}-session.log");
+        let receiver = cx.prompt_for_new_path(&directory, Some(suggested.as_str()));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = receiver.await else {
+                return;
+            };
+            let result = std::fs::write(&path, text.as_bytes());
+            let _ = cx.update(|_window, app| {
+                let _ = this.update(app, |shell, cx| {
+                    let status = match result {
+                        Ok(()) => format!("已导出到 {}", path.display()),
+                        Err(error) => format!("导出失败：{error}"),
+                    };
+                    shell.model.activity = status.clone();
+                    shell.log_status = Some(status);
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+}
+
+pub(super) fn sanitize_log_file_stem(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('-');
+    if trimmed.is_empty() {
+        "session".to_owned()
+    } else {
+        trimmed.to_owned()
     }
 }
