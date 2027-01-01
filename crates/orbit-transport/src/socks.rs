@@ -203,7 +203,12 @@ async fn handle_client(
         ));
     }
     if header[1] != CMD_CONNECT {
+        // Consume the rest of the request before answering: closing a socket
+        // that still has unread data makes Windows reset the connection, which
+        // would discard the reply before the client can read it.
+        let _ = discard_request_payload(&mut client, config.handshake_timeout).await;
         send_reply(&mut client, REPLY_COMMAND_NOT_SUPPORTED).await?;
+        let _ = client.shutdown().await;
         return Err(TransportError::SocksRejected(REPLY_COMMAND_NOT_SUPPORTED));
     }
     if header[2] != 0 {
@@ -312,6 +317,32 @@ async fn read_exact_timeout(
         Ok(Err(error)) => Err(TransportError::from(error)),
         Err(_) => Err(TransportError::SocksProtocol("SOCKS5 握手超时".to_owned())),
     }
+}
+
+async fn discard_request_payload(
+    stream: &mut TcpStream,
+    duration: Duration,
+) -> Result<(), TransportError> {
+    let mut address_type = [0_u8; 1];
+    read_exact_timeout(stream, &mut address_type, duration).await?;
+    match address_type[0] {
+        ATYP_IPV4 => {
+            let mut rest = [0_u8; 6];
+            read_exact_timeout(stream, &mut rest, duration).await?;
+        }
+        ATYP_IPV6 => {
+            let mut rest = [0_u8; 18];
+            read_exact_timeout(stream, &mut rest, duration).await?;
+        }
+        ATYP_DOMAIN => {
+            let mut length = [0_u8; 1];
+            read_exact_timeout(stream, &mut length, duration).await?;
+            let mut rest = vec![0_u8; usize::from(length[0]) + 2];
+            read_exact_timeout(stream, &mut rest, duration).await?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 async fn send_reply(stream: &mut TcpStream, code: u8) -> Result<(), TransportError> {
