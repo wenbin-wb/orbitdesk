@@ -534,6 +534,112 @@ impl OrbitShell {
         .detach();
     }
 
+    pub(super) fn pick_download_directory(&mut self, entry: SftpEntry, cx: &mut Context<Self>) {
+        if !entry.is_dir {
+            return;
+        }
+        let Some(browser) = self.file_browser.as_ref() else {
+            return;
+        };
+        if browser.loading || browser.busy.is_some() || !self.is_runtime_open() {
+            return;
+        }
+        let node_id = browser.node_id.clone();
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("选择递归下载目录的本地保存位置".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                return;
+            };
+            let Some(parent) = paths.pop() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.start_download_directory(node_id, entry, parent, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn start_download_directory(
+        &mut self,
+        node_id: String,
+        entry: SftpEntry,
+        local_parent: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
+        let Some(browser) = self.file_browser.as_mut() else {
+            return;
+        };
+        if browser.node_id != node_id || browser.loading || browser.busy.is_some() {
+            return;
+        }
+        let name = entry.name.clone();
+        browser.busy = Some(name.clone());
+        browser.error = None;
+        browser.status = Some(format!("正在递归下载目录 {name}…"));
+        self.model.activity = format!("正在递归下载 {name} → {}", local_parent.display());
+        cx.notify();
+        let task_node = node_id.clone();
+        let task_path = entry.path;
+        let task = cx.background_executor().spawn(async move {
+            runtime.download_sftp_directory_blocking(&task_node, &task_path, &local_parent)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_download_directory(node_id, name, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_download_directory(
+        &mut self,
+        node_id: String,
+        name: String,
+        result: Result<orbit_runtime::DownloadedDirectory, RuntimeError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(browser) = self.file_browser.as_mut() else {
+            return;
+        };
+        if browser.node_id != node_id {
+            return;
+        }
+        if browser.busy.as_deref() == Some(name.as_str()) {
+            browser.busy = None;
+        }
+        match result {
+            Ok(downloaded) => {
+                let message = format!(
+                    "已下载目录 {name} · {} 文件 / {} 子目录 · {} → {}",
+                    downloaded.files,
+                    downloaded.directories,
+                    format_size(downloaded.bytes),
+                    downloaded.local_path.display()
+                );
+                browser.error = None;
+                browser.status = Some(message.clone());
+                self.model.activity = message;
+            }
+            Err(error) => {
+                let message = format!("目录下载失败 ({}): {error}", error.code());
+                browser.error = Some(message.clone());
+                browser.status = None;
+                self.model.activity = message;
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn handle_file_entry(
         &mut self,
         entry: SftpEntry,
@@ -3790,6 +3896,28 @@ impl OrbitShell {
                     .text_color(theme::text_faint())
                     .child(format_time_ms(entry.modified_ms)),
             )
+            .when(entry.is_dir, |this| {
+                this.child(
+                    Button::new(format!("file-download-dir-{}", entry.name))
+                        .ghost()
+                        .h(px(24.))
+                        .px(px(4.))
+                        .rounded(px(4.))
+                        .on_click(cx.listener({
+                            let entry = entry.clone();
+                            move |this, _, _, cx| {
+                                this.pick_download_directory(entry.clone(), cx);
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .text_color(theme::text_faint())
+                                .child("下载"),
+                        ),
+                )
+            })
             .child(
                 Button::new(format!("file-copy-{}", entry.name))
                     .ghost()

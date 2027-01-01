@@ -24,6 +24,15 @@ pub struct DownloadedFile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadedDirectory {
+    pub remote_path: String,
+    pub local_path: PathBuf,
+    pub files: u64,
+    pub directories: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadedFile {
     pub remote_path: String,
     pub bytes: u64,
@@ -48,6 +57,17 @@ pub struct HexPreview {
 
 const MAX_FOLDER_UPLOAD_ENTRIES: usize = 10_000;
 const MAX_FOLDER_UPLOAD_DEPTH: usize = 64;
+const MAX_FOLDER_DOWNLOAD_ENTRIES: usize = 10_000;
+const MAX_FOLDER_DOWNLOAD_DEPTH: usize = 64;
+const MAX_FOLDER_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+#[derive(Default)]
+struct DownloadTreeState {
+    entries: usize,
+    files: u64,
+    directories: u64,
+    bytes: u64,
+}
 
 pub const MAX_TEXT_FILE_BYTES: u64 = 1024 * 1024;
 
@@ -145,6 +165,152 @@ pub(crate) async fn download_file(
     let _ = client.close().await;
     let _ = connection.close().await;
     Ok(written)
+}
+
+pub(crate) async fn download_directory(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    remote_path: &str,
+    local_parent: &Path,
+) -> Result<DownloadedDirectory, RuntimeError> {
+    let remote_path = validate_remote_path(remote_path)?;
+    if remote_path == "/" {
+        return Err(RuntimeError::InvalidArgument(
+            "不允许递归下载整个根目录".to_owned(),
+        ));
+    }
+    let local_parent = fs::canonicalize(local_parent)
+        .map_err(|error| RuntimeError::io("解析下载目录", local_parent, error))?;
+    let metadata = fs::symlink_metadata(&local_parent)
+        .map_err(|error| RuntimeError::io("检查下载目录", &local_parent, error))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(RuntimeError::invalid_path(
+            &local_parent,
+            "下载位置不是普通目录",
+        ));
+    }
+    let root_name = remote_path
+        .rsplit('/')
+        .next()
+        .filter(|name| valid_local_component(name))
+        .ok_or_else(|| RuntimeError::InvalidArgument("远端目录名称无法安全写入本地".to_owned()))?;
+    let target = local_parent.join(root_name);
+    if target.exists() {
+        return Err(RuntimeError::InvalidArgument(format!(
+            "本地目标目录已存在: {}",
+            target.display()
+        )));
+    }
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    fs::create_dir(&target).map_err(|error| RuntimeError::io("创建下载目录", &target, error))?;
+
+    let cancel = CancellationToken::new();
+    let outcome = async {
+        let connection = SshConnection::connect(&config, cancel.clone()).await?;
+        let client = connection.open_sftp(cancel.clone()).await?;
+        let source = client
+            .stat(&remote_path)
+            .await?
+            .ok_or_else(|| conflict_error("源目录不存在"))?;
+        if !source.is_dir {
+            let _ = client.close().await;
+            let _ = connection.close().await;
+            return Err(RuntimeError::InvalidArgument("源路径不是目录".to_owned()));
+        }
+        let mut state = DownloadTreeState::default();
+        let result =
+            download_directory_children(&client, &remote_path, &target, 0, &mut state, &cancel)
+                .await;
+        let _ = client.close().await;
+        let _ = connection.close().await;
+        result?;
+        Ok(DownloadedDirectory {
+            remote_path,
+            local_path: target.clone(),
+            files: state.files,
+            directories: state.directories,
+            bytes: state.bytes,
+        })
+    }
+    .await;
+    if outcome.is_err() {
+        let _ = fs::remove_dir_all(&target);
+    }
+    outcome
+}
+
+fn download_directory_children<'a>(
+    client: &'a orbit_transport::SftpClient,
+    remote_directory: &'a str,
+    local_directory: &'a Path,
+    depth: usize,
+    state: &'a mut DownloadTreeState,
+    cancel: &'a CancellationToken,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), RuntimeError>> + Send + 'a>> {
+    Box::pin(async move {
+        if depth > MAX_FOLDER_DOWNLOAD_DEPTH {
+            return Err(RuntimeError::InvalidArgument(format!(
+                "目录下载层级超过上限 ({MAX_FOLDER_DOWNLOAD_DEPTH})"
+            )));
+        }
+        for entry in client.list_dir(remote_directory).await? {
+            state.entries += 1;
+            if state.entries > MAX_FOLDER_DOWNLOAD_ENTRIES {
+                return Err(RuntimeError::InvalidArgument(format!(
+                    "目录下载项目数超过上限 ({MAX_FOLDER_DOWNLOAD_ENTRIES})"
+                )));
+            }
+            if entry.is_symlink {
+                return Err(RuntimeError::InvalidArgument(format!(
+                    "不支持下载符号链接: {}",
+                    entry.path
+                )));
+            }
+            if !valid_local_component(&entry.name) {
+                return Err(RuntimeError::InvalidArgument(format!(
+                    "远端名称无法安全写入本地: {}",
+                    entry.name
+                )));
+            }
+            let destination = local_directory.join(&entry.name);
+            if entry.is_dir {
+                fs::create_dir(&destination)
+                    .map_err(|error| RuntimeError::io("创建下载子目录", &destination, error))?;
+                state.directories += 1;
+                download_directory_children(
+                    client,
+                    &entry.path,
+                    &destination,
+                    depth + 1,
+                    state,
+                    cancel,
+                )
+                .await?;
+            } else {
+                let next_total = state.bytes.saturating_add(entry.size);
+                if next_total > MAX_FOLDER_DOWNLOAD_BYTES {
+                    return Err(RuntimeError::InvalidArgument(
+                        "目录下载总大小超过 2 GiB 上限".to_owned(),
+                    ));
+                }
+                let downloaded = client
+                    .download(&entry.path, &destination, cancel, |_, _| {})
+                    .await?;
+                state.files += 1;
+                state.bytes = state.bytes.saturating_add(downloaded);
+            }
+        }
+        Ok(())
+    })
+}
+
+fn valid_local_component(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('\0')
+        && !name.contains('/')
+        && !name.contains('\\')
 }
 
 pub(crate) async fn upload_file<F>(
@@ -2221,6 +2387,23 @@ mod tests {
                 |_, _| {},
             )
             .expect("upload nested");
+        let download_parent = temp.path().join("recursive-downloads");
+        std::fs::create_dir(&download_parent).expect("create download parent");
+        let downloaded = runtime
+            .download_sftp_directory_blocking(&node_id, "/deploy/source", &download_parent)
+            .expect("download directory");
+        assert_eq!(downloaded.files, 1);
+        assert_eq!(downloaded.directories, 0);
+        assert_eq!(downloaded.bytes, 11);
+        assert_eq!(
+            std::fs::read(downloaded.local_path.join("nested.txt")).expect("read downloaded"),
+            b"nested copy"
+        );
+        let error = runtime
+            .download_sftp_directory_blocking(&node_id, "/deploy/source", &download_parent)
+            .expect_err("local directory conflict");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+        std::fs::remove_dir_all(&downloaded.local_path).expect("clean downloaded directory");
         let copied_dir = runtime
             .copy_sftp_entry_blocking(&node_id, "/deploy/source", "/deploy/source-copy")
             .expect("copy directory");

@@ -17,8 +17,8 @@ pub use runtime::{
     RuntimeStatus,
 };
 pub use sftp::{
-    DownloadedFile, FileRevision, HexPreview, LineEnding, LocalUploadFile, SftpDirectory,
-    TextEncoding, TextFile, UploadedFile, open_with_default_app, scan_upload_folder,
+    DownloadedDirectory, DownloadedFile, FileRevision, HexPreview, LineEnding, LocalUploadFile,
+    SftpDirectory, TextEncoding, TextFile, UploadedFile, open_with_default_app, scan_upload_folder,
 };
 pub use system::{
     ContainerInfo, ListeningPort, ProcessInfo, RouteInfo, SystemInventory, SystemOperation,

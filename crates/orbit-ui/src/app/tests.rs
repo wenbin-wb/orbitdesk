@@ -2103,6 +2103,7 @@ fn files_actions_create_folder_rename_and_delete_report_remote_errors(cx: &mut T
         });
         window.render_frame(app);
         assert!(window.try_find("files-new-folder").is_some());
+        assert!(window.try_find("file-download-dir-logs").is_some());
 
         window.click("files-new-folder", app);
         window.render_frame(app);
