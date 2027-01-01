@@ -464,3 +464,71 @@ fn host_key_trust_persists_to_machine_and_isolated_known_hosts() {
         None
     );
 }
+
+#[test]
+fn native_encrypted_backup_exports_and_restores_consistent_workspace() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = paths(temp.path());
+    let runtime = NativeRuntime::open(paths.clone()).expect("open runtime");
+    let before = runtime
+        .create_node_blocking(input("Before Backup", "secret-password"))
+        .expect("create before node");
+
+    let mut rng = rand::rng();
+    let key = PrivateKey::random(&mut rng, Algorithm::Ed25519).expect("private key");
+    let encoded = key.public_key().to_openssh().expect("public key");
+    let fields = encoded.split_whitespace().collect::<Vec<_>>();
+    let probe = HostKeyProbe {
+        host: "192.0.2.10".to_owned(),
+        port: 22,
+        algorithm: fields[0].to_owned(),
+        fingerprint: host_key_fingerprint(key.public_key()),
+        public_key: format!("{} {}", fields[0], fields[1]),
+    };
+    runtime
+        .trust_host_key_blocking(before.id.as_str(), &probe)
+        .expect("trust host key");
+
+    let backup_path = temp.path().join("workspace.orbitbackup");
+    let exported = runtime
+        .export_native_backup_blocking("correct-horse-battery", &backup_path)
+        .expect("export backup");
+    assert_eq!(exported.path, backup_path);
+    assert!(exported.bytes > 0);
+    assert!(backup_path.is_file());
+
+    runtime
+        .create_node_blocking(input("After Backup", "other-password"))
+        .expect("create after node");
+    runtime
+        .reset_host_key_blocking(before.id.as_str())
+        .expect("clear trust before restore");
+    assert_eq!(runtime.list_nodes_blocking().expect("nodes").len(), 2);
+
+    let wrong = runtime
+        .restore_native_backup_blocking("wrong-password-123", &backup_path)
+        .expect_err("wrong backup password");
+    assert_eq!(wrong.code(), "BACKUP_AUTH_FAILED");
+    let nodes = runtime
+        .list_nodes_blocking()
+        .expect("nodes after wrong password");
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(
+        known_host_pin(&paths.data_dir.join("known-hosts"), "192.0.2.10", 22).expect("known_hosts"),
+        None
+    );
+
+    let restored = runtime
+        .restore_native_backup_blocking("correct-horse-battery", &backup_path)
+        .expect("restore backup");
+    assert!(restored.status.is_open());
+    assert!(restored.recovery_path.is_file());
+    let nodes = runtime.list_nodes_blocking().expect("nodes after restore");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].name, "Before Backup");
+    assert_eq!(
+        known_host_pin(&paths.data_dir.join("known-hosts"), "192.0.2.10", 22)
+            .expect("known_hosts after restore"),
+        Some(probe.fingerprint)
+    );
+}

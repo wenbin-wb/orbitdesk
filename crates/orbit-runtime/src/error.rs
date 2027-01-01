@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use orbit_domain::{ErrorCode, OrbitError};
 use orbit_platform::browser_manager::BrowserManagerError;
 use orbit_storage::{StorageError, VaultError};
+use orbit_sync::EnvelopeError;
 use orbit_transport::TransportError;
 use thiserror::Error;
 
@@ -41,6 +42,8 @@ pub enum RuntimeError {
     Transport(#[from] TransportError),
     #[error("runtime internal error: {0}")]
     Internal(String),
+    #[error("backup operation failed: {0}")]
+    Backup(#[from] EnvelopeError),
 }
 
 impl RuntimeError {
@@ -59,6 +62,7 @@ impl RuntimeError {
             Self::Vault(error) => error.code(),
             Self::Browser(error) => error.code(),
             Self::Transport(error) => error.code(),
+            Self::Backup(error) => error.code(),
             Self::Internal(_) => "INTERNAL",
         }
     }

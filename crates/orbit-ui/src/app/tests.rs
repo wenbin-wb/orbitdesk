@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -386,6 +387,148 @@ fn node_editor_creates_edits_and_deletes_real_nodes(cx: &mut TestAppContext) {
             assert!(shell.delete_confirm.is_none());
             assert!(shell.model.activity.contains("已删除节点"));
         }
+    });
+}
+
+#[gpui_kit::test]
+fn workspace_backup_dialog_exports_and_restores_workspace(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let runtime = NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+    runtime
+        .create_node_blocking(MachineInput {
+            name: Some("Backup UI Node".to_owned()),
+            host: Some("192.0.2.10".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    let runtime_handle = runtime.clone();
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+    let backup_path = temp.path().join("ui-workspace.orbitbackup");
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            shell.open_backup_export(window, cx);
+        });
+        window.render_frame(app);
+        assert!(window.try_find("backup-dialog").is_some());
+        let (path, password, confirm) = {
+            let dialog = view.read(app).backup_dialog.as_ref().expect("dialog");
+            (
+                dialog.path.clone(),
+                dialog.password.clone(),
+                dialog.confirm.clone(),
+            )
+        };
+        path.update(app, |state, cx| {
+            state.set_value(backup_path.to_string_lossy().into_owned(), window, cx)
+        });
+        password.update(app, |state, cx| {
+            state.set_value("correct-horse-battery", window, cx)
+        });
+        confirm.update(app, |state, cx| {
+            state.set_value("correct-horse-battery", window, cx)
+        });
+        window.render_frame(app);
+        window.click("backup-submit", app);
+        window.render_frame(app);
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        cx.run_until_parked();
+        let finished = cx.update(|_, app| {
+            view.read(app).backup_dialog.as_ref().is_some_and(|dialog| {
+                !dialog.busy
+                    && dialog
+                        .status
+                        .as_deref()
+                        .unwrap_or_default()
+                        .contains("已导出加密备份")
+            })
+        });
+        if finished {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "backup export timed out"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("backup-status").is_some());
+        assert!(backup_path.is_file());
+    });
+
+    runtime_handle
+        .create_node_blocking(MachineInput {
+            name: Some("After Export Node".to_owned()),
+            host: Some("192.0.2.20".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create after-export node");
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            shell.open_backup_restore(window, cx);
+        });
+        window.render_frame(app);
+        let (path, password) = {
+            let dialog = view
+                .read(app)
+                .backup_dialog
+                .as_ref()
+                .expect("restore dialog");
+            (dialog.path.clone(), dialog.password.clone())
+        };
+        path.update(app, |state, cx| {
+            state.set_value(backup_path.to_string_lossy().into_owned(), window, cx)
+        });
+        password.update(app, |state, cx| {
+            state.set_value("correct-horse-battery", window, cx)
+        });
+        window.render_frame(app);
+        window.click("backup-submit", app);
+        window.render_frame(app);
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        cx.run_until_parked();
+        let restored = cx.update(|_, app| {
+            let shell = view.read(app);
+            shell.backup_dialog.is_none() && shell.model.activity.contains("已恢复加密备份")
+        });
+        if restored {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "backup restore timed out"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    cx.update(|window, app| {
+        window.render_frame(app);
+        let shell = view.read(app);
+        assert_eq!(shell.model.nodes.len(), 1);
+        assert_eq!(shell.model.nodes[0].name, "Backup UI Node");
+        assert!(
+            fs::read_dir(temp.path().join("backup-recovery"))
+                .expect("recovery directory")
+                .next()
+                .is_some()
+        );
     });
 }
 

@@ -5669,6 +5669,7 @@ dependencies = [
  "orbit-domain",
  "orbit-platform",
  "orbit-storage",
+ "orbit-sync",
  "orbit-transport",
  "rand 0.10.5",
  "russh",

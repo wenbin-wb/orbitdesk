@@ -1,6 +1,9 @@
 use std::fmt;
 use std::fs;
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,7 +21,11 @@ use orbit_storage::vault::{
 };
 use orbit_storage::{
     DataKey, ImportOptions, SecretCodec, SqliteWorkspace, VaultEnvelope, VaultError,
-    WorkspaceSecurity,
+    WorkspaceSecurity, validate_database,
+};
+use orbit_sync::{
+    MAX_BACKUP_BYTES, MAX_NATIVE_DATABASE_BYTES, MAX_NATIVE_KNOWN_HOSTS_BYTES, NativeBackupData,
+    decrypt_native_backup, encrypt_native_backup,
 };
 use orbit_transport::{
     DirectTcpIpConnector, HostKeyProbe, SshConnection, SshTimeouts, probe_host_key,
@@ -56,6 +63,19 @@ const MAX_RECENT_DIRECTORIES: usize = 16;
 pub struct FileNavigationState {
     pub bookmarks: Vec<String>,
     pub recent: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeBackupExport {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeBackupRestore {
+    pub status: RuntimeStatus,
+    pub recovery_path: PathBuf,
 }
 
 impl RuntimePaths {
@@ -335,6 +355,227 @@ impl NativeRuntime {
         state: FileNavigationState,
     ) -> Result<(), RuntimeError> {
         block_on(self.save_file_navigation(machine_id, state))
+    }
+
+    pub async fn export_native_backup(
+        &self,
+        password: &str,
+        destination: &Path,
+    ) -> Result<NativeBackupExport, RuntimeError> {
+        let destination = absolute_export_path(destination)?;
+        if path_exists(&destination)? {
+            return Err(RuntimeError::InvalidArgument(
+                "备份目标已存在，拒绝覆盖".to_owned(),
+            ));
+        }
+        let repository = self.repository()?;
+        let stamp = temporary_stamp();
+        let mut staged = StagedFiles::default();
+        let snapshot = staged.push(
+            self.paths
+                .data_dir
+                .join(format!(".native-backup-export-{stamp}.sqlite3")),
+        );
+        repository.backup_to(&snapshot)?;
+        let database = fs::read(&snapshot)
+            .map_err(|error| RuntimeError::io("读取备份快照", &snapshot, error))?;
+        let key_file =
+            read_optional_backup_component(&self.paths.key_file, 32, "读取工作区密钥文件")?;
+        let known_hosts = read_optional_backup_component(
+            &self.paths.data_dir.join("known-hosts"),
+            MAX_NATIVE_KNOWN_HOSTS_BYTES,
+            "读取 known_hosts",
+        )?;
+        let encrypted = encrypt_native_backup(
+            &NativeBackupData {
+                database,
+                key_file,
+                known_hosts,
+            },
+            password,
+            None,
+        )?;
+        write_new_private(&destination, &encrypted.bytes)?;
+        Ok(NativeBackupExport {
+            path: destination,
+            bytes: encrypted.bytes.len() as u64,
+            created_at: encrypted.metadata.created_at,
+        })
+    }
+
+    pub fn export_native_backup_blocking(
+        &self,
+        password: &str,
+        destination: &Path,
+    ) -> Result<NativeBackupExport, RuntimeError> {
+        block_on(self.export_native_backup(password, destination))
+    }
+
+    pub async fn restore_native_backup(
+        &self,
+        password: &str,
+        backup_path: &Path,
+    ) -> Result<NativeBackupRestore, RuntimeError> {
+        let backup_path = absolute_existing_path(backup_path, "读取加密备份")?;
+        let metadata = fs::symlink_metadata(&backup_path)
+            .map_err(|error| RuntimeError::io("读取加密备份", &backup_path, error))?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(RuntimeError::invalid_path(
+                &backup_path,
+                "备份路径不是普通文件",
+            ));
+        }
+        if metadata.len() > MAX_BACKUP_BYTES as u64 {
+            return Err(RuntimeError::InvalidArgument(
+                "备份文件超过安全上限".to_owned(),
+            ));
+        }
+        let encrypted = fs::read(&backup_path)
+            .map_err(|error| RuntimeError::io("读取加密备份", &backup_path, error))?;
+        let data = decrypt_native_backup(&encrypted, password)?;
+        if data.database.len() > MAX_NATIVE_DATABASE_BYTES {
+            return Err(RuntimeError::InvalidArgument(
+                "备份中的数据库超过安全上限".to_owned(),
+            ));
+        }
+
+        let stamp = temporary_stamp();
+        let mut staged = StagedFiles::default();
+        let staged_database = staged.push(
+            self.paths
+                .data_dir
+                .join(format!(".native-backup-restore-{stamp}.sqlite3")),
+        );
+        write_new_private(&staged_database, &data.database)?;
+        validate_database(&staged_database).map_err(RuntimeError::Storage)?;
+        let staged_key = data
+            .key_file
+            .as_ref()
+            .map(|bytes| -> Result<PathBuf, RuntimeError> {
+                let path = self
+                    .paths
+                    .data_dir
+                    .join(format!(".native-backup-restore-{stamp}.key"));
+                write_new_private(&path, bytes)?;
+                Ok(path)
+            })
+            .transpose()?;
+        if let Some(path) = staged_key.as_ref() {
+            staged.paths.push(path.clone());
+        }
+        let staged_hosts = data
+            .known_hosts
+            .as_ref()
+            .map(|bytes| -> Result<PathBuf, RuntimeError> {
+                let path = self
+                    .paths
+                    .data_dir
+                    .join(format!(".native-backup-restore-{stamp}.known-hosts"));
+                write_new_private(&path, bytes)?;
+                Ok(path)
+            })
+            .transpose()?;
+        if let Some(path) = staged_hosts.as_ref() {
+            staged.paths.push(path.clone());
+        }
+
+        if let Some(manager) = self.initialized_browser_manager()? {
+            let _ = manager.close_all().await;
+        }
+        let repository = self.repository()?;
+        let recovery_directory = self.paths.data_dir.join("backup-recovery");
+        ensure_private_directory(&recovery_directory)?;
+        let recovery_database = recovery_directory.join(format!("pre-restore-{stamp}.sqlite3"));
+        repository.backup_to(&recovery_database)?;
+        let old_key =
+            read_optional_backup_component(&self.paths.key_file, 32, "保存恢复前密钥文件")?;
+        let old_hosts = read_optional_backup_component(
+            &self.paths.data_dir.join("known-hosts"),
+            MAX_NATIVE_KNOWN_HOSTS_BYTES,
+            "保存恢复前 known_hosts",
+        )?;
+        let recovery_key = old_key
+            .as_ref()
+            .map(|bytes| -> Result<PathBuf, RuntimeError> {
+                let path = recovery_directory.join(format!("pre-restore-{stamp}.key"));
+                write_new_private(&path, bytes)?;
+                Ok(path)
+            })
+            .transpose()?;
+        let recovery_known_hosts = old_hosts
+            .as_ref()
+            .map(|bytes| -> Result<PathBuf, RuntimeError> {
+                let path = recovery_directory.join(format!("pre-restore-{stamp}.known-hosts"));
+                write_new_private(&path, bytes)?;
+                Ok(path)
+            })
+            .transpose()?;
+        drop(repository);
+
+        let mut state = self.state()?;
+        *state = RuntimeState::Locked(RuntimeStatus::Locked {
+            has_password: false,
+            has_vault: false,
+        });
+        let installed = (|| -> Result<RuntimeState, RuntimeError> {
+            remove_database_auxiliary_files(&self.paths.database)?;
+            replace_regular_file(&staged_database, &self.paths.database)?;
+            install_optional_regular_file(staged_key.as_deref(), &self.paths.key_file)?;
+            install_optional_regular_file(
+                staged_hosts.as_deref(),
+                &self.paths.data_dir.join("known-hosts"),
+            )?;
+            reopen_runtime_state(&self.paths)
+        })();
+        match installed {
+            Ok(new_state) => {
+                let status = new_state.status();
+                *state = new_state;
+                Ok(NativeBackupRestore {
+                    status,
+                    recovery_path: recovery_database,
+                })
+            }
+            Err(error) => {
+                let rollback = rollback_restored_workspace(
+                    &self.paths,
+                    &recovery_database,
+                    recovery_key.as_deref(),
+                    recovery_known_hosts.as_deref(),
+                    old_key.is_some(),
+                    old_hosts.is_some(),
+                    &stamp,
+                );
+                let reopened = reopen_runtime_state(&self.paths);
+                match (rollback, reopened) {
+                    (Ok(()), Ok(old_state)) => {
+                        *state = old_state;
+                        Err(error)
+                    }
+                    (rollback, reopened) => {
+                        let rollback_error = match rollback {
+                            Ok(()) => "ok".to_owned(),
+                            Err(error) => error.to_string(),
+                        };
+                        let reopen_error = match reopened {
+                            Ok(_) => "ok".to_owned(),
+                            Err(error) => error.to_string(),
+                        };
+                        Err(RuntimeError::Internal(format!(
+                            "恢复失败且自动回滚未完整成功: restore={error}; rollback={rollback_error}; reopen={reopen_error}"
+                        )))
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn restore_native_backup_blocking(
+        &self,
+        password: &str,
+        backup_path: &Path,
+    ) -> Result<NativeBackupRestore, RuntimeError> {
+        block_on(self.restore_native_backup(password, backup_path))
     }
 
     pub async fn browser_info(&self) -> Result<BrowserInfo, RuntimeError> {
@@ -1158,6 +1399,250 @@ fn normalize_navigation_path(path: &str) -> Result<String, ()> {
         return Err(());
     }
     Ok(path)
+}
+
+#[derive(Default)]
+struct StagedFiles {
+    paths: Vec<PathBuf>,
+}
+
+impl StagedFiles {
+    fn push(&mut self, path: PathBuf) -> PathBuf {
+        self.paths.push(path.clone());
+        path
+    }
+}
+
+impl Drop for StagedFiles {
+    fn drop(&mut self) {
+        for path in &self.paths {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+static BACKUP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+fn temporary_stamp() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!(
+        "{}-{nanos}-{}",
+        std::process::id(),
+        BACKUP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn absolute_export_path(path: &Path) -> Result<PathBuf, RuntimeError> {
+    if path.as_os_str().is_empty() {
+        return Err(RuntimeError::InvalidArgument("备份路径不能为空".to_owned()));
+    }
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        let current = std::env::current_dir()
+            .map_err(|error| RuntimeError::io("解析备份路径", path, error))?;
+        Ok(current.join(path))
+    }
+}
+
+fn absolute_existing_path(path: &Path, action: &'static str) -> Result<PathBuf, RuntimeError> {
+    let path = absolute_export_path(path)?;
+    if !path_exists(&path)? {
+        return Err(RuntimeError::invalid_path(&path, "文件不存在"));
+    }
+    let _ = action;
+    Ok(path)
+}
+
+fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(RuntimeError::io("检查路径", path, error)),
+    }
+}
+
+fn read_optional_backup_component(
+    path: &Path,
+    max_bytes: usize,
+    action: &'static str,
+) -> Result<Option<Vec<u8>>, RuntimeError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(RuntimeError::io(action, path, error)),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(RuntimeError::invalid_path(path, "不是普通文件"));
+    }
+    if metadata.len() > max_bytes as u64 {
+        return Err(RuntimeError::InvalidArgument(format!(
+            "{} 超过备份大小上限",
+            path.display()
+        )));
+    }
+    let bytes = fs::read(path).map_err(|error| RuntimeError::io(action, path, error))?;
+    if bytes.len() > max_bytes {
+        return Err(RuntimeError::InvalidArgument(format!(
+            "{} 超过备份大小上限",
+            path.display()
+        )));
+    }
+    Ok(Some(bytes))
+}
+
+fn write_new_private(path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
+    if path_exists(path)? {
+        return Err(RuntimeError::invalid_path(path, "目标已存在"));
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|error| RuntimeError::io("创建目录", parent, error))?;
+    let mut temporary = path.as_os_str().to_os_string();
+    temporary.push(format!(".{}.tmp", temporary_stamp()));
+    let temporary = PathBuf::from(temporary);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let result = (|| -> Result<(), RuntimeError> {
+        let mut file = options
+            .open(&temporary)
+            .map_err(|error| RuntimeError::io("创建临时文件", &temporary, error))?;
+        file.write_all(bytes)
+            .map_err(|error| RuntimeError::io("写入临时文件", &temporary, error))?;
+        file.sync_all()
+            .map_err(|error| RuntimeError::io("同步临时文件", &temporary, error))?;
+        drop(file);
+        if path_exists(path)? {
+            return Err(RuntimeError::invalid_path(path, "目标已存在"));
+        }
+        fs::rename(&temporary, path).map_err(|error| RuntimeError::io("提交备份文件", path, error))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn ensure_private_directory(path: &Path) -> Result<(), RuntimeError> {
+    fs::create_dir_all(path).map_err(|error| RuntimeError::io("创建目录", path, error))?;
+    let metadata =
+        fs::symlink_metadata(path).map_err(|error| RuntimeError::io("检查目录", path, error))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(RuntimeError::invalid_path(path, "不是普通目录"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(|error| RuntimeError::io("限制恢复目录权限", path, error))?;
+    }
+    Ok(())
+}
+
+fn remove_regular_file_if_exists(path: &Path) -> Result<(), RuntimeError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(RuntimeError::io("检查待替换文件", path, error)),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(RuntimeError::invalid_path(path, "不是普通文件"));
+    }
+    fs::remove_file(path).map_err(|error| RuntimeError::io("移除旧文件", path, error))
+}
+
+fn replace_regular_file(staged: &Path, target: &Path) -> Result<(), RuntimeError> {
+    remove_regular_file_if_exists(target)?;
+    fs::rename(staged, target).map_err(|error| RuntimeError::io("安装恢复文件", target, error))
+}
+
+fn install_optional_regular_file(staged: Option<&Path>, target: &Path) -> Result<(), RuntimeError> {
+    match staged {
+        Some(staged) => replace_regular_file(staged, target),
+        None => remove_regular_file_if_exists(target),
+    }
+}
+
+fn remove_database_auxiliary_files(database: &Path) -> Result<(), RuntimeError> {
+    for suffix in ["-wal", "-shm"] {
+        let mut path = database.as_os_str().to_os_string();
+        path.push(suffix);
+        remove_regular_file_if_exists(Path::new(&path))?;
+    }
+    Ok(())
+}
+
+fn reopen_runtime_state(paths: &RuntimePaths) -> Result<RuntimeState, RuntimeError> {
+    let inspection = inspect_workspace(paths)?;
+    let status = RuntimeStatus::from_security(&inspection.security);
+    if status.is_locked() {
+        Ok(RuntimeState::Locked(status))
+    } else {
+        Ok(RuntimeState::Open(open_unprotected(paths, &inspection)?))
+    }
+}
+
+fn rollback_restored_workspace(
+    paths: &RuntimePaths,
+    recovery_database: &Path,
+    recovery_key: Option<&Path>,
+    recovery_known_hosts: Option<&Path>,
+    had_key: bool,
+    had_known_hosts: bool,
+    stamp: &str,
+) -> Result<(), RuntimeError> {
+    let mut staged = StagedFiles::default();
+    let database = staged.push(
+        paths
+            .data_dir
+            .join(format!(".native-backup-rollback-{stamp}.sqlite3")),
+    );
+    let bytes = fs::read(recovery_database)
+        .map_err(|error| RuntimeError::io("读取恢复前快照", recovery_database, error))?;
+    write_new_private(&database, &bytes)?;
+    remove_database_auxiliary_files(&paths.database)?;
+    replace_regular_file(&database, &paths.database)?;
+
+    if had_key {
+        let source = recovery_key
+            .ok_or_else(|| RuntimeError::Internal("恢复前密钥文件快照缺失".to_owned()))?;
+        let key = staged.push(
+            paths
+                .data_dir
+                .join(format!(".native-backup-rollback-{stamp}.key")),
+        );
+        let bytes = fs::read(source)
+            .map_err(|error| RuntimeError::io("读取恢复前密钥文件", source, error))?;
+        write_new_private(&key, &bytes)?;
+        replace_regular_file(&key, &paths.key_file)?;
+    } else {
+        remove_regular_file_if_exists(&paths.key_file)?;
+    }
+
+    let known_hosts_path = paths.data_dir.join("known-hosts");
+    if had_known_hosts {
+        let source = recovery_known_hosts
+            .ok_or_else(|| RuntimeError::Internal("恢复前 known_hosts 快照缺失".to_owned()))?;
+        let known_hosts = staged.push(
+            paths
+                .data_dir
+                .join(format!(".native-backup-rollback-{stamp}.known-hosts")),
+        );
+        let bytes = fs::read(source)
+            .map_err(|error| RuntimeError::io("读取恢复前 known_hosts", source, error))?;
+        write_new_private(&known_hosts, &bytes)?;
+        replace_regular_file(&known_hosts, &known_hosts_path)?;
+    } else {
+        remove_regular_file_if_exists(&known_hosts_path)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

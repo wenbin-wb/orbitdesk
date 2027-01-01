@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::schema::now_ms;
 use crate::vault::{SecretCodec, VaultEnvelope, VaultError};
-use crate::{ImportOptions, ImportReport, Storage, StorageError, WorkspaceSecurity};
+use crate::{BackupInfo, ImportOptions, ImportReport, Storage, StorageError, WorkspaceSecurity};
 
 const MACHINE_DOCUMENT_VERSION: i64 = 2;
 const MAX_STATUS_ERROR_CHARS: usize = 300;
@@ -51,6 +51,11 @@ impl SqliteWorkspace {
                 session_lock: Mutex::new(None),
             }),
         }
+    }
+
+    pub fn backup_to(&self, destination: impl AsRef<Path>) -> Result<BackupInfo, OrbitError> {
+        let storage = self.storage()?;
+        storage.backup_to(destination).map_err(map_storage_error)
     }
 
     pub fn import_legacy_file(

@@ -14,6 +14,7 @@ futures.workspace = true
 orbit-core = { path = "../orbit-core" }
 orbit-domain = { path = "../orbit-domain" }
 orbit-platform = { path = "../orbit-platform" }
+orbit-sync = { path = "../orbit-sync" }
 orbit-storage = { path = "../orbit-storage" }
 orbit-transport = { path = "../orbit-transport" }
 serde_json.workspace = true

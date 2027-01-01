@@ -107,6 +107,8 @@ impl OrbitShell {
             PaletteAction::RefreshWorkspace => self.refresh_model(cx),
             PaletteAction::RefreshFiles => self.refresh_files(cx),
             PaletteAction::RefreshSystem => self.refresh_system(cx),
+            PaletteAction::ExportBackup => self.open_backup_export(window, cx),
+            PaletteAction::RestoreBackup => self.open_backup_restore(window, cx),
         }
     }
 
@@ -174,6 +176,20 @@ impl OrbitShell {
             detail: "重新读取节点列表".to_owned(),
             action: PaletteAction::RefreshWorkspace,
         });
+        if self.is_runtime_open() {
+            commands.push(PaletteCommand {
+                id: "action-export-backup".to_owned(),
+                label: "导出加密备份".to_owned(),
+                detail: "保存数据库、密钥文件与 known_hosts 的加密快照".to_owned(),
+                action: PaletteAction::ExportBackup,
+            });
+            commands.push(PaletteCommand {
+                id: "action-restore-backup".to_owned(),
+                label: "恢复加密备份".to_owned(),
+                detail: "恢复前自动保存工作区快照并支持失败回滚".to_owned(),
+                action: PaletteAction::RestoreBackup,
+            });
+        }
         if self.file_browser.is_some() {
             commands.push(PaletteCommand {
                 id: "action-refresh-files".to_owned(),

@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 use crate::model::{AppSection, BrowserAction, NodeStatus, NodeSummary, OrbitViewModel};
 use crate::theme;
 
+mod backup;
 mod common;
 mod dialogs;
 mod files;
@@ -46,6 +47,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 
+use self::backup::BackupDialog;
 use self::common::*;
 use self::files::*;
 use self::palette::*;
@@ -81,6 +83,7 @@ pub struct OrbitShell {
     file_browser: Option<FileBrowser>,
     file_editor: Option<FileEditor>,
     hex_viewer: Option<HexViewer>,
+    backup_dialog: Option<BackupDialog>,
     system_state: Option<SystemState>,
     command_palette: Option<CommandPalette>,
     shell_focus: Option<FocusHandle>,
@@ -114,6 +117,8 @@ enum PaletteAction {
     RefreshWorkspace,
     RefreshFiles,
     RefreshSystem,
+    ExportBackup,
+    RestoreBackup,
 }
 
 struct SystemState {
@@ -412,6 +417,7 @@ impl OrbitShell {
             file_browser: None,
             file_editor: None,
             hex_viewer: None,
+            backup_dialog: None,
             system_state: None,
             command_palette: None,
             shell_focus: None,
@@ -460,6 +466,7 @@ impl OrbitShell {
                     file_browser: None,
                     file_editor: None,
                     hex_viewer: None,
+                    backup_dialog: None,
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
@@ -486,6 +493,7 @@ impl OrbitShell {
                     file_browser: None,
                     file_editor: None,
                     hex_viewer: None,
+                    backup_dialog: None,
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
@@ -516,6 +524,7 @@ impl OrbitShell {
             file_browser: None,
             file_editor: None,
             hex_viewer: None,
+            backup_dialog: None,
             system_state: None,
             command_palette: None,
             shell_focus: None,
@@ -732,6 +741,8 @@ impl Render for OrbitShell {
                     .child(self.status_bar(cx));
                 if let Some(palette) = self.command_palette.as_ref() {
                     root = root.child(self.command_palette_overlay(palette, cx));
+                } else if let Some(dialog) = self.backup_dialog.as_ref() {
+                    root = root.child(self.backup_dialog_overlay(dialog, window, cx));
                 } else if let Some(editor) = self.node_editor.as_ref() {
                     root = root.child(self.node_editor_overlay(editor, cx));
                 } else if let Some(confirm) = self.delete_confirm.as_ref() {
