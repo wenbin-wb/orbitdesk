@@ -176,7 +176,7 @@ impl OrbitShell {
                         IconName::Lock,
                     )
                 } else if !runtime_open {
-                    system_preview_panel()
+                    self.system_preview_panel(cx)
                 } else if let Some(state) = state {
                     self.system_body(state, cx)
                 } else {
@@ -282,7 +282,7 @@ impl OrbitShell {
                 .when_some(state.error.clone(), |this, error| {
                     this.child(notice_banner(theme::danger(), IconName::CircleAlert, error))
                 })
-                .child(system_dashboard(inventory, &state.node_name))
+                .child(self.system_dashboard(inventory, &state.node_name, Some(&state.node_id), cx))
                 .into_any_element();
         }
         if state.loading {
@@ -345,8 +345,9 @@ impl OrbitShell {
     }
 }
 
-pub(super) fn system_preview_panel() -> AnyElement {
-    let preview = SystemInventory {
+impl OrbitShell {
+    pub(super) fn system_preview_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let preview = SystemInventory {
         hostname: "edge-gateway-01".to_owned(),
         os: "Debian GNU/Linux 12".to_owned(),
         kernel: "Linux 6.15.2".to_owned(),
@@ -431,349 +432,357 @@ pub(super) fn system_preview_panel() -> AnyElement {
             "2026-12-31T18:56:59Z edge-gateway-01 dockerd[814]: Container gateway-proxy healthy".to_owned(),
         ],
     };
-    v_flex()
-        .id("system-preview")
-        .flex_1()
-        .min_h(px(0.))
-        .w_full()
-        .gap(px(10.))
-        .overflow_y_scroll()
-        .test_support()
-        .child(notice_banner(
-            theme::warning(),
-            IconName::Info,
-            "预览数据：连接真实工作区后，这里会通过 SSH 只读命令采集当前主机的系统信息。",
-        ))
-        .child(system_dashboard(&preview, "edge-gateway-01"))
-        .into_any_element()
-}
+        v_flex()
+            .id("system-preview")
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .gap(px(10.))
+            .overflow_y_scroll()
+            .test_support()
+            .child(notice_banner(
+                theme::warning(),
+                IconName::Info,
+                "预览数据：连接真实工作区后，这里会通过 SSH 只读命令采集当前主机的系统信息。",
+            ))
+            .child(self.system_dashboard(&preview, "edge-gateway-01", None, cx))
+            .into_any_element()
+    }
 
-pub(super) fn system_dashboard(inventory: &SystemInventory, fallback_name: &str) -> AnyElement {
-    let hostname = text_or(&inventory.hostname, fallback_name);
-    let os = text_or(&inventory.os, "未知系统");
-    let kernel = text_or(&inventory.kernel, "未知内核");
-    let arch = text_or(&inventory.arch, "未知架构");
-    let uptime = inventory.uptime_seconds.map(format_uptime);
+    pub(super) fn system_dashboard(
+        &self,
+        inventory: &SystemInventory,
+        fallback_name: &str,
+        node_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hostname = text_or(&inventory.hostname, fallback_name);
+        let os = text_or(&inventory.os, "未知系统");
+        let kernel = text_or(&inventory.kernel, "未知内核");
+        let arch = text_or(&inventory.arch, "未知架构");
+        let uptime = inventory.uptime_seconds.map(format_uptime);
 
-    let (cpu_value, cpu_suffix, cpu_badge, cpu_detail, cpu_meter) =
-        match (inventory.cpu_cores, inventory.load_average) {
-            (cores, Some((one, five, fifteen))) => {
-                let meter = cores.filter(|cores| *cores > 0).map(|cores| {
-                    let ratio = one / cores as f32;
-                    (ratio * 100.).clamp(0., 100.)
-                });
-                (
-                    format!("{one:.2}"),
-                    Some("1 分钟负载".to_owned()),
-                    cores.map(|cores| format!("{cores} 核")),
-                    format!("5 分钟 {five:.2} · 15 分钟 {fifteen:.2}"),
-                    meter,
-                )
-            }
-            (Some(cores), None) => (
-                format!("{cores} 核"),
-                None,
-                None,
-                "负载均值不可用".to_owned(),
-                None,
-            ),
-            (None, None) => (
-                "—".to_owned(),
-                None,
-                None,
-                "未采集到处理器信息".to_owned(),
-                None,
-            ),
+        let (cpu_value, cpu_suffix, cpu_badge, cpu_detail, cpu_meter) =
+            match (inventory.cpu_cores, inventory.load_average) {
+                (cores, Some((one, five, fifteen))) => {
+                    let meter = cores.filter(|cores| *cores > 0).map(|cores| {
+                        let ratio = one / cores as f32;
+                        (ratio * 100.).clamp(0., 100.)
+                    });
+                    (
+                        format!("{one:.2}"),
+                        Some("1 分钟负载".to_owned()),
+                        cores.map(|cores| format!("{cores} 核")),
+                        format!("5 分钟 {five:.2} · 15 分钟 {fifteen:.2}"),
+                        meter,
+                    )
+                }
+                (Some(cores), None) => (
+                    format!("{cores} 核"),
+                    None,
+                    None,
+                    "负载均值不可用".to_owned(),
+                    None,
+                ),
+                (None, None) => (
+                    "—".to_owned(),
+                    None,
+                    None,
+                    "未采集到处理器信息".to_owned(),
+                    None,
+                ),
+            };
+
+        let memory_used = inventory.memory_used();
+        let memory_pct = memory_used
+            .zip(inventory.memory_total)
+            .and_then(|(used, total)| usage_percent(used, total));
+        let memory_value = memory_used
+            .map(format_size)
+            .unwrap_or_else(|| "—".to_owned());
+        let memory_suffix = inventory
+            .memory_total
+            .map(|total| format!("/ {}", format_size(total)));
+        let memory_detail = match (memory_used, inventory.memory_available) {
+            (Some(_), Some(available)) => format!("可用 {}", format_size(available)),
+            _ => "未采集到内存信息".to_owned(),
         };
 
-    let memory_used = inventory.memory_used();
-    let memory_pct = memory_used
-        .zip(inventory.memory_total)
-        .and_then(|(used, total)| usage_percent(used, total));
-    let memory_value = memory_used
-        .map(format_size)
-        .unwrap_or_else(|| "—".to_owned());
-    let memory_suffix = inventory
-        .memory_total
-        .map(|total| format!("/ {}", format_size(total)));
-    let memory_detail = match (memory_used, inventory.memory_available) {
-        (Some(_), Some(available)) => format!("可用 {}", format_size(available)),
-        _ => "未采集到内存信息".to_owned(),
-    };
+        let disk_pct = inventory
+            .disk_used
+            .zip(inventory.disk_total)
+            .and_then(|(used, total)| usage_percent(used, total));
+        let disk_value = inventory
+            .disk_used
+            .map(format_size)
+            .unwrap_or_else(|| "—".to_owned());
+        let disk_suffix = inventory
+            .disk_total
+            .map(|total| format!("/ {}", format_size(total)));
+        let disk_detail = match (inventory.disk_used, inventory.disk_total) {
+            (Some(used), Some(total)) => {
+                format!("剩余 {}", format_size(total.saturating_sub(used)))
+            }
+            _ => "未采集到根分区信息".to_owned(),
+        };
 
-    let disk_pct = inventory
-        .disk_used
-        .zip(inventory.disk_total)
-        .and_then(|(used, total)| usage_percent(used, total));
-    let disk_value = inventory
-        .disk_used
-        .map(format_size)
-        .unwrap_or_else(|| "—".to_owned());
-    let disk_suffix = inventory
-        .disk_total
-        .map(|total| format!("/ {}", format_size(total)));
-    let disk_detail = match (inventory.disk_used, inventory.disk_total) {
-        (Some(used), Some(total)) => format!("剩余 {}", format_size(total.saturating_sub(used))),
-        _ => "未采集到根分区信息".to_owned(),
-    };
-
-    let identity = h_flex()
-        .w_full()
-        .flex_shrink_0()
-        .items_center()
-        .gap(px(12.))
-        .px(px(14.))
-        .py(px(12.))
-        .rounded(px(12.))
-        .border_1()
-        .border_color(theme::hairline())
-        .bg(theme::surface())
-        .child(
-            div()
-                .size(px(42.))
-                .flex_shrink_0()
-                .rounded(px(11.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme::accent().opacity(0.10))
-                .border_1()
-                .border_color(theme::accent().opacity(0.22))
-                .child(theme::icon(IconName::Server, 19., theme::accent())),
-        )
-        .child(
-            v_flex()
-                .min_w(px(0.))
-                .flex_1()
-                .gap(px(7.))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .min_w(px(0.))
-                                .text_size(px(16.))
-                                .font_semibold()
-                                .text_color(theme::text_strong())
-                                .child(hostname),
-                        )
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .h(px(20.))
-                                .px(px(7.))
-                                .rounded(px(5.))
-                                .bg(theme::success().opacity(0.10))
-                                .border_1()
-                                .border_color(theme::success().opacity(0.22))
-                                .child(theme::icon(IconName::ShieldCheck, 10., theme::success()))
-                                .child(
-                                    div()
-                                        .text_size(px(10.))
-                                        .font_medium()
-                                        .text_color(theme::success())
-                                        .child("只读盘点"),
-                                ),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(system_tag(IconName::MonitorCog, &os, theme::accent()))
-                        .child(system_tag(
-                            IconName::CircuitBoard,
-                            &kernel,
-                            theme::text_muted(),
-                        ))
-                        .child(system_tag(IconName::Cpu, &arch, theme::text_muted()))
-                        .when_some(uptime, |this, uptime| {
-                            this.child(system_tag(
-                                IconName::Clock,
-                                &format!("已运行 {uptime}"),
+        let identity = h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(12.))
+            .px(px(14.))
+            .py(px(12.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::surface())
+            .child(
+                div()
+                    .size(px(42.))
+                    .flex_shrink_0()
+                    .rounded(px(11.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(theme::accent().opacity(0.10))
+                    .border_1()
+                    .border_color(theme::accent().opacity(0.22))
+                    .child(theme::icon(IconName::Server, 19., theme::accent())),
+            )
+            .child(
+                v_flex()
+                    .min_w(px(0.))
+                    .flex_1()
+                    .gap(px(7.))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .min_w(px(0.))
+                                    .text_size(px(16.))
+                                    .font_semibold()
+                                    .text_color(theme::text_strong())
+                                    .child(hostname),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .h(px(20.))
+                                    .px(px(7.))
+                                    .rounded(px(5.))
+                                    .bg(theme::success().opacity(0.10))
+                                    .border_1()
+                                    .border_color(theme::success().opacity(0.22))
+                                    .child(theme::icon(
+                                        IconName::ShieldCheck,
+                                        10.,
+                                        theme::success(),
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .font_medium()
+                                            .text_color(theme::success())
+                                            .child("只读盘点"),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(system_tag(IconName::MonitorCog, &os, theme::accent()))
+                            .child(system_tag(
+                                IconName::CircuitBoard,
+                                &kernel,
                                 theme::text_muted(),
                             ))
-                        }),
+                            .child(system_tag(IconName::Cpu, &arch, theme::text_muted()))
+                            .when_some(uptime, |this, uptime| {
+                                this.child(system_tag(
+                                    IconName::Clock,
+                                    &format!("已运行 {uptime}"),
+                                    theme::text_muted(),
+                                ))
+                            }),
+                    ),
+            );
+
+        let metrics = h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .items_stretch()
+            .gap(px(10.))
+            .child(system_metric_card(
+                IconName::Cpu,
+                "处理器",
+                cpu_value,
+                cpu_suffix,
+                cpu_detail,
+                cpu_badge.map(|label| (label, theme::text_body())),
+                cpu_meter,
+            ))
+            .child(system_metric_card(
+                IconName::MemoryStick,
+                "内存",
+                memory_value,
+                memory_suffix,
+                memory_detail,
+                memory_pct.map(|pct| (format!("{pct:.0}%"), usage_tone(pct))),
+                memory_pct,
+            ))
+            .child(system_metric_card(
+                IconName::HardDrive,
+                "根分区",
+                disk_value,
+                disk_suffix,
+                disk_detail,
+                disk_pct.map(|pct| (format!("{pct:.0}%"), usage_tone(pct))),
+                disk_pct,
+            ));
+
+        let network_row = h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .items_stretch()
+            .gap(px(10.))
+            .child(system_panel(
+                IconName::Network,
+                "网络地址",
+                theme::accent(),
+                system_chip_rows(inventory.ip_addresses.clone(), "未采集到 IP 地址"),
+            ))
+            .child(system_panel(
+                IconName::RadioTower,
+                "监听端口",
+                theme::text_body(),
+                system_chip_rows(
+                    inventory
+                        .listening_ports
+                        .iter()
+                        .take(12)
+                        .map(|port| format!("{}:{}", port.address, port.port))
+                        .collect(),
+                    "未采集到监听端口",
                 ),
+            ));
+
+        let route_lines = inventory
+            .routes
+            .iter()
+            .take(12)
+            .map(|route| {
+                let mut line = route.destination.clone();
+                if let Some(gateway) = &route.gateway {
+                    line.push_str(" → ");
+                    line.push_str(gateway);
+                }
+                if let Some(interface) = &route.interface {
+                    line.push_str(" · ");
+                    line.push_str(interface);
+                }
+                line
+            })
+            .collect();
+
+        let network_config_row = h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .items_stretch()
+            .gap(px(10.))
+            .child(system_panel(
+                IconName::Globe,
+                "DNS 服务器",
+                theme::accent(),
+                system_chip_rows(inventory.dns_servers.clone(), "未采集到 DNS 配置"),
+            ))
+            .child(system_panel(
+                IconName::Route,
+                "路由表",
+                theme::text_body(),
+                system_line_rows(route_lines, "未采集到路由表", theme::text_body()),
+            ));
+
+        let swap_summary = match (inventory.swap_used(), inventory.swap_total) {
+            (Some(_), Some(0)) => vec!["未启用 Swap".to_owned()],
+            (Some(used), Some(total)) => vec![format!(
+                "已用 {} / 总计 {}",
+                format_size(used),
+                format_size(total)
+            )],
+            _ => Vec::new(),
+        };
+        let mut time_summary = Vec::new();
+        if let Some(timezone) = &inventory.timezone {
+            time_summary.push(timezone.clone());
+        }
+        if let Some(synchronized) = inventory.ntp_synchronized {
+            time_summary.push(if synchronized {
+                "NTP 已同步".to_owned()
+            } else {
+                "NTP 未同步".to_owned()
+            });
+        }
+        if let Some(now) = &inventory.current_time_utc {
+            time_summary.push(format!("UTC {now}"));
+        }
+
+        let system_state_row = h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .items_stretch()
+            .gap(px(10.))
+            .child(system_panel(
+                IconName::MemoryStick,
+                "Swap",
+                theme::text_body(),
+                system_line_rows(swap_summary, "未采集到 Swap 信息", theme::text_body()),
+            ))
+            .child(system_panel(
+                IconName::Clock,
+                "时间与 NTP",
+                theme::text_body(),
+                system_chip_rows(time_summary, "未采集到时间配置"),
+            ));
+
+        let services_row = h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .items_stretch()
+            .gap(px(10.))
+            .child(system_panel(
+                IconName::Server,
+                "失败的 systemd 单元",
+                theme::text_body(),
+                self.system_failed_unit_rows(&inventory.failed_units, node_id, cx),
+            ))
+            .child(system_panel(
+                IconName::Container,
+                "Docker 容器",
+                theme::accent(),
+                self.system_container_rows(&inventory.containers, node_id, cx),
+            ));
+
+        let process_panel = system_panel(
+            IconName::Activity,
+            "高占用进程（Top 8）",
+            theme::text_body(),
+            system_process_rows(&inventory.processes),
         );
 
-    let metrics = h_flex()
-        .w_full()
-        .flex_shrink_0()
-        .items_stretch()
-        .gap(px(10.))
-        .child(system_metric_card(
-            IconName::Cpu,
-            "处理器",
-            cpu_value,
-            cpu_suffix,
-            cpu_detail,
-            cpu_badge.map(|label| (label, theme::text_body())),
-            cpu_meter,
-        ))
-        .child(system_metric_card(
-            IconName::MemoryStick,
-            "内存",
-            memory_value,
-            memory_suffix,
-            memory_detail,
-            memory_pct.map(|pct| (format!("{pct:.0}%"), usage_tone(pct))),
-            memory_pct,
-        ))
-        .child(system_metric_card(
-            IconName::HardDrive,
-            "根分区",
-            disk_value,
-            disk_suffix,
-            disk_detail,
-            disk_pct.map(|pct| (format!("{pct:.0}%"), usage_tone(pct))),
-            disk_pct,
-        ));
-
-    let network_row = h_flex()
-        .w_full()
-        .flex_shrink_0()
-        .items_stretch()
-        .gap(px(10.))
-        .child(system_panel(
-            IconName::Network,
-            "网络地址",
-            theme::accent(),
-            system_chip_rows(inventory.ip_addresses.clone(), "未采集到 IP 地址"),
-        ))
-        .child(system_panel(
-            IconName::RadioTower,
-            "监听端口",
+        let log_panel = system_panel(
+            IconName::ScrollText,
+            "最近系统日志",
             theme::text_body(),
-            system_chip_rows(
-                inventory
-                    .listening_ports
-                    .iter()
-                    .take(12)
-                    .map(|port| format!("{}:{}", port.address, port.port))
-                    .collect(),
-                "未采集到监听端口",
-            ),
-        ));
+            system_log_rows(&inventory.recent_logs),
+        );
 
-    let route_lines = inventory
-        .routes
-        .iter()
-        .take(12)
-        .map(|route| {
-            let mut line = route.destination.clone();
-            if let Some(gateway) = &route.gateway {
-                line.push_str(" → ");
-                line.push_str(gateway);
-            }
-            if let Some(interface) = &route.interface {
-                line.push_str(" · ");
-                line.push_str(interface);
-            }
-            line
-        })
-        .collect();
-
-    let network_config_row = h_flex()
-        .w_full()
-        .flex_shrink_0()
-        .items_stretch()
-        .gap(px(10.))
-        .child(system_panel(
-            IconName::Globe,
-            "DNS 服务器",
-            theme::accent(),
-            system_chip_rows(inventory.dns_servers.clone(), "未采集到 DNS 配置"),
-        ))
-        .child(system_panel(
-            IconName::Route,
-            "路由表",
-            theme::text_body(),
-            system_line_rows(route_lines, "未采集到路由表", theme::text_body()),
-        ));
-
-    let swap_summary = match (inventory.swap_used(), inventory.swap_total) {
-        (Some(_), Some(0)) => vec!["未启用 Swap".to_owned()],
-        (Some(used), Some(total)) => vec![format!(
-            "已用 {} / 总计 {}",
-            format_size(used),
-            format_size(total)
-        )],
-        _ => Vec::new(),
-    };
-    let mut time_summary = Vec::new();
-    if let Some(timezone) = &inventory.timezone {
-        time_summary.push(timezone.clone());
-    }
-    if let Some(synchronized) = inventory.ntp_synchronized {
-        time_summary.push(if synchronized {
-            "NTP 已同步".to_owned()
-        } else {
-            "NTP 未同步".to_owned()
-        });
-    }
-    if let Some(now) = &inventory.current_time_utc {
-        time_summary.push(format!("UTC {now}"));
-    }
-
-    let system_state_row = h_flex()
-        .w_full()
-        .flex_shrink_0()
-        .items_stretch()
-        .gap(px(10.))
-        .child(system_panel(
-            IconName::MemoryStick,
-            "Swap",
-            theme::text_body(),
-            system_line_rows(swap_summary, "未采集到 Swap 信息", theme::text_body()),
-        ))
-        .child(system_panel(
-            IconName::Clock,
-            "时间与 NTP",
-            theme::text_body(),
-            system_chip_rows(time_summary, "未采集到时间配置"),
-        ));
-
-    let services_row = h_flex()
-        .w_full()
-        .flex_shrink_0()
-        .items_stretch()
-        .gap(px(10.))
-        .child(system_panel(
-            IconName::Server,
-            "失败的 systemd 单元",
-            theme::text_body(),
-            system_line_rows(
-                inventory.failed_units.clone(),
-                "无失败的单元（或未检测到 systemd）",
-                theme::danger(),
-            ),
-        ))
-        .child(system_panel(
-            IconName::Container,
-            "Docker 容器",
-            theme::accent(),
-            system_container_rows(&inventory.containers),
-        ));
-
-    let process_panel = system_panel(
-        IconName::Activity,
-        "高占用进程（Top 8）",
-        theme::text_body(),
-        system_process_rows(&inventory.processes),
-    );
-
-    let log_panel = system_panel(
-        IconName::ScrollText,
-        "最近系统日志",
-        theme::text_body(),
-        system_log_rows(&inventory.recent_logs),
-    );
-
-    let footer = h_flex()
+        let footer = h_flex()
         .w_full()
         .flex_shrink_0()
         .items_center()
@@ -789,23 +798,463 @@ pub(super) fn system_dashboard(inventory: &SystemInventory, fallback_name: &str)
             div()
                 .text_size(px(10.5))
                 .text_color(theme::text_muted())
-                .child("通过 SSH 执行只读命令采集系统信息，不修改主机配置；点击工具条「刷新」可重新盘点。"),
+                .child("盘点通过只读命令完成；服务与容器启停重启必须二次确认，并在当前 SSH 用户权限下执行。"),
         );
 
-    v_flex()
-        .w_full()
-        .flex_shrink_0()
-        .gap(px(10.))
-        .child(identity)
-        .child(metrics)
-        .child(network_row)
-        .child(network_config_row)
-        .child(system_state_row)
-        .child(services_row)
-        .child(process_panel)
-        .child(log_panel)
-        .child(footer)
-        .into_any_element()
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(10.))
+            .child(identity)
+            .child(metrics)
+            .child(network_row)
+            .child(network_config_row)
+            .child(system_state_row)
+            .child(services_row)
+            .child(process_panel)
+            .child(log_panel)
+            .child(footer)
+            .into_any_element()
+    }
+
+    fn system_failed_unit_rows(
+        &self,
+        lines: &[String],
+        node_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if lines.is_empty() {
+            return system_empty_line("无失败的单元（或未检测到 systemd）");
+        }
+        v_flex()
+            .w_full()
+            .gap(px(5.))
+            .children(lines.iter().map(|line| {
+                let unit = systemd_unit_from_line(line);
+                h_flex()
+                    .w_full()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(10.5))
+                            .text_color(theme::danger())
+                            .child(line.clone()),
+                    )
+                    .when_some(
+                        node_id
+                            .zip(unit)
+                            .map(|(node_id, unit)| (node_id.to_owned(), unit)),
+                        |this, (node_id, unit)| {
+                            let operation = SystemOperation::RestartService { unit: unit.clone() };
+                            this.child(
+                                Button::new(format!("system-restart-{unit}"))
+                                    .outline()
+                                    .h(px(24.))
+                                    .px(px(7.))
+                                    .rounded(px(5.))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.request_system_action(
+                                            node_id.clone(),
+                                            operation.clone(),
+                                            cx,
+                                        );
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(9.5))
+                                            .text_color(theme::text_body())
+                                            .child("重启"),
+                                    ),
+                            )
+                        },
+                    )
+                    .into_any_element()
+            }))
+            .into_any_element()
+    }
+
+    fn system_container_rows(
+        &self,
+        containers: &[ContainerInfo],
+        node_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if containers.is_empty() {
+            return system_empty_line("未检测到运行中的 Docker 容器");
+        }
+        v_flex()
+            .w_full()
+            .gap(px(5.))
+            .children(containers.iter().map(|container| {
+                let running =
+                    container.status.starts_with("Up") || container.status.starts_with("running");
+                let primary = if running {
+                    SystemOperation::RestartContainer {
+                        name: container.name.clone(),
+                    }
+                } else {
+                    SystemOperation::StartContainer {
+                        name: container.name.clone(),
+                    }
+                };
+                let primary_label = if running { "重启" } else { "启动" };
+                let primary_id = if running {
+                    format!("system-container-restart-{}", container.name)
+                } else {
+                    format!("system-container-start-{}", container.name)
+                };
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .font_medium()
+                            .text_color(theme::text_body())
+                            .child(container.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(10.))
+                            .text_color(theme::text_faint())
+                            .child(container.image.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.))
+                            .text_color(theme::text_muted())
+                            .child(container.status.clone()),
+                    )
+                    .when_some(node_id, |this, node_id| {
+                        let node_id = node_id.to_owned();
+                        let primary = primary.clone();
+                        this.child(
+                            Button::new(primary_id)
+                                .outline()
+                                .h(px(24.))
+                                .px(px(7.))
+                                .rounded(px(5.))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.request_system_action(
+                                        node_id.clone(),
+                                        primary.clone(),
+                                        cx,
+                                    );
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(9.5))
+                                        .text_color(theme::text_body())
+                                        .child(primary_label),
+                                ),
+                        )
+                    })
+                    .when(running, |this| {
+                        this.when_some(node_id, |this, node_id| {
+                            let node_id = node_id.to_owned();
+                            let operation = SystemOperation::StopContainer {
+                                name: container.name.clone(),
+                            };
+                            this.child(
+                                Button::new(format!("system-container-stop-{}", container.name))
+                                    .ghost()
+                                    .h(px(24.))
+                                    .px(px(7.))
+                                    .rounded(px(5.))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.request_system_action(
+                                            node_id.clone(),
+                                            operation.clone(),
+                                            cx,
+                                        );
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(9.5))
+                                            .text_color(theme::danger())
+                                            .child("停止"),
+                                    ),
+                            )
+                        })
+                    })
+                    .into_any_element()
+            }))
+            .into_any_element()
+    }
+
+    fn request_system_action(
+        &mut self,
+        node_id: String,
+        operation: SystemOperation,
+        cx: &mut Context<Self>,
+    ) {
+        let node_name = self
+            .system_state
+            .as_ref()
+            .filter(|state| state.node_id == node_id)
+            .map(|state| state.node_name.clone())
+            .or_else(|| {
+                self.model
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == node_id)
+                    .map(|node| node.name.clone())
+            })
+            .unwrap_or_else(|| node_id.clone());
+        self.command_palette = None;
+        self.node_editor = None;
+        self.delete_confirm = None;
+        self.backup_dialog = None;
+        self.forward_dialog = None;
+        self.system_action = Some(SystemActionConfirm {
+            node_id,
+            node_name,
+            operation,
+            error: None,
+            busy: false,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn cancel_system_action(&mut self, cx: &mut Context<Self>) {
+        if self
+            .system_action
+            .as_ref()
+            .is_some_and(|action| action.busy)
+        {
+            return;
+        }
+        self.system_action = None;
+        cx.notify();
+    }
+
+    pub(super) fn confirm_system_action(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
+        let Some(action) = self.system_action.as_ref() else {
+            return;
+        };
+        if action.busy {
+            return;
+        }
+        let node_id = action.node_id.clone();
+        let operation = action.operation.clone();
+        if let Some(action) = self.system_action.as_mut() {
+            action.busy = true;
+            action.error = None;
+        }
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { runtime.system_operation_blocking(&node_id, operation) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_system_action(result, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_system_action(
+        &mut self,
+        result: Result<String, RuntimeError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(action) = self.system_action.as_mut() else {
+            return;
+        };
+        action.busy = false;
+        match result {
+            Ok(message) => {
+                let node_id = action.node_id.clone();
+                self.system_action = None;
+                self.model.activity = message;
+                if self
+                    .system_state
+                    .as_ref()
+                    .is_some_and(|state| state.node_id == node_id)
+                {
+                    self.load_system_inventory(node_id, cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            Err(error) => {
+                let message = format!("系统操作失败 ({}): {error}", error.code());
+                action.error = Some(message.clone());
+                self.model.activity = message;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn system_action_overlay(
+        &self,
+        action: &SystemActionConfirm,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let disruptive = matches!(
+            action.operation,
+            SystemOperation::StopService { .. }
+                | SystemOperation::RestartService { .. }
+                | SystemOperation::StopContainer { .. }
+                | SystemOperation::RestartContainer { .. }
+        );
+        div()
+            .id("system-action-dialog")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::hex(0x040A12D9))
+            .child(
+                v_flex()
+                    .w(px(500.))
+                    .rounded(px(16.))
+                    .border_1()
+                    .border_color(theme::hairline_strong())
+                    .bg(theme::gradient(
+                        160.,
+                        theme::surface_raised(),
+                        theme::surface(),
+                    ))
+                    .overflow_hidden()
+                    .child(
+                        v_flex()
+                            .p(px(20.))
+                            .gap(px(12.))
+                            .child(
+                                h_flex()
+                                    .gap(px(12.))
+                                    .items_center()
+                                    .child(icon_tile(
+                                        IconName::MonitorCog,
+                                        theme::warning(),
+                                        38.,
+                                    ))
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(15.))
+                                                    .font_semibold()
+                                                    .text_color(theme::text_strong())
+                                                    .child("确认系统操作"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(theme::text_muted())
+                                                    .child(action.node_name.clone()),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .rounded(px(8.))
+                                    .bg(theme::surface_raised())
+                                    .border_1()
+                                    .border_color(theme::hairline_soft())
+                                    .px(px(10.))
+                                    .py(px(9.))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_body())
+                                    .child(action.operation.label()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(if disruptive {
+                                        theme::warning()
+                                    } else {
+                                        theme::text_muted()
+                                    })
+                                    .child(if disruptive {
+                                        "该操作可能短暂中断服务或容器连接；命令将直接在当前 SSH 用户权限下执行。"
+                                    } else {
+                                        "命令将在当前 SSH 用户权限下执行，失败时不会修改其他配置。"
+                                    }),
+                            )
+                            .when_some(action.error.clone(), |this, error| {
+                                this.child(
+                                    div()
+                                        .id("system-action-error")
+                                        .w_full()
+                                        .child(notice_banner(
+                                            theme::danger(),
+                                            IconName::CircleAlert,
+                                            error,
+                                        ))
+                                        .test_support(),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .px(px(18.))
+                            .py(px(12.))
+                            .justify_end()
+                            .gap(px(8.))
+                            .border_t_1()
+                            .border_color(theme::hairline_soft())
+                            .child(
+                                Button::new("system-action-cancel")
+                                    .ghost()
+                                    .h(px(32.))
+                                    .px(px(12.))
+                                    .rounded(px(8.))
+                                    .disabled(action.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cancel_system_action(cx);
+                                    }))
+                                    .label("取消"),
+                            )
+                            .child(
+                                Button::new("system-action-confirm")
+                                    .primary()
+                                    .h(px(32.))
+                                    .px(px(14.))
+                                    .rounded(px(8.))
+                                    .disabled(action.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_system_action(cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .font_semibold()
+                                            .text_color(theme::accent_ink())
+                                            .child(if action.busy {
+                                                "执行中…"
+                                            } else {
+                                                "确认执行"
+                                            }),
+                                    ),
+                            ),
+                    ),
+            )
+            .test_support()
+            .into_any_element()
+    }
 }
 
 fn system_panel(
@@ -849,6 +1298,18 @@ fn system_empty_line(message: &'static str) -> AnyElement {
         .into_any_element()
 }
 
+fn systemd_unit_from_line(line: &str) -> Option<String> {
+    let unit = line.split_whitespace().next()?;
+    let valid = unit.len() <= 128
+        && unit.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'@' | b':' | b'-')
+        })
+        && [".service", ".socket", ".mount", ".timer", ".path", ".scope"]
+            .iter()
+            .any(|suffix| unit.ends_with(suffix));
+    valid.then(|| unit.to_owned())
+}
+
 fn system_chip_rows(items: Vec<String>, empty: &'static str) -> AnyElement {
     if items.is_empty() {
         return system_empty_line(empty);
@@ -889,48 +1350,6 @@ fn system_line_rows(items: Vec<String>, empty: &'static str, tone: Hsla) -> AnyE
                 .text_size(px(10.5))
                 .text_color(tone)
                 .child(line)
-                .into_any_element()
-        }))
-        .into_any_element()
-}
-
-fn system_container_rows(containers: &[ContainerInfo]) -> AnyElement {
-    if containers.is_empty() {
-        return system_empty_line("未检测到运行中的 Docker 容器");
-    }
-    v_flex()
-        .w_full()
-        .gap(px(4.))
-        .children(containers.iter().map(|container| {
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .font_medium()
-                        .text_color(theme::text_body())
-                        .child(container.name.clone()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(10.))
-                        .text_color(theme::text_faint())
-                        .child(container.image.clone()),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(10.))
-                        .text_color(theme::text_muted())
-                        .child(container.status.clone()),
-                )
                 .into_any_element()
         }))
         .into_any_element()

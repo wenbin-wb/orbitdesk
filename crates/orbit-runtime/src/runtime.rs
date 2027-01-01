@@ -45,7 +45,7 @@ use crate::sftp::{
     read_hex_preview, read_text_file, rename_entry, sanitize_download_name, save_text_file,
     set_permissions, upload_file,
 };
-use crate::system::{SystemInventory, collect_inventory};
+use crate::system::{SystemInventory, SystemOperation, collect_inventory, run_operation};
 use crate::terminal::{TerminalSession, start_terminal_session};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1178,6 +1178,33 @@ impl NativeRuntime {
         machine_id: &str,
     ) -> Result<SystemInventory, RuntimeError> {
         browser_runtime()?.block_on(self.system_inventory(machine_id))
+    }
+
+    pub async fn system_operation(
+        &self,
+        machine_id: &str,
+        operation: SystemOperation,
+    ) -> Result<String, RuntimeError> {
+        let machine = self.machine_for(machine_id).await?;
+        if machine.status == MachineStatus::Offline {
+            return Err(RuntimeError::InvalidArgument(
+                "节点离线，无法执行系统操作".to_owned(),
+            ));
+        }
+        run_operation(
+            &machine,
+            &self.paths.data_dir.join("known-hosts"),
+            &operation,
+        )
+        .await
+    }
+
+    pub fn system_operation_blocking(
+        &self,
+        machine_id: &str,
+        operation: SystemOperation,
+    ) -> Result<String, RuntimeError> {
+        browser_runtime()?.block_on(self.system_operation(machine_id, operation))
     }
 
     async fn machine_for(&self, machine_id: &str) -> Result<Machine, RuntimeError> {

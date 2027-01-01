@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use super::{
     AuthMethodChoice, FileAction, FileBrowser, FileClipboardMode, FileSort, LiveTerminal,
-    OrbitShell, TerminalSelection, TerminalStatus, UploadProgress, UploadTask, UploadTaskStatus,
-    terminal_bytes_for_keystroke,
+    OrbitShell, SystemState, TerminalSelection, TerminalStatus, UploadProgress, UploadTask,
+    UploadTaskStatus, terminal_bytes_for_keystroke,
 };
 use crate::model::{AppSection, BrowserAction};
 use gpui_kit::TestAppContext;
@@ -14,8 +14,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Keystroke, Modifiers, ScrollDelta, point};
 use orbit_domain::{AuthMethod, MachineInput, MachineStatus, MachineStatusReport, SecretString};
 use orbit_runtime::{
-    FileRevision, HexPreview, LineEnding, LocalUploadFile, NativeRuntime, RuntimePaths,
-    RuntimeStatus, SftpEntry, TextEncoding,
+    ContainerInfo, FileRevision, HexPreview, LineEnding, LocalUploadFile, NativeRuntime,
+    RuntimePaths, RuntimeStatus, SftpEntry, SystemInventory, TextEncoding,
 };
 use orbit_storage::Storage;
 use orbit_storage::VaultEnvelope;
@@ -2521,6 +2521,75 @@ fn system_view_shows_preview_in_demo_and_reports_host_key_gate_in_runtime(cx: &m
         assert!(state.inventory.is_none());
         assert!(window.try_find("system-retry").is_some());
         assert!(window.try_find("system-dashboard").is_none());
+    });
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            shell.system_state = Some(SystemState {
+                node_id: node_id.clone(),
+                node_name: "System Node".to_owned(),
+                loading: false,
+                error: None,
+                inventory: Some(SystemInventory {
+                    hostname: "system-node".to_owned(),
+                    failed_units: vec![
+                        "nginx.service loaded failed failed A high performance web server"
+                            .to_owned(),
+                    ],
+                    containers: vec![ContainerInfo {
+                        name: "gateway-proxy".to_owned(),
+                        image: "nginx:1.27".to_owned(),
+                        status: "Up 18 days".to_owned(),
+                    }],
+                    ..SystemInventory::default()
+                }),
+            });
+            shell.model.select_section(AppSection::System);
+            cx.notify();
+        });
+        window.render_frame(app);
+        assert!(window.try_find("system-restart-nginx.service").is_some());
+        assert!(
+            window
+                .try_find("system-container-stop-gateway-proxy")
+                .is_some()
+        );
+        window.click("system-restart-nginx.service", app);
+        window.render_frame(app);
+        assert!(window.try_find("system-action-dialog").is_some());
+        window.click("system-action-confirm", app);
+        window.render_frame(app);
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app).system_action.as_ref().is_some_and(|action| {
+                !action.busy
+                    && action
+                        .error
+                        .as_deref()
+                        .unwrap_or_default()
+                        .contains("SSH_HOST_KEY_UNKNOWN")
+            })
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "system operation error timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("system-action-error").is_some());
+        window.click("system-action-cancel", app);
+        window.render_frame(app);
+        assert!(view.read(app).system_action.is_none());
     });
 }
 

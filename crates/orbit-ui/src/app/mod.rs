@@ -23,8 +23,8 @@ use orbit_domain::{AuthMethod, MachineInput, SecretString};
 use orbit_runtime::{
     ContainerInfo, FileNavigationState, FileRevision, HexPreview, HostKeyProbe, LineEnding,
     ListeningPort, LocalUploadFile, NativeRuntime, ProcessInfo, RouteInfo, RuntimeError,
-    RuntimePaths, RuntimeStatus, SftpEntry, SystemInventory, TerminalSession, TerminalSessionEvent,
-    TextEncoding, TextFile, open_with_default_app, scan_upload_folder,
+    RuntimePaths, RuntimeStatus, SftpEntry, SystemInventory, SystemOperation, TerminalSession,
+    TerminalSessionEvent, TextEncoding, TextFile, open_with_default_app, scan_upload_folder,
 };
 use orbit_terminal::{
     CellFlags, TerminalColor, TerminalConfig, TerminalEmulator, TerminalNamedColor,
@@ -87,6 +87,7 @@ pub struct OrbitShell {
     hex_viewer: Option<HexViewer>,
     backup_dialog: Option<BackupDialog>,
     forward_dialog: Option<PortForwardDialog>,
+    system_action: Option<SystemActionConfirm>,
     system_state: Option<SystemState>,
     command_palette: Option<CommandPalette>,
     shell_focus: Option<FocusHandle>,
@@ -131,6 +132,14 @@ struct SystemState {
     loading: bool,
     error: Option<String>,
     inventory: Option<SystemInventory>,
+}
+
+struct SystemActionConfirm {
+    node_id: String,
+    node_name: String,
+    operation: SystemOperation,
+    error: Option<String>,
+    busy: bool,
 }
 
 struct FileBrowser {
@@ -423,6 +432,7 @@ impl OrbitShell {
             hex_viewer: None,
             backup_dialog: None,
             forward_dialog: None,
+            system_action: None,
             system_state: None,
             command_palette: None,
             shell_focus: None,
@@ -473,6 +483,7 @@ impl OrbitShell {
                     hex_viewer: None,
                     backup_dialog: None,
                     forward_dialog: None,
+                    system_action: None,
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
@@ -501,6 +512,7 @@ impl OrbitShell {
                     hex_viewer: None,
                     backup_dialog: None,
                     forward_dialog: None,
+                    system_action: None,
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
@@ -533,6 +545,7 @@ impl OrbitShell {
             hex_viewer: None,
             backup_dialog: None,
             forward_dialog: None,
+            system_action: None,
             system_state: None,
             command_palette: None,
             shell_focus: None,
@@ -753,6 +766,8 @@ impl Render for OrbitShell {
                     root = root.child(self.backup_dialog_overlay(dialog, window, cx));
                 } else if let Some(dialog) = self.forward_dialog.as_ref() {
                     root = root.child(self.forward_dialog_overlay(dialog, cx));
+                } else if let Some(confirm) = self.system_action.as_ref() {
+                    root = root.child(self.system_action_overlay(confirm, cx));
                 } else if let Some(editor) = self.node_editor.as_ref() {
                     root = root.child(self.node_editor_overlay(editor, cx));
                 } else if let Some(confirm) = self.delete_confirm.as_ref() {

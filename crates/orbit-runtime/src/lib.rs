@@ -20,5 +20,7 @@ pub use sftp::{
     DownloadedFile, FileRevision, HexPreview, LineEnding, LocalUploadFile, SftpDirectory,
     TextEncoding, TextFile, UploadedFile, open_with_default_app, scan_upload_folder,
 };
-pub use system::{ContainerInfo, ListeningPort, ProcessInfo, RouteInfo, SystemInventory};
+pub use system::{
+    ContainerInfo, ListeningPort, ProcessInfo, RouteInfo, SystemInventory, SystemOperation,
+};
 pub use terminal::{TerminalSession, TerminalSessionEvent};

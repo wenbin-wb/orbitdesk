@@ -110,6 +110,93 @@ pub struct SystemInventory {
     pub recent_logs: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SystemOperation {
+    StartService { unit: String },
+    StopService { unit: String },
+    RestartService { unit: String },
+    StartContainer { name: String },
+    StopContainer { name: String },
+    RestartContainer { name: String },
+}
+
+impl SystemOperation {
+    pub fn label(&self) -> String {
+        match self {
+            Self::StartService { unit } => format!("启动服务 {unit}"),
+            Self::StopService { unit } => format!("停止服务 {unit}"),
+            Self::RestartService { unit } => format!("重启服务 {unit}"),
+            Self::StartContainer { name } => format!("启动容器 {name}"),
+            Self::StopContainer { name } => format!("停止容器 {name}"),
+            Self::RestartContainer { name } => format!("重启容器 {name}"),
+        }
+    }
+
+    fn command(&self) -> Result<String, RuntimeError> {
+        let command = match self {
+            Self::StartService { unit } => {
+                validate_systemd_unit(unit)?;
+                format!("systemctl start {unit}")
+            }
+            Self::StopService { unit } => {
+                validate_systemd_unit(unit)?;
+                format!("systemctl stop {unit}")
+            }
+            Self::RestartService { unit } => {
+                validate_systemd_unit(unit)?;
+                format!("systemctl restart {unit}")
+            }
+            Self::StartContainer { name } => {
+                validate_container_name(name)?;
+                format!("docker start {name}")
+            }
+            Self::StopContainer { name } => {
+                validate_container_name(name)?;
+                format!("docker stop {name}")
+            }
+            Self::RestartContainer { name } => {
+                validate_container_name(name)?;
+                format!("docker restart {name}")
+            }
+        };
+        Ok(command)
+    }
+}
+
+fn validate_systemd_unit(unit: &str) -> Result<(), RuntimeError> {
+    let valid = unit.len() <= 128
+        && unit.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'@' | b':' | b'-')
+        })
+        && [".service", ".socket", ".mount", ".timer", ".path", ".scope"]
+            .iter()
+            .any(|suffix| unit.ends_with(suffix));
+    if !valid {
+        return Err(RuntimeError::InvalidArgument(
+            "systemd 单元名称无效".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_container_name(name: &str) -> Result<(), RuntimeError> {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return Err(RuntimeError::InvalidArgument(
+            "Docker 容器名称无效".to_owned(),
+        ));
+    };
+    let valid = name.len() <= 128
+        && first.is_ascii_alphanumeric()
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'));
+    if !valid {
+        return Err(RuntimeError::InvalidArgument(
+            "Docker 容器名称无效".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 impl SystemInventory {
     pub fn memory_used(&self) -> Option<u64> {
         let total = self.memory_total?;
@@ -122,6 +209,51 @@ impl SystemInventory {
         let free = self.swap_free?;
         Some(total.saturating_sub(free))
     }
+}
+
+pub(crate) async fn run_operation(
+    machine: &Machine,
+    known_hosts_file: &Path,
+    operation: &SystemOperation,
+) -> Result<String, RuntimeError> {
+    let command = operation.command()?;
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    let cancel = CancellationToken::new();
+    let connection = SshConnection::connect(&config, cancel.clone()).await?;
+    let output = match tokio::time::timeout(
+        Duration::from_secs(30),
+        connection.run_command(&command, cancel.clone(), 64 * 1024),
+    )
+    .await
+    {
+        Ok(result) => result?,
+        Err(_) => {
+            let _ = connection.close().await;
+            return Err(RuntimeError::InvalidArgument("系统操作请求超时".to_owned()));
+        }
+    };
+    let _ = connection.close().await;
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if output.exit_status != Some(0) {
+        let detail = if stderr.is_empty() { stdout } else { stderr };
+        return Err(RuntimeError::InvalidArgument(format!(
+            "{} 失败 (exit {:?}): {}",
+            operation.label(),
+            output.exit_status,
+            detail.chars().take(2_000).collect::<String>()
+        )));
+    }
+    let detail = if stdout.is_empty() { stderr } else { stdout };
+    Ok(format!(
+        "{} 已完成{}",
+        operation.label(),
+        if detail.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", detail.chars().take(2_000).collect::<String>())
+        }
+    ))
 }
 
 pub(crate) async fn collect_inventory(
@@ -449,6 +581,7 @@ mod tests {
     struct EmbeddedExecServer {
         address: SocketAddr,
         cancel: CancellationToken,
+        commands: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl Drop for EmbeddedExecServer {
@@ -487,6 +620,8 @@ mod tests {
             let address = listener.local_addr().expect("exec addr");
             let cancel = CancellationToken::new();
             let shutdown = cancel.clone();
+            let commands = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let commands_for_loop = Arc::clone(&commands);
             tokio::spawn(async move {
                 let mut tasks = JoinSet::new();
                 loop {
@@ -496,8 +631,9 @@ mod tests {
                         accepted = listener.accept() => match accepted {
                             Ok((socket, _)) => {
                                 let config = Arc::clone(&config);
+                                let commands = Arc::clone(&commands_for_loop);
                                 tasks.spawn(async move {
-                                    let handler = ExecServerHandler { output };
+                                    let handler = ExecServerHandler { output, commands };
                                     if let Ok((_handle, session)) =
                                         server::start_stream(config, socket, handler).await
                                     {
@@ -512,12 +648,17 @@ mod tests {
                 tasks.abort_all();
                 while tasks.join_next().await.is_some() {}
             });
-            Self { address, cancel }
+            Self {
+                address,
+                cancel,
+                commands,
+            }
         }
     }
 
     struct ExecServerHandler {
         output: &'static str,
+        commands: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl server::Handler for ExecServerHandler {
@@ -544,9 +685,12 @@ mod tests {
         async fn exec_request(
             &mut self,
             channel: ChannelId,
-            _data: &[u8],
+            data: &[u8],
             session: &mut Session,
         ) -> Result<(), Self::Error> {
+            if let Ok(mut commands) = self.commands.lock() {
+                commands.push(String::from_utf8_lossy(data).into_owned());
+            }
             session.channel_success(channel)?;
             session.data(channel, self.output.as_bytes().to_vec())?;
             let _ = session.exit_status_request(channel, 0);
@@ -725,6 +869,81 @@ mod tests {
         assert!(!inventory.recent_logs[1].contains("topsecret"));
         assert!(inventory.recent_logs[1].contains("deploy:[REDACTED]@example.test"));
         assert!(inventory.recent_logs[2].contains("Started nginx.service"));
+    }
+
+    #[test]
+    fn system_operations_validate_targets_and_run_exact_commands() {
+        let server_runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("server runtime");
+        let server = server_runtime.block_on(EmbeddedExecServer::start(rand::rng(), ""));
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runtime =
+            NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+        let node = runtime
+            .create_node_blocking(MachineInput {
+                name: Some("Exec Operations".to_owned()),
+                host: Some("127.0.0.1".to_owned()),
+                port: Some(u32::from(server.address.port())),
+                user: Some("orbit".to_owned()),
+                auth_method: Some("password".to_owned()),
+                auth_value: Some(SecretString::from("exec-password")),
+                ..MachineInput::default()
+            })
+            .expect("create node");
+        let node_id = node.id.to_string();
+        let probe = runtime.probe_host_key_blocking(&node_id).expect("probe");
+        runtime
+            .trust_host_key_blocking(&node_id, &probe)
+            .expect("trust");
+
+        let result = runtime
+            .system_operation_blocking(
+                &node_id,
+                SystemOperation::RestartService {
+                    unit: "nginx.service".to_owned(),
+                },
+            )
+            .expect("restart service");
+        assert!(result.contains("重启服务 nginx.service"));
+        runtime
+            .system_operation_blocking(
+                &node_id,
+                SystemOperation::StartContainer {
+                    name: "gateway-proxy".to_owned(),
+                },
+            )
+            .expect("start container");
+        let commands = server.commands.lock().expect("commands").clone();
+        assert_eq!(
+            commands,
+            vec![
+                "systemctl restart nginx.service",
+                "docker start gateway-proxy"
+            ]
+        );
+
+        let error = runtime
+            .system_operation_blocking(
+                &node_id,
+                SystemOperation::RestartService {
+                    unit: "nginx.service;rm".to_owned(),
+                },
+            )
+            .expect_err("invalid unit");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+        let error = runtime
+            .system_operation_blocking(
+                &node_id,
+                SystemOperation::StopContainer {
+                    name: "../escape".to_owned(),
+                },
+            )
+            .expect_err("invalid container");
+        assert_eq!(error.code(), "INVALID_ARGUMENT");
+        assert_eq!(server.commands.lock().expect("commands").len(), 2);
     }
 
     #[test]
