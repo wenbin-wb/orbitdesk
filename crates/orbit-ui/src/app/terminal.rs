@@ -62,6 +62,8 @@ impl OrbitShell {
             selection: None,
             search: None,
             pending_command: None,
+            output_log: String::new(),
+            output_log_truncated: false,
         });
         self.active_terminal = Some(tab_id);
         window.focus(&focus, cx);
@@ -201,6 +203,12 @@ impl OrbitShell {
                     changed = true;
                 }
                 TerminalSessionEvent::Data(data) => {
+                    let cleaned = clean_terminal_output(&data);
+                    push_bounded_session_log(
+                        &mut live.output_log,
+                        &cleaned,
+                        &mut live.output_log_truncated,
+                    );
                     live.emulator.feed(&data);
                     changed = true;
                 }
@@ -1458,6 +1466,103 @@ pub(super) fn demo_terminal_snapshot() -> TerminalSnapshot {
         .as_bytes(),
     );
     terminal.snapshot()
+}
+
+pub(super) const MAX_SESSION_LOG_BYTES: usize = 200_000;
+
+/// Turns raw terminal output into plain text for the session log: strips CSI/OSC
+/// escape sequences, applies carriage-return line overwrites and backspaces.
+pub(super) fn clean_terminal_output(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut output = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '\u{1b}' => match chars.next() {
+                Some('[') => {
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    for next in chars.by_ref() {
+                        if next == '\u{7}' {
+                            break;
+                        }
+                        if next == '\u{1b}' {
+                            if chars.peek() == Some(&'\\') {
+                                chars.next();
+                            }
+                            break;
+                        }
+                    }
+                }
+                Some('(') | Some(')') | Some('*') | Some('+') => {
+                    chars.next();
+                }
+                _ => {}
+            },
+            '\r' => {
+                if chars.peek() != Some(&'\n') {
+                    let line_start = output.rfind('\n').map_or(0, |index| index + 1);
+                    output.truncate(line_start);
+                }
+            }
+            '\u{8}' => {
+                if !output.is_empty() && !output.ends_with('\n') {
+                    output.pop();
+                }
+            }
+            '\u{7}' | '\u{b}' | '\u{c}' => {}
+            other => output.push(other),
+        }
+    }
+    output
+}
+
+pub(super) fn push_bounded_session_log(log: &mut String, chunk: &str, truncated: &mut bool) {
+    if chunk.is_empty() {
+        return;
+    }
+    log.push_str(chunk);
+    if log.len() > MAX_SESSION_LOG_BYTES {
+        let mut cut = log.len() - MAX_SESSION_LOG_BYTES;
+        while !log.is_char_boundary(cut) {
+            cut += 1;
+        }
+        log.drain(..cut);
+        *truncated = true;
+    }
+}
+
+pub(super) fn snapshot_plain_text(snapshot: &TerminalSnapshot) -> String {
+    let columns = usize::from(snapshot.size.cols);
+    let rows = usize::from(snapshot.size.rows);
+    let mut lines = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let mut line = String::new();
+        for column in 0..columns {
+            let Some(cell) = snapshot.cell(row, column) else {
+                break;
+            };
+            if cell.flags.contains(CellFlags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            line.push(if cell.character == '\0' {
+                ' '
+            } else {
+                cell.character
+            });
+            line.extend(cell.zerowidth.iter());
+        }
+        lines.push(line.trim_end().to_owned());
+    }
+    while lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
 }
 
 pub(super) fn terminal_size_for_window(window: &Window, sidebar_width: f32) -> (u16, u16) {

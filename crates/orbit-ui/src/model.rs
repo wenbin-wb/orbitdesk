@@ -6,16 +6,18 @@ pub enum AppSection {
     Terminal,
     Files,
     System,
+    Logs,
     Ai,
     Snippets,
 }
 
 impl AppSection {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Fleet,
         Self::Terminal,
         Self::Files,
         Self::System,
+        Self::Logs,
         Self::Ai,
         Self::Snippets,
     ];
@@ -26,6 +28,7 @@ impl AppSection {
             Self::Terminal => "terminal",
             Self::Files => "files",
             Self::System => "system",
+            Self::Logs => "logs",
             Self::Ai => "ai",
             Self::Snippets => "snippets",
         }
@@ -37,6 +40,7 @@ impl AppSection {
             Self::Terminal => "终",
             Self::Files => "文",
             Self::System => "系",
+            Self::Logs => "志",
             Self::Ai => "智",
             Self::Snippets => "令",
         }
@@ -48,6 +52,7 @@ impl AppSection {
             Self::Terminal => "原生终端",
             Self::Files => "文件工作台",
             Self::System => "系统中心",
+            Self::Logs => "会话日志",
             Self::Ai => "AI 助手",
             Self::Snippets => "快捷指令",
         }
@@ -59,6 +64,7 @@ impl AppSection {
             Self::Terminal => "GPUI 原生终端与 SSH 会话",
             Self::Files => "SFTP、传输队列与下载替代预览",
             Self::System => "存储、网络、服务与 Docker",
+            Self::Logs => "SSH 会话输出与回滚记录",
             Self::Ai => "模型会话、知识库与工具审批",
             Self::Snippets => "常用命令片段与一键发送到终端",
         }
@@ -70,6 +76,7 @@ impl AppSection {
             Self::Terminal => "终端状态机与 SSH 协议层已就绪，交互式输入与多标签正在接入。",
             Self::Files => "流式 SFTP 正在接入；富预览首版统一改为下载后本机打开。",
             Self::System => "只读主机盘点与受控系统操作正在接入。",
+            Self::Logs => "终端会话输出保留最近 200 KB，可复制或清空。",
             Self::Ai => "流式模型会话、知识库与工具审批正在接入。",
             Self::Snippets => "保存常用命令片段，一键发送到当前 SSH 会话。",
         }

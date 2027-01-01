@@ -156,6 +156,14 @@
 - 「发送到终端」：当前节点已有 SSH 会话时直接写入命令并回车；会话未就绪时排入 `pending_command`，连接成功后自动发送；否则为选中在线节点新建终端会话并排队。预览模式或节点离线时复制命令到剪贴板并提示。
 - 快捷指令保存到工作区设置 `ui.snippets`（JSON 数组：`id` / `name` / `command`）；无数据目录的预览模式内置 3 条示例指令。
 
+### 会话日志（Session Logs）
+
+- 侧栏 `会话日志`（`nav-logs`）与命令面板「前往 · 会话日志」进入；48px 页头显示标题、会话数与当前节点，右侧为 44px 图标栏。
+- 两栏布局：左侧 248px 会话列表（状态点、节点名、endpoint、字符数，`session-log-tab-{id}` 切换，选中态 `surface_hover`）；右侧为日志查看区（40px 头部显示节点与 endpoint，`session-log-copy` 复制日志，`session-log-clear` 清空当前日志）。
+- 输出捕获：每个终端标签在收到 SSH 输出时追加清理后的纯文本（`output_log`），去除 CSI/OSC 转义、应用回车覆盖与退格，仅保留最近 200 KB（`MAX_SESSION_LOG_BYTES`，超出时在日志前提示已略去较早输出）。
+- 无活动会话时显示空态与 `logs-open-terminal` 按钮；预览模式使用演示终端的快照文本展示日志布局，并标注「预览」。
+- 日志按会话保存在内存中，关闭标签后释放；不写入磁盘。
+
 ### 模块页（AI）
 
 - 统一的模块预览页：eyebrow、标题、摘要、当前节点上下文、返回按钮；离线时显示锁定横幅并淡出内容。
@@ -179,6 +187,7 @@
 - 侧栏：`toggle-sidebar`、`collapse-sidebar`、`expand-sidebar`、`sidebar-forwards`、`sidebar-backup`、`sidebar-command-palette`、`sidebar-refresh`。
 - 主机页：`node-search`、`quick-connect`、`new-node`、`filter-all`、`filter-group-{n}`、`edit-node`、`delete-node`。
 - 主机视图与快捷指令：`host-view-list`、`host-view-grid`、`snippets-scroll`、`snippet-name-input`、`snippet-command-input`、`snippet-save`、`snippet-cancel`、`snippet-run-{id}`、`snippet-copy-{id}`、`snippet-edit-{id}`、`snippet-delete-{id}`。
+- 会话日志：`nav-logs`、`session-log-tabs`、`session-log-tab-{id}`、`session-log-scroll`、`session-log-copy`、`session-log-clear`、`logs-open-terminal`。
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`、`terminal-search-open`、`terminal-search-input`、`terminal-search-prev`、`terminal-search-next`、`terminal-search-close`。
 - 文件工作台：`file-up`、`files-refresh`、`files-sort`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`files-bookmark-toggle`、`file-bookmark-{index}`、`file-recent-{index}`、`file-download-dir-{name}`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。
 - 文本编辑器：`file-editor`、`editor-dirty`、`editor-find-replace`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
@@ -202,6 +211,7 @@ open -n "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=terminal "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=files "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=system "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_SECTION=logs "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=ai "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=snippets "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SIDEBAR=collapsed "build/OrbitDesk Native Preview.app"
@@ -228,6 +238,7 @@ open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace --env ORBITDESK_PREVI
 - 主机网格视图：`docs/screenshots/native-hosts-grid.png`
 - 侧栏折叠：`docs/screenshots/native-sidebar-collapsed.png`
 - 快捷指令：`docs/screenshots/native-snippets.png`
+- 会话日志：`docs/screenshots/native-session-logs.png`
 - 离线节点与门控：`docs/screenshots/native-offline.png`
 - 原生终端（预览）：`docs/screenshots/native-terminal.png`
 - 终端就绪页：`docs/screenshots/native-terminal-ready.png`

@@ -41,6 +41,7 @@ mod dialogs;
 mod files;
 mod fleet;
 mod forwards;
+mod logs;
 mod palette;
 mod shell;
 mod snippets;
@@ -103,6 +104,7 @@ pub struct OrbitShell {
     snippet_editing: Option<u64>,
     snippet_error: Option<String>,
     host_view: HostViewMode,
+    log_tab: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,6 +329,8 @@ struct LiveTerminal {
     selection: Option<TerminalSelection>,
     search: Option<TerminalSearch>,
     pending_command: Option<String>,
+    output_log: String,
+    output_log_truncated: bool,
 }
 
 struct TerminalSearch {
@@ -464,6 +468,7 @@ impl OrbitShell {
             snippet_editing: None,
             snippet_error: None,
             host_view: HostViewMode::List,
+            log_tab: None,
         };
         if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
             && let Some(section) = preview_section(&section)
@@ -529,6 +534,7 @@ impl OrbitShell {
                     snippet_editing: None,
                     snippet_error: None,
                     host_view: HostViewMode::List,
+                    log_tab: None,
                 }
             }
             Ok(_) => {
@@ -569,6 +575,7 @@ impl OrbitShell {
                     snippet_editing: None,
                     snippet_error: None,
                     host_view: HostViewMode::List,
+                    log_tab: None,
                 }
             }
             Err(error) => Self::from_startup_error(error.to_string()),
@@ -610,6 +617,7 @@ impl OrbitShell {
             snippet_editing: None,
             snippet_error: None,
             host_view: HostViewMode::List,
+            log_tab: None,
         }
     }
 
@@ -722,7 +730,7 @@ impl OrbitShell {
             AppSection::Terminal => self.open_terminal_for_selected(window, cx),
             AppSection::Files => self.open_files_for_selected(cx),
             AppSection::System => self.open_system_for_selected(cx),
-            AppSection::Fleet | AppSection::Ai | AppSection::Snippets => {}
+            AppSection::Fleet | AppSection::Ai | AppSection::Snippets | AppSection::Logs => {}
         }
         cx.notify();
     }
@@ -733,6 +741,7 @@ impl OrbitShell {
             AppSection::Terminal => self.terminal_view(cx),
             AppSection::Files => self.files_view(cx),
             AppSection::System => self.system_view(cx),
+            AppSection::Logs => self.logs_view(cx),
             AppSection::Ai => self.module_page(AppSection::Ai, cx),
             AppSection::Snippets => self.snippets_view(cx),
         }
@@ -964,6 +973,7 @@ fn preview_section(value: &str) -> Option<AppSection> {
         "terminal" => Some(AppSection::Terminal),
         "files" => Some(AppSection::Files),
         "system" => Some(AppSection::System),
+        "logs" => Some(AppSection::Logs),
         "ai" => Some(AppSection::Ai),
         "snippets" => Some(AppSection::Snippets),
         _ => None,

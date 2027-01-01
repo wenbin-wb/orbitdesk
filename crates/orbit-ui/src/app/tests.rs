@@ -187,6 +187,80 @@ fn hosts_grid_view_toggle_keeps_selection_and_actions(cx: &mut TestAppContext) {
     });
 }
 
+#[test]
+fn session_log_cleaning_strips_ansi_and_applies_overwrites() {
+    let cleaned =
+        super::terminal::clean_terminal_output(b"\x1b[32mops@host\x1b[0m:~$ ls\r\nfile-a\r\n");
+    assert_eq!(cleaned, "ops@host:~$ ls\nfile-a\n");
+
+    let cleaned =
+        super::terminal::clean_terminal_output(b"\x1b]0;title\x07loading 10%\rloading 100%\n");
+    assert_eq!(cleaned, "loading 100%\n");
+
+    let cleaned = super::terminal::clean_terminal_output(b"abc\x08d\n");
+    assert_eq!(cleaned, "abd\n");
+
+    let mut log = String::new();
+    let mut truncated = false;
+    let chunk = "汉".repeat(super::terminal::MAX_SESSION_LOG_BYTES);
+    super::terminal::push_bounded_session_log(&mut log, &chunk, &mut truncated);
+    assert!(truncated);
+    assert!(log.len() <= super::terminal::MAX_SESSION_LOG_BYTES);
+    assert!(log.chars().all(|character| character == '汉'));
+}
+
+#[gpui_kit::test]
+fn session_logs_page_shows_preview_and_clears_live_tab_output(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("nav-logs", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).model.active_section, AppSection::Logs);
+        assert!(window.try_find("session-log-scroll").is_some());
+        assert!(window.try_find("session-log-copy").is_some());
+
+        view.update(app, |shell, cx| {
+            let mut emulator = TerminalEmulator::new(TerminalConfig {
+                size: TerminalSize::new(80, 12).expect("size"),
+                scrollback: 500,
+            })
+            .expect("emulator");
+            emulator.feed(b"welcome\r\n");
+            let snapshot = emulator.snapshot();
+            let focus = cx.focus_handle();
+            shell.terminal_tabs.push(LiveTerminal {
+                id: 7,
+                node_id: "log-node".to_owned(),
+                node_name: "log-node".to_owned(),
+                endpoint: "ops@log-node:22".to_owned(),
+                emulator,
+                snapshot,
+                scroll_remainder: 0.,
+                session: None,
+                status: TerminalStatus::Connected,
+                focus,
+                grid_bounds: Default::default(),
+                selection: None,
+                search: None,
+                pending_command: None,
+                output_log: "hello log\nsecond line\n".to_owned(),
+                output_log_truncated: false,
+            });
+            cx.notify();
+        });
+        window.render_frame(app);
+        assert!(window.try_find("session-log-tab-7").is_some());
+        assert!(window.try_find("session-log-clear").is_some());
+
+        window.click("session-log-clear", app);
+        window.render_frame(app);
+        assert!(view.read(app).terminal_tabs[0].output_log.is_empty());
+    });
+}
+
 #[gpui_kit::test]
 fn sidebar_state_and_snippets_persist_in_runtime_settings(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
@@ -1092,6 +1166,8 @@ fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut Tes
                 selection: None,
                 search: None,
                 pending_command: None,
+                output_log: String::new(),
+                output_log_truncated: false,
             });
             shell.active_terminal = Some(99);
             shell.model.select_section(AppSection::Terminal);

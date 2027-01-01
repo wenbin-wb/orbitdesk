@@ -1011,6 +1011,7 @@ pub(super) fn nav_label(section: AppSection) -> &'static str {
         AppSection::Terminal => "终端",
         AppSection::Files => "文件",
         AppSection::System => "监控",
+        AppSection::Logs => "会话日志",
         AppSection::Ai => "AI 助手",
         AppSection::Snippets => "快捷指令",
     }
