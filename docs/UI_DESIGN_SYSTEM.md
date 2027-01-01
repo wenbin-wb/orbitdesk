@@ -63,7 +63,7 @@
 
 - 使用 GPUI Kit `TitleBar`：窗口使用 `TitleBar::window_options()`（`appears_transparent: true` + `app_owns_titlebar_drag: true`），系统标题栏隐藏，红绿黄三色灯并入应用顶栏（`traffic_light_position = (16, 15)`）。
 - 左侧为侧栏折叠按钮（`toggle-sidebar`）。会话页显示当前节点会话标签（图标、节点名、状态点、关闭 `close-session-tab`），主页在折叠按钮后显示 `+`（`topbar-new-node`）。
-- 右侧为命令面板（`open-command-palette`）、端口转发（`topbar-forwards`）、备份（`topbar-backup`）与刷新（`refresh-workspace`）图标按钮；空白区域可拖拽窗口，双击按系统习惯缩放/最大化。
+- 右侧仅保留命令面板入口（`open-command-palette`）；端口转发/备份/刷新不再在顶栏重复；空白区域可拖拽窗口，双击按系统习惯缩放/最大化。
 - 锁定页与启动错误页同样渲染一条 40px 的空标题栏，保证三色灯与拖拽可用。
 
 ### 侧栏（208px）
@@ -72,21 +72,21 @@
 - 分组标题：`工作台` 与 `工具`（10.5px medium、`text_faint`），为导航提供清晰层级。
 - 导航（36px 行、圆角 8、18px 图标、13.5px medium）：主机（右侧显示节点数）、终端、文件、监控、AI 助手；`工具` 分组下为端口转发（`sidebar-forwards`）与备份恢复（`sidebar-backup`）。
 - 工作区状态卡（底部）：`surface` 底色 + 柔和描边圆角 10px，显示状态点、工作区名称（预览/本地/已锁定/异常）、节点总数与在线数。
-- 底部动作行：`命令面板`（`sidebar-command-palette`）、设置（`open-settings`）与刷新图标按钮（`sidebar-refresh`），32px 高、柔和描边。
+- 底部动作行：设置（`open-settings`）与刷新（`sidebar-refresh`）两个 32px 图标按钮，柔和描边。
 - 选中态为 `surface_hover` 圆角底 + 近白文字与图标；未选中为 `text_muted`；悬停 `surface_raised`。
 - 侧栏不重复节点列表：节点切换与分组筛选集中在主机页。
-- **折叠**：顶栏 `toggle-sidebar`、侧栏标题栏的 `collapse-sidebar`、快捷键 `⌘B`（macOS）/ `Ctrl+Shift+B`（其他平台）或命令面板「切换侧栏折叠」将侧栏折叠为 60px 图标栏（品牌标 `expand-sidebar`、6 个导航图标、工具图标、工作区状态点、命令面板与刷新），再次点击展开；折叠状态保存到工作区设置 `ui.sidebarCollapsed`，重启后保持。
+- **折叠**：顶栏 `toggle-sidebar`、快捷键 `⌘B`（macOS）/ `Ctrl+Shift+B`（其他平台）或命令面板「切换侧栏折叠」将侧栏折叠为 60px 图标栏（品牌标 `expand-sidebar`、导航图标、工具图标、工作区状态点、设置与刷新），再次点击展开；折叠状态保存到工作区设置 `ui.sidebarCollapsed`，重启后保持。
 
 ### 工作区面板
 
 - 侧栏右侧是圆角 10px 的工作区面板：`canvas` 底色 + 柔和描边（`panel_stroke`），右侧与底部各留 8px 窗口壳边距。
-- 会话类页面（终端/文件/监控/AI）的右上角固定 44px 图标栏：文件、终端、监控、AI 与底部返回主机（`back-to-fleet`）。
+- 会话类页面右上角固定 44px 图标栏，提供与侧栏互补的快捷入口：快捷指令（`rail-snippets`）、会话日志（`rail-logs`）、已知主机（`rail-known-hosts`）、设置（`rail-settings`）与底部返回主机（`back-to-fleet`）。
 
 ### 主机页（机群总览）
 
 - **工具条**：搜索框（`node-search`，实时过滤名称/地址/用户/分组/系统/区域）、`连接` 按钮（`quick-connect`，为选中在线节点打开终端标签）；右侧 `导入`（`import-backup`，恢复加密备份）与 `新建主机` 主按钮（`new-node`）。
 - **筛选条**：`全部 N` 胶囊 + 分组标签（`filter-group-0…`，各自计数），右侧显示 `在线 · 需关注 · 平均延迟` 紧凑统计。
-- **视图切换**：筛选条右侧提供列表（`host-view-list`）与网格（`host-view-grid`）切换；网格模式按分组以 272px 卡片流式排列（头像、名称/用户、状态、地址、标签；选中卡片展开同一组操作图标）。
+- **视图切换**：筛选条右侧提供列表（`host-view-list`）与网格（`host-view-grid`）切换；网格模式按分组以 272px 卡片流式排列，卡片固定 118px 高（底行未选中显示标签、选中显示操作，同行等高对齐）。
 - **主机列表**：按分组聚合；分组头 30px；主机行 64px（勾选框、40px 分组色圆形图标、名称+用户名、地址、系统/区域标签、状态点+文字）。点击行选中；首行默认选中。
 - **行内操作**：选中行在标签位置展示紧凑图标操作——打开终端（`open-terminal`，近白主按钮）、服务器内网（`open-intranet`）、主机密钥（`probe-host-key`）、标记离线/检测连接（`toggle-status`）、编辑（`edit-node`）与删除（`delete-node`）；未选中行仍显示系统/区域标签。
 - **主机密钥提示**：探测到主机指纹后，在页面底部居中浮出确认卡（`trust-host-key` / `cancel-host-key` 与指纹）；失败时以同样的浮动条显示错误。
@@ -97,6 +97,7 @@
 - 同一节点只保留一个标签：再次连接会聚焦已有会话；已结束/失败的标签在原位重连。
 - 终端面板铺满圆角工作区：34px 头部（状态点、节点名、等宽 endpoint、SSH 徽标；右侧 `terminal-search-open` 查找、`close-terminal-session` 关闭与行列数）+ 终端表面（`terminal-surface`）+ 26px 状态条（endpoint、状态点、状态文本、回看提示）。
 - 字号缩放：头部右侧 `terminal-font-dec` / `terminal-font-inc` 以 1px 步进在 9–20px 间调整终端字号（默认 12.5px），渲染、光标、选区、搜索高亮与滚动步长随之更新，并重新同步 emulator / PTY 行列数；字号保存到工作区设置 `ui.terminalFontSize`。
+- 渲染：`terminal_lines` 按列绝对定位，支持 ANSI 背景与 INVERSE/BOLD/ITALIC/UNDERLINE/DIM/HIDDEN/STRIKEOUT；F1–F12 发送标准 xterm 序列；底栏显示 `UTF-8 · xterm-256color` 等用户视角文案并提供 `terminal-open-snippets` / `terminal-open-logs` 快捷入口。
 - 状态覆盖层：`Connecting`（琥珀）、`Closed`（灰）、`Failed`（红）在终端内居中显示图标、标题、详情与 `重新连接`（`reconnect-terminal`）；`Connected` 时仅显示终端内容与光标。
 - 渲染：ANSI 颜色 + 按列重建等宽网格（`mono_cell_width`），可打印字符、Enter/Backspace/Tab/Shift-Tab/Esc/Delete/Insert、方向键（application cursor）、Home/End/PgUp/PgDn、Ctrl 组合键、Alt 元键、`Cmd+V` / `Ctrl+Shift+V` 粘贴与 bracketed paste。
 - 滚动回看：鼠标滚轮或 Shift+PageUp / Shift+PageDown / Shift+Home / Shift+End 在 10k 回滚缓冲中浏览（备用屏幕内不滚动历史）；回看时底部显示「回看 · 距最新 N 行」与 `terminal-scroll-bottom`「回到最新」，输入或粘贴自动回到底部。
@@ -109,6 +110,7 @@
 
 - 两栏工作区：左侧 344px 文件面板（`file-list` 文件列表），右侧为编辑/预览区（顶部 40px 头部：编辑器标题 + 节点名 + 模式说明，与文件面板头部对齐）；最右为 44px 图标栏。编辑文本文件时文件面板保持可见，右侧切换为编辑器或十六进制查看器。
 - 文件面板头部：`文件` 标题 + 图标按钮 `files-upload`（上传本地文件）、`files-upload-folder`（递归上传文件夹）、`files-new-folder`（新建文件夹）与 `files-sort`（目录优先，名称/大小/时间循环排序，当前排序名显示在末尾）；其下为 36px 导航行：`file-up`（上级目录）、当前路径、`files-bookmark-toggle`（收藏当前目录）。
+- 按钮为带 tooltip 的 `Button`（上传本地文件 / 上传文件夹（递归）/ 新建文件夹 / 刷新目录 / 切换排序）；预览面板显示禁用态图标占位；打开编辑器时仅 loading 禁用，不再整栏禁用。
 - 真实工作区：进入文件页时对选中在线节点打开 SFTP 会话读取当前目录；`start-files-browser` 就绪页、加载态、失败态（`files-retry`）与空目录提示齐全。
 - 文件列表：32px 行高，按目录优先、名称不区分大小写排序；目录（琥珀）、配置（蓝）、脚本/代码（绿）、归档（琥珀）、图片（紫）、文本（灰）使用对应颜色的 Lucide 图标，右侧显示大小与 UTC 修改时间（`MM-DD HH:MM`）。行尾操作在悬停时于右侧浮出，平时保持列表干净。
 - 交互：点击目录进入并支持返回上级；目录行提供 `file-download-dir-{name}`，选择本机目录后递归下载到新子目录，拒绝符号链接与危险名称、不覆盖已有本地目录、失败自动清理；文本/配置/源码文件进入内置编辑器；其他文件点击进入只读十六进制查看（`hex-viewer`、前 4 KiB、`hex-dump` 的偏移/HEX/ASCII 三列、截断提示、`hex-retry` 与 `hex-close`），可在查看器顶栏点击 `hex-download` 下载到 `<data_dir>/downloads/<node_id>/<安全文件名>`（文件名清洗防路径穿越）后通过系统默认应用打开（macOS `open` / Windows `start` / Linux `xdg-open`），底部状态条展示下载进度文案与结果/错误。
@@ -144,7 +146,7 @@
 ### 端口转发对话框
 
 - 终端工具条 `open-port-forwards` 或命令面板打开 `forward-dialog`。对话框按当前选中节点展示活动转发，`forward-list` 每项显示 `127.0.0.1:本地端口 → 远端主机:远端端口` 与所属节点，并通过 `forward-stop-{id}` 显式停止。
-- 新建表单包含 `forward-local-port`、`forward-remote-host`、`forward-remote-port` 与 `forward-submit`；仅当前节点在线时可启动，端口限定 1–65535。`forward-status` 展示启动/停止结果，`forward-error` 展示校验或 SSH 错误。
+- 新建表单包含 `forward-local-port`、`forward-remote-host`、`forward-remote-port` 与 `forward-submit`；仅当前节点在线时可启动，本地端口允许 0（自动分配空闲端口），远端端口限定 1–65535。`forward-status` 展示启动/停止结果，`forward-error` 展示校验或 SSH 错误；转发列表读取失败不再静默忽略。
 - 传输层只绑定回环地址，最大 64 个并发连接、20 秒连接超时；停止转发、锁定或恢复工作区会关闭监听与对应 SSH 连接。
 - 键盘：↑↓（或 Ctrl+P/Ctrl+N）循环选择、Enter 执行、Esc 关闭并把焦点恢复到打开前的控件；点击结果同样执行并关闭。
 - 预览：`ORBITDESK_PREVIEW_PALETTE=1` 在启动时直接展开命令面板。
@@ -154,6 +156,7 @@
 - 侧栏 `快捷指令`（`nav-snippets`）与命令面板「前往 · 快捷指令」进入；48px 页头显示标题、条目数与当前节点，右侧为 44px 图标栏。
 - 表单卡：名称（`snippet-name-input`，可选）、命令（`snippet-command-input`）与主按钮 `snippet-save`（编辑时显示 `snippet-cancel`）；空命令会被拒绝并在表单内显示红色错误。
 - 列表卡：图标、名称与等宽命令预览，右侧为 `snippet-run-{id}`「发送到终端」近白主按钮、`snippet-copy-{id}` 复制、`snippet-edit-{id}` 编辑与 `snippet-delete-{id}` 删除。
+- 安全：`snippet-fill-{id}`「仅填充」只写入不回车；高风险命令（rm -rf / reboot / dd / mkfs 等）标记「高风险」，点击 `snippet-run-{id}` 后展开行内确认条（`snippet-run-confirm-{id}` / `snippet-run-cancel-{id}`）；删除需 `snippet-delete-confirm-{id}` 确认；连接前发送按顺序进入 `pending_commands` 队列。
 - 「发送到终端」：当前节点已有 SSH 会话时直接写入命令并回车；会话未就绪时排入 `pending_command`，连接成功后自动发送；否则为选中在线节点新建终端会话并排队。预览模式或节点离线时复制命令到剪贴板并提示。
 - 快捷指令保存到工作区设置 `ui.snippets`（JSON 数组：`id` / `name` / `command`）；无数据目录的预览模式内置 3 条示例指令。
 
@@ -161,6 +164,7 @@
 
 - 侧栏 `会话日志`（`nav-logs`）与命令面板「前往 · 会话日志」进入；48px 页头显示标题、会话数与当前节点，右侧为 44px 图标栏。
 - 两栏布局：左侧 248px 会话列表（状态点、节点名、endpoint、字符数，`session-log-tab-{id}` 切换，选中态 `surface_hover`）；右侧为日志查看区（40px 头部显示节点与 endpoint，`session-log-copy` 复制日志、`session-log-export` 通过系统保存对话框导出为本地 `.log` 文件（默认名 `orbitdesk-{node}-session.log`），`session-log-clear` 清空当前日志；复制/导出结果显示在头部状态文本）。
+- 细节：头部 `session-log-filter` 按关键词过滤日志行；清空需 `session-log-clear-confirm` 二次确认；空日志禁用复制；字符数使用缓存的 `output_log_chars`；预览时计数显示「演示会话」。
 - 输出捕获：每个终端标签在收到 SSH 输出时追加清理后的纯文本（`output_log`），去除 CSI/OSC 转义、应用回车覆盖与退格，仅保留最近 200 KB（`MAX_SESSION_LOG_BYTES`，超出时在日志前提示已略去较早输出）。
 - 无活动会话时显示空态与 `logs-open-terminal` 按钮；预览模式使用演示终端的快照文本展示日志布局，并标注「预览」。
 - 日志按会话保存在内存中，关闭标签后释放；不写入磁盘。
@@ -199,14 +203,14 @@
 
 - 自定义交互元素通过 `TestSupportExt::test_support()` 注册到 GPUI 测试观察器；内置 `Button`、`Input`、`Label` 自带注册。
 - 核心测试 ID：`node-{id}`、`nav-{section}`、`open-intranet`、`toggle-status`、`back-to-fleet`、`probe-host-key`、`workspace-password`、`unlock-workspace`、`unlock-error`、`refresh-workspace` / `reset-demo`。
-- 侧栏：`toggle-sidebar`、`collapse-sidebar`、`expand-sidebar`、`sidebar-forwards`、`sidebar-backup`、`sidebar-command-palette`、`sidebar-refresh`。
+- 侧栏：`toggle-sidebar`、`expand-sidebar`、`sidebar-forwards`、`sidebar-backup`、`open-settings`、`sidebar-refresh`、`rail-snippets`、`rail-logs`、`rail-known-hosts`、`rail-settings`。
 - 主机页：`node-search`、`quick-connect`、`new-node`、`filter-all`、`filter-group-{n}`、`edit-node`、`delete-node`。
-- 主机视图与快捷指令：`host-view-list`、`host-view-grid`、`snippets-scroll`、`snippet-name-input`、`snippet-command-input`、`snippet-save`、`snippet-cancel`、`snippet-run-{id}`、`snippet-copy-{id}`、`snippet-edit-{id}`、`snippet-delete-{id}`。
-- 会话日志：`nav-logs`、`session-log-tabs`、`session-log-tab-{id}`、`session-log-scroll`、`session-log-copy`、`session-log-export`、`session-log-clear`、`logs-open-terminal`。
+- 主机视图与快捷指令：`host-view-list`、`host-view-grid`、`snippets-scroll`、`snippet-name-input`、`snippet-command-input`、`snippet-save`、`snippet-cancel`、`snippet-run-{id}`、`snippet-fill-{id}`、`snippet-run-confirm-{id}`、`snippet-run-cancel-{id}`、`snippet-copy-{id}`、`snippet-edit-{id}`、`snippet-delete-{id}`、`snippet-delete-confirm-{id}`、`snippet-delete-cancel-{id}`。
+- 会话日志：`nav-logs`、`session-log-tabs`、`session-log-tab-{id}`、`session-log-scroll`、`session-log-filter`、`session-log-copy`、`session-log-export`、`session-log-clear`、`session-log-clear-confirm`、`session-log-clear-cancel`、`logs-open-terminal`。
 - 已知主机：`nav-known-hosts`、`known-hosts-scroll`、`known-host-probe-{id}`、`known-host-reset-{id}`、`known-host-reset-confirm-{id}`、`known-host-reset-cancel-{id}`。
 - 设置：`open-settings`、`settings-dialog`、`settings-close`、`settings-done`、`settings-sidebar`、`settings-host-view-list`、`settings-host-view-grid`、`settings-font-dec`、`settings-font-inc`、`settings-auto-refresh`。
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`、`terminal-search-open`、`terminal-search-input`、`terminal-search-prev`、`terminal-search-next`、`terminal-search-close`。
-- 终端字号与屏幕复制：`terminal-font-dec`、`terminal-font-inc`、`terminal-copy-screen`。
+- 终端字号与屏幕复制：`terminal-font-dec`、`terminal-font-inc`、`terminal-copy-screen`、`terminal-open-snippets`、`terminal-open-logs`。
 - 文件工作台：`file-up`、`files-refresh`、`files-sort`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`files-bookmark-toggle`、`file-bookmark-{index}`、`file-recent-{index}`、`file-download-dir-{name}`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。
 - 文本编辑器：`file-editor`、`editor-dirty`、`editor-find-replace`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
 - 系统中心：`system-refresh`、`system-auto-refresh`、`start-system-inventory`、`system-dashboard`、`system-retry`、`system-preview`。
