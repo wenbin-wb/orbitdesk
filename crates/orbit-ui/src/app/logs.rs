@@ -48,7 +48,7 @@ impl OrbitShell {
             let size_label = if tab.output_log.is_empty() {
                 "暂无输出".to_owned()
             } else {
-                format!("{} 字符", tab.output_log.chars().count())
+                format!("{} 字符", tab.output_log_chars)
             };
             list = list.child(
                 v_flex()
@@ -177,16 +177,32 @@ impl OrbitShell {
                 )
             };
         let has_content = has_tab || preview;
+        let can_copy_log = !log_text.trim().is_empty();
+        let filter = self
+            .log_filter_input
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
 
         let log_body: AnyElement = if has_content {
             let mut display = String::new();
-            if truncated {
+            if truncated && filter.is_empty() {
                 display.push_str("… 较早输出已略去，仅保留最近 200 KB …\n");
             }
             if log_text.trim().is_empty() {
                 display.push_str("等待终端输出…\n");
-            } else {
+            } else if filter.is_empty() {
                 display.push_str(&log_text);
+            } else {
+                let matched = log_text
+                    .lines()
+                    .filter(|line| line.to_lowercase().contains(&filter))
+                    .collect::<Vec<_>>();
+                if matched.is_empty() {
+                    display.push_str(&format!("没有匹配「{filter}」的日志行\n"));
+                } else {
+                    display.push_str(&matched.join("\n"));
+                }
             }
             v_flex()
                 .id("session-log-scroll")
@@ -277,6 +293,13 @@ impl OrbitShell {
                                 .text_color(theme::text_faint())
                                 .child(tab_endpoint),
                         )
+                        .when_some(self.log_filter_input.as_ref(), |this, input| {
+                            this.child(
+                                div()
+                                    .w(px(160.))
+                                    .child(Input::new(input).id("session-log-filter").w_full()),
+                            )
+                        })
                         .child(div().flex_1())
                         .when_some(self.log_status.clone(), |this, status| {
                             this.child(
@@ -295,22 +318,57 @@ impl OrbitShell {
                             )
                         })
                         .when_some(tab_id, |this, tab_id| {
+                            if self.log_clear_confirm == Some(tab_id) {
+                                return this.child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child(
+                                            Button::new("session-log-clear-confirm")
+                                                .secondary()
+                                                .h(px(28.))
+                                                .px(px(9.))
+                                                .rounded(px(6.))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if let Some(tab) = this
+                                                        .terminal_tabs
+                                                        .iter_mut()
+                                                        .find(|tab| tab.id == tab_id)
+                                                    {
+                                                        tab.output_log.clear();
+                                                        tab.output_log_chars = 0;
+                                                        tab.output_log_truncated = false;
+                                                        this.model.activity = format!(
+                                                            "已清空 {} 的会话日志",
+                                                            tab.node_name
+                                                        );
+                                                    }
+                                                    this.log_clear_confirm = None;
+                                                    cx.notify();
+                                                }))
+                                                .label("确认清空"),
+                                        )
+                                        .child(
+                                            Button::new("session-log-clear-cancel")
+                                                .ghost()
+                                                .h(px(28.))
+                                                .px(px(8.))
+                                                .rounded(px(6.))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.log_clear_confirm = None;
+                                                    cx.notify();
+                                                }))
+                                                .label("取消"),
+                                        ),
+                                );
+                            }
                             this.child(
                                 Button::new("session-log-clear")
                                     .ghost()
                                     .size(px(28.))
                                     .rounded(px(6.))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(tab) = this
-                                            .terminal_tabs
-                                            .iter_mut()
-                                            .find(|tab| tab.id == tab_id)
-                                        {
-                                            tab.output_log.clear();
-                                            tab.output_log_truncated = false;
-                                            this.model.activity =
-                                                format!("已清空 {} 的会话日志", tab.node_name);
-                                        }
+                                        this.log_clear_confirm = Some(tab_id);
                                         cx.notify();
                                     }))
                                     .child(theme::icon(IconName::Eraser, 13., theme::text_muted())),
@@ -322,6 +380,7 @@ impl OrbitShell {
                                 .h(px(28.))
                                 .px(px(9.))
                                 .rounded(px(6.))
+                                .disabled(!can_copy_log)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let text = match tab_id {
                                         Some(id) => this
@@ -417,7 +476,11 @@ impl OrbitShell {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(theme::text_faint())
-                                    .child(format!("{} 个会话", self.terminal_tabs.len())),
+                                    .child(if self.terminal_tabs.is_empty() && preview {
+                                        "演示会话".to_owned()
+                                    } else {
+                                        format!("{} 个会话", self.terminal_tabs.len())
+                                    }),
                             )
                             .child(div().flex_1())
                             .when(preview, |this| {

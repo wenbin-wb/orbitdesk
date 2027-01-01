@@ -61,7 +61,7 @@ pub(super) fn load_snippets(runtime: &NativeRuntime) -> Vec<SnippetEntry> {
         .unwrap_or_default()
 }
 
-fn save_snippets(runtime: &NativeRuntime, snippets: &[SnippetEntry]) {
+fn save_snippets(runtime: &NativeRuntime, snippets: &[SnippetEntry]) -> bool {
     let value = json!(
         snippets
             .iter()
@@ -72,15 +72,15 @@ fn save_snippets(runtime: &NativeRuntime, snippets: &[SnippetEntry]) {
             }))
             .collect::<Vec<_>>()
     );
-    if let Ok(mut settings) = runtime.settings_blocking() {
-        if settings.extra.get(SNIPPETS_SETTING_KEY) == Some(&value) {
-            return;
-        }
-        settings
-            .extra
-            .insert(SNIPPETS_SETTING_KEY.to_owned(), value);
-        let _ = runtime.save_settings_blocking(settings);
-    }
+    runtime
+        .update_settings_blocking(move |settings| {
+            if settings.extra.get(SNIPPETS_SETTING_KEY) != Some(&value) {
+                settings
+                    .extra
+                    .insert(SNIPPETS_SETTING_KEY.to_owned(), value.clone());
+            }
+        })
+        .is_ok()
 }
 
 pub(super) fn next_snippet_id(snippets: &[SnippetEntry]) -> u64 {
@@ -159,127 +159,310 @@ impl OrbitShell {
                 div()
                     .text_size(px(11.))
                     .text_color(theme::text_faint())
-                    .child("名称可选；发送会把指令写入当前节点的 SSH 终端并回车执行。"),
+                    .child("名称可选；「仅填充」只写入不回车，「发送到终端」会回车执行，高风险命令需二次确认。"),
             );
 
         let rows = self
             .snippets
             .iter()
             .map(|snippet| {
-                let run = snippet.clone();
+                let run_command = snippet.command.clone();
+                let confirm_command = snippet.command.clone();
+                let fill_command = snippet.command.clone();
                 let copy = snippet.command.clone();
                 let edit = snippet.clone();
                 let delete_id = snippet.id;
-                h_flex()
+                let confirm_run_id = snippet.id;
+                let cancel_run_id = snippet.id;
+                let confirm_delete_id = snippet.id;
+                let cancel_delete_id = snippet.id;
+                let dangerous = is_dangerous_command(&snippet.command);
+                let editing_this = self.snippet_editing == Some(snippet.id);
+                let run_confirm = self.snippet_confirm_run == Some(snippet.id);
+                let delete_confirm = self.snippet_confirm_delete == Some(snippet.id);
+
+                v_flex()
                     .w_full()
                     .flex_shrink_0()
-                    .px(px(14.))
-                    .py(px(11.))
-                    .gap(px(12.))
-                    .items_center()
                     .rounded(px(10.))
                     .border_1()
-                    .border_color(if self.snippet_editing == Some(snippet.id) {
+                    .border_color(if run_confirm {
+                        theme::warning().opacity(0.45)
+                    } else if delete_confirm {
+                        theme::danger().opacity(0.45)
+                    } else if editing_this {
                         theme::text_faint()
                     } else {
                         theme::hairline_soft()
                     })
                     .bg(theme::surface())
+                    .overflow_hidden()
                     .child(
-                        div()
-                            .size(px(34.))
-                            .flex_shrink_0()
-                            .rounded(px(9.))
-                            .flex()
+                        h_flex()
+                            .w_full()
+                            .px(px(14.))
+                            .py(px(11.))
+                            .gap(px(12.))
                             .items_center()
-                            .justify_center()
-                            .bg(theme::surface_raised())
-                            .border_1()
-                            .border_color(theme::hairline())
-                            .child(theme::icon(
-                                IconName::SquareTerminal,
-                                15.,
-                                theme::text_muted(),
-                            )),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .gap(px(3.))
                             .child(
                                 div()
-                                    .text_size(px(13.))
-                                    .font_medium()
-                                    .text_color(theme::text_strong())
-                                    .child(snippet.name.clone()),
+                                    .size(px(34.))
+                                    .flex_shrink_0()
+                                    .rounded(px(9.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(theme::surface_raised())
+                                    .border_1()
+                                    .border_color(theme::hairline())
+                                    .child(theme::icon(
+                                        IconName::SquareTerminal,
+                                        15.,
+                                        theme::text_muted(),
+                                    )),
                             )
                             .child(
-                                div()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .font_family("monospace")
-                                    .text_size(px(12.))
-                                    .text_color(theme::text_muted())
-                                    .child(snippet.command.clone()),
-                            ),
-                    )
-                    .child(
-                        Button::new(format!("snippet-run-{}", snippet.id))
-                            .primary()
-                            .h(px(30.))
-                            .px(px(10.))
-                            .rounded(px(8.))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.run_snippet_command(run.command.clone(), window, cx);
-                            }))
+                                v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .gap(px(3.))
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .font_medium()
+                                                    .text_color(theme::text_strong())
+                                                    .child(snippet.name.clone()),
+                                            )
+                                            .when(dangerous, |this| {
+                                                this.child(
+                                                    div()
+                                                        .px(px(5.))
+                                                        .py(px(1.))
+                                                        .rounded(px(4.))
+                                                        .bg(theme::warning().opacity(0.14))
+                                                        .text_size(px(10.))
+                                                        .text_color(theme::warning())
+                                                        .child("高风险"),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .font_family("monospace")
+                                            .text_size(px(12.))
+                                            .text_color(theme::text_muted())
+                                            .child(snippet.command.clone()),
+                                    ),
+                            )
                             .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .child(theme::icon(IconName::Play, 12., theme::primary_ink()))
+                                Button::new(format!("snippet-fill-{}", snippet.id))
+                                    .ghost()
+                                    .h(px(30.))
+                                    .px(px(9.))
+                                    .rounded(px(8.))
+                                    .tooltip("只写入终端，不回车")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.fill_snippet_command(fill_command.clone(), window, cx);
+                                    }))
                                     .child(
                                         div()
                                             .text_size(px(11.5))
-                                            .font_medium()
-                                            .text_color(theme::primary_ink())
-                                            .child("发送到终端"),
+                                            .text_color(theme::text_body())
+                                            .child("仅填充"),
                                     ),
+                            )
+                            .child(
+                                Button::new(format!("snippet-run-{}", snippet.id))
+                                    .primary()
+                                    .h(px(30.))
+                                    .px(px(10.))
+                                    .rounded(px(8.))
+                                    .tooltip("发送到 SSH 终端并回车执行")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if dangerous {
+                                            this.snippet_confirm_run = Some(confirm_run_id);
+                                            this.snippet_confirm_delete = None;
+                                            cx.notify();
+                                        } else {
+                                            this.run_snippet_command(
+                                                run_command.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    }))
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap(px(5.))
+                                            .child(theme::icon(
+                                                IconName::Play,
+                                                12.,
+                                                theme::primary_ink(),
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.5))
+                                                    .font_medium()
+                                                    .text_color(theme::primary_ink())
+                                                    .child("发送到终端"),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                Button::new(format!("snippet-copy-{}", snippet.id))
+                                    .ghost()
+                                    .size(px(30.))
+                                    .rounded(px(8.))
+                                    .tooltip("复制指令")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy.clone(),
+                                        ));
+                                        this.model.activity = format!("已复制快捷指令 {copy}");
+                                        cx.notify();
+                                    }))
+                                    .child(theme::icon(IconName::Copy, 14., theme::text_muted())),
+                            )
+                            .child(
+                                Button::new(format!("snippet-edit-{}", snippet.id))
+                                    .ghost()
+                                    .size(px(30.))
+                                    .rounded(px(8.))
+                                    .tooltip("编辑指令")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.begin_edit_snippet(edit.clone(), window, cx);
+                                    }))
+                                    .child(theme::icon(IconName::Pencil, 14., theme::text_muted())),
+                            )
+                            .child(
+                                Button::new(format!("snippet-delete-{}", snippet.id))
+                                    .ghost()
+                                    .size(px(30.))
+                                    .rounded(px(8.))
+                                    .tooltip("删除指令")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.snippet_confirm_delete = Some(delete_id);
+                                        this.snippet_confirm_run = None;
+                                        cx.notify();
+                                    }))
+                                    .child(theme::icon(IconName::Trash, 14., theme::text_muted())),
                             ),
                     )
-                    .child(
-                        Button::new(format!("snippet-copy-{}", snippet.id))
-                            .ghost()
-                            .size(px(30.))
-                            .rounded(px(8.))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                                this.model.activity = format!("已复制快捷指令 {copy}");
-                                cx.notify();
-                            }))
-                            .child(theme::icon(IconName::Copy, 14., theme::text_muted())),
-                    )
-                    .child(
-                        Button::new(format!("snippet-edit-{}", snippet.id))
-                            .ghost()
-                            .size(px(30.))
-                            .rounded(px(8.))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.begin_edit_snippet(edit.clone(), window, cx);
-                            }))
-                            .child(theme::icon(IconName::Pencil, 14., theme::text_muted())),
-                    )
-                    .child(
-                        Button::new(format!("snippet-delete-{}", snippet.id))
-                            .ghost()
-                            .size(px(30.))
-                            .rounded(px(8.))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.delete_snippet(delete_id, cx);
-                            }))
-                            .child(theme::icon(IconName::Trash, 14., theme::text_muted())),
-                    )
+                    .when(run_confirm, |this| {
+                        this.child(
+                            h_flex()
+                                .w_full()
+                                .px(px(14.))
+                                .py(px(9.))
+                                .gap(px(10.))
+                                .items_center()
+                                .bg(theme::warning().opacity(0.08))
+                                .border_t_1()
+                                .border_color(theme::warning().opacity(0.22))
+                                .child(theme::icon(IconName::CircleAlert, 13., theme::warning()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(px(11.5))
+                                        .text_color(theme::warning())
+                                        .child(format!(
+                                            "将直接执行高风险指令：{}",
+                                            snippet.command
+                                        )),
+                                )
+                                .child(
+                                    Button::new(format!("snippet-run-confirm-{}", snippet.id))
+                                        .secondary()
+                                        .h(px(28.))
+                                        .px(px(10.))
+                                        .rounded(px(6.))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.snippet_confirm_run = None;
+                                            this.run_snippet_command(
+                                                confirm_command.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }))
+                                        .label("确认执行"),
+                                )
+                                .child(
+                                    Button::new(format!("snippet-run-cancel-{}", snippet.id))
+                                        .ghost()
+                                        .h(px(28.))
+                                        .px(px(9.))
+                                        .rounded(px(6.))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this.snippet_confirm_run == Some(cancel_run_id) {
+                                                this.snippet_confirm_run = None;
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .label("取消"),
+                                ),
+                        )
+                    })
+                    .when(delete_confirm, |this| {
+                        this.child(
+                            h_flex()
+                                .w_full()
+                                .px(px(14.))
+                                .py(px(9.))
+                                .gap(px(10.))
+                                .items_center()
+                                .bg(theme::danger().opacity(0.08))
+                                .border_t_1()
+                                .border_color(theme::danger().opacity(0.22))
+                                .child(theme::icon(IconName::CircleAlert, 13., theme::danger()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_size(px(11.5))
+                                        .text_color(theme::danger())
+                                        .child("确认删除这条快捷指令？此操作不可撤销。"),
+                                )
+                                .child(
+                                    Button::new(format!("snippet-delete-confirm-{}", snippet.id))
+                                        .secondary()
+                                        .h(px(28.))
+                                        .px(px(10.))
+                                        .rounded(px(6.))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.snippet_confirm_delete = None;
+                                            this.delete_snippet(confirm_delete_id, cx);
+                                        }))
+                                        .label("确认删除"),
+                                )
+                                .child(
+                                    Button::new(format!("snippet-delete-cancel-{}", snippet.id))
+                                        .ghost()
+                                        .h(px(28.))
+                                        .px(px(9.))
+                                        .rounded(px(6.))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this.snippet_confirm_delete == Some(cancel_delete_id)
+                                            {
+                                                this.snippet_confirm_delete = None;
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .label("取消"),
+                                ),
+                        )
+                    })
             })
             .collect::<Vec<_>>();
 
@@ -415,7 +598,9 @@ impl OrbitShell {
         self.snippet_editing = None;
         self.snippet_error = None;
         self.clear_snippet_inputs(window, cx);
-        self.persist_snippets();
+        if !self.persist_snippets() {
+            self.model.activity.push_str("（设置保存失败）");
+        }
         cx.notify();
     }
 
@@ -461,14 +646,24 @@ impl OrbitShell {
         if self.snippet_editing == Some(id) {
             self.snippet_editing = None;
         }
+        if self.snippet_confirm_delete == Some(id) {
+            self.snippet_confirm_delete = None;
+        }
+        if self.snippet_confirm_run == Some(id) {
+            self.snippet_confirm_run = None;
+        }
         self.model.activity = "已删除快捷指令".to_owned();
-        self.persist_snippets();
+        if !self.persist_snippets() {
+            self.model.activity.push_str("（设置保存失败）");
+        }
         cx.notify();
     }
 
-    pub(super) fn persist_snippets(&self) {
+    pub(super) fn persist_snippets(&self) -> bool {
         if let Some(runtime) = self.open_runtime() {
-            save_snippets(&runtime, &self.snippets);
+            save_snippets(&runtime, &self.snippets)
+        } else {
+            true
         }
     }
 
@@ -478,6 +673,35 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.send_snippet_command(command, true, window, cx);
+    }
+
+    pub(super) fn fill_snippet_command(
+        &mut self,
+        command: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_snippet_command(command, false, window, cx);
+    }
+
+    fn send_snippet_command(
+        &mut self,
+        command: String,
+        execute: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let payload = if execute {
+            format!("{command}\r")
+        } else {
+            command.clone()
+        };
+        let action_label = if execute {
+            "发送指令"
+        } else {
+            "填充指令"
+        };
         let Some(node) = self.model.selected().cloned() else {
             self.model.activity = "请先选择一台在线主机".to_owned();
             cx.notify();
@@ -505,11 +729,11 @@ impl OrbitShell {
             if let Some(session) = tab.session.as_ref() {
                 tab.emulator.scroll_to_bottom();
                 tab.snapshot = tab.emulator.snapshot();
-                session.send_input(format!("{command}\r").into_bytes());
+                session.send_input(payload.clone().into_bytes());
                 window.focus(&focus, cx);
-                self.model.activity = format!("已向 {name} 发送指令：{command}");
+                self.model.activity = format!("已向 {name} {action_label}：{command}");
             } else {
-                tab.pending_command = Some(command.clone());
+                tab.pending_commands.push(payload.clone());
                 self.model.activity = format!("会话尚未就绪，指令已排队：{command}");
             }
             cx.notify();
@@ -523,13 +747,37 @@ impl OrbitShell {
             .find(|tab| tab.node_id == node.id)
         {
             if let Some(session) = tab.session.as_ref() {
-                session.send_input(format!("{command}\r").into_bytes());
-                self.model.activity = format!("已向 {} 发送指令：{command}", tab.node_name);
+                session.send_input(payload.clone().into_bytes());
+                self.model.activity = format!("已向 {} {action_label}：{command}", tab.node_name);
             } else {
-                tab.pending_command = Some(command.clone());
+                tab.pending_commands.push(payload.clone());
                 self.model.activity = format!("会话就绪后将执行指令：{command}");
             }
         }
         cx.notify();
     }
+}
+
+pub(super) fn is_dangerous_command(command: &str) -> bool {
+    let lower = command.to_ascii_lowercase();
+    const PATTERNS: [&str; 8] = [
+        "rm -rf",
+        "rm -fr",
+        "rm -r -f",
+        "dd if=",
+        "mkfs",
+        "chmod -r 777 /",
+        "kill -9 1",
+        "> /dev/",
+    ];
+    if PATTERNS.iter().any(|pattern| lower.contains(pattern)) {
+        return true;
+    }
+    ["reboot", "shutdown", "poweroff", "halt"]
+        .iter()
+        .any(|word| {
+            lower
+                .split(|character: char| !character.is_ascii_alphanumeric())
+                .any(|token| token == *word)
+        })
 }

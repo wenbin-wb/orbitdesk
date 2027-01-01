@@ -266,10 +266,17 @@ impl OrbitShell {
                 self.file_editor = None;
                 self.hex_viewer = None;
                 self.system_state = None;
+                self.system_action = None;
                 self.command_palette = None;
                 self.node_editor = None;
                 self.delete_confirm = None;
                 self.forward_dialog = None;
+                self.log_tab = None;
+                self.log_status = None;
+                self.snippet_editing = None;
+                self.snippet_confirm_run = None;
+                self.snippet_confirm_delete = None;
+                self.known_host_reset_confirm = None;
                 let runtime = self.runtime_for_restore();
                 let message = format!(
                     "已恢复加密备份 · 恢复前快照：{}",
@@ -289,8 +296,26 @@ impl OrbitShell {
                     self.binding = RuntimeBinding::Locked { runtime };
                     self.password_input = Some(password_input);
                     self.unlock_error = None;
+                    self.snippets = Vec::new();
+                    self.next_snippet_id = 1;
                     self.model.activity = format!("{message} · 请使用原工作区密码解锁");
                 } else if let Some(runtime) = runtime {
+                    self.snippets = load_snippets(&runtime);
+                    self.next_snippet_id = next_snippet_id(&self.snippets);
+                    self.sidebar_collapsed = super::shell::load_sidebar_collapsed(&runtime);
+                    if let Ok(settings) = runtime.settings_blocking() {
+                        self.system_auto_refresh = settings.auto_refresh_enabled();
+                        if let Some(size) = settings
+                            .extra
+                            .get("ui.terminalFontSize")
+                            .and_then(serde_json::Value::as_f64)
+                        {
+                            self.terminal_font_size = (size as f32).clamp(9.0, 20.0);
+                        }
+                    }
+                    if self.system_auto_refresh {
+                        self.start_system_auto_refresh(cx);
+                    }
                     self.model = model_from_runtime(&runtime);
                     self.binding = RuntimeBinding::Open { runtime };
                     self.password_input = None;

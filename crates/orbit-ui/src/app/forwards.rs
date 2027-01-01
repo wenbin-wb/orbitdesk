@@ -24,7 +24,13 @@ impl OrbitShell {
             cx.notify();
             return;
         };
-        let forwards = runtime.list_local_forwards_blocking().unwrap_or_default();
+        let forwards = match runtime.list_local_forwards_blocking() {
+            Ok(forwards) => forwards,
+            Err(error) => {
+                self.model.activity = format!("读取本地端口转发失败 ({}): {error}", error.code());
+                Vec::new()
+            }
+        };
         let selected = self.model.selected().cloned();
         let (node_id, node_name, node_online) = match selected {
             Some(node) => {
@@ -33,7 +39,8 @@ impl OrbitShell {
             }
             None => (None, "未选择节点".to_owned(), false),
         };
-        let local_port = cx.new(|cx| InputState::new(window, cx).placeholder("例如 8080"));
+        let local_port =
+            cx.new(|cx| InputState::new(window, cx).placeholder("例如 8080；0 = 自动分配"));
         let remote_host =
             cx.new(|cx| InputState::new(window, cx).placeholder("远端 host / 内网域名"));
         let remote_port = cx.new(|cx| InputState::new(window, cx).placeholder("例如 80"));
@@ -94,9 +101,12 @@ impl OrbitShell {
         let remote_host = dialog.remote_host.read(cx).value().trim().to_owned();
         let remote_port = dialog.remote_port.read(cx).value().trim().to_owned();
         let local_port = match local_port.parse::<u16>() {
-            Ok(port) if port > 0 => port,
+            Ok(port) => port,
             _ => {
-                self.set_forward_dialog_error("本地端口必须在 1–65535 之间".to_owned(), cx);
+                self.set_forward_dialog_error(
+                    "本地端口必须在 0–65535 之间（0 表示自动分配）".to_owned(),
+                    cx,
+                );
                 return;
             }
         };
@@ -114,9 +124,11 @@ impl OrbitShell {
         if let Some(dialog) = self.forward_dialog.as_mut() {
             dialog.busy = true;
             dialog.error = None;
-            dialog.status = Some(format!(
-                "正在启动 127.0.0.1:{local_port} → {remote_host}:{remote_port}…"
-            ));
+            dialog.status = Some(if local_port == 0 {
+                format!("正在分配空闲本地端口 → {remote_host}:{remote_port}…")
+            } else {
+                format!("正在启动 127.0.0.1:{local_port} → {remote_host}:{remote_port}…")
+            });
         }
         let task = cx.background_executor().spawn(async move {
             let started = runtime.start_local_forward_blocking(
@@ -125,7 +137,7 @@ impl OrbitShell {
                 &remote_host,
                 remote_port,
             );
-            let forwards = runtime.list_local_forwards_blocking().unwrap_or_default();
+            let forwards = runtime.list_local_forwards_blocking();
             (started, forwards)
         });
         cx.spawn(async move |this, cx| {
@@ -140,14 +152,19 @@ impl OrbitShell {
     fn finish_start_local_forward(
         &mut self,
         result: Result<PortForwardInfo, RuntimeError>,
-        forwards: Vec<PortForwardInfo>,
+        forwards: Result<Vec<PortForwardInfo>, RuntimeError>,
         cx: &mut Context<Self>,
     ) {
         let Some(dialog) = self.forward_dialog.as_mut() else {
             return;
         };
         dialog.busy = false;
-        dialog.forwards = forwards;
+        match forwards {
+            Ok(forwards) => dialog.forwards = forwards,
+            Err(error) => {
+                dialog.error = Some(format!("读取转发列表失败 ({}): {error}", error.code()));
+            }
+        }
         match result {
             Ok(info) => {
                 let message = format!(
@@ -185,7 +202,7 @@ impl OrbitShell {
         }
         let task = cx.background_executor().spawn(async move {
             let stopped = runtime.stop_local_forward_blocking(id);
-            let forwards = runtime.list_local_forwards_blocking().unwrap_or_default();
+            let forwards = runtime.list_local_forwards_blocking();
             (stopped, forwards)
         });
         cx.spawn(async move |this, cx| {
@@ -200,14 +217,19 @@ impl OrbitShell {
     fn finish_stop_local_forward(
         &mut self,
         result: Result<bool, RuntimeError>,
-        forwards: Vec<PortForwardInfo>,
+        forwards: Result<Vec<PortForwardInfo>, RuntimeError>,
         cx: &mut Context<Self>,
     ) {
         let Some(dialog) = self.forward_dialog.as_mut() else {
             return;
         };
         dialog.busy = false;
-        dialog.forwards = forwards;
+        match forwards {
+            Ok(forwards) => dialog.forwards = forwards,
+            Err(error) => {
+                dialog.error = Some(format!("读取转发列表失败 ({}): {error}", error.code()));
+            }
+        }
         match result {
             Ok(true) => {
                 dialog.error = None;
@@ -453,7 +475,7 @@ impl OrbitShell {
                                         div()
                                             .text_size(px(9.5))
                                             .text_color(theme::text_faint())
-                                            .child("格式：本地端口 · 远端主机 · 远端端口；停止或锁定工作区会释放监听与 SSH 连接。"),
+                                            .child("格式：本地端口（0 表示自动分配） · 远端主机 · 远端端口；停止或锁定工作区会释放监听与 SSH 连接。"),
                                     ),
                             )
                             .when_some(dialog.status.clone(), |this, status| {

@@ -23,6 +23,32 @@ impl OrbitShell {
         {
             return;
         }
+        if let Some(previous) = self.file_browser.as_ref()
+            && previous.node_id != node.id
+        {
+            for task in &previous.uploads {
+                if matches!(
+                    task.status,
+                    UploadTaskStatus::Uploading | UploadTaskStatus::Queued
+                ) {
+                    task.cancel.cancel();
+                }
+            }
+        }
+        if self
+            .file_editor
+            .as_ref()
+            .is_some_and(|editor| editor.node_id != node.id)
+        {
+            self.file_editor = None;
+        }
+        if self
+            .hex_viewer
+            .as_ref()
+            .is_some_and(|viewer| viewer.node_id != node.id)
+        {
+            self.hex_viewer = None;
+        }
         self.file_browser = Some(FileBrowser {
             node_id: node.id.clone(),
             node_name: node.name.clone(),
@@ -114,6 +140,9 @@ impl OrbitShell {
                     }
                 }
                 cx.notify();
+            });
+            let _ = this.update(cx, |this, cx| {
+                this.start_next_upload(cx);
             });
             if let Some(node_id) = persist_node {
                 let _ = this.update(cx, |this, cx| {
@@ -769,20 +798,34 @@ impl OrbitShell {
         let Some(runtime) = self.open_runtime() else {
             return;
         };
-        let Some(browser) = self.file_browser.as_ref() else {
+        let Some((node_id, path, name)) = self.file_browser.as_ref().map(|browser| {
+            (
+                browser.node_id.clone(),
+                entry.path.clone(),
+                entry.name.clone(),
+            )
+        }) else {
             return;
         };
-        if self.file_editor.as_ref().is_some_and(|editor| {
-            editor.node_id == browser.node_id
-                && editor.path == entry.path
+        if let Some(editor) = self.file_editor.as_ref() {
+            let same_file = editor.node_id == node_id
+                && editor.path == path
                 && !editor.loading
-                && editor.error.is_none()
-        }) {
-            return;
+                && editor.error.is_none();
+            if same_file {
+                return;
+            }
+            let dirty =
+                editor.revision.is_some() && editor.input.read(cx).value() != editor.original;
+            if dirty {
+                if let Some(editor) = self.file_editor.as_mut() {
+                    editor.confirm_close = true;
+                }
+                self.model.activity = "当前文件有未保存修改，请先保存或关闭编辑器。".to_owned();
+                cx.notify();
+                return;
+            }
         }
-        let node_id = browser.node_id.clone();
-        let path = entry.path.clone();
-        let name = entry.name.clone();
         let input = cx.new(|cx| EditorState::new(window, cx).searchable(true));
         let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -3570,10 +3613,9 @@ impl OrbitShell {
             "点击文本文件编辑 · 可复制/剪切后进入目标目录粘贴 · 其他文件下载打开".to_owned()
         };
         let mono = cx.theme().mono_font_family.clone();
-        let editing = self.file_editor.is_some() || self.hex_viewer.is_some();
         let loading = browser.loading;
-        let blocked_action = editing || loading || browser.file_action.is_some();
-        let can_upload = !editing && !loading;
+        let can_upload = !loading;
+        let can_new_folder = !loading && browser.file_action.is_none();
         let sort_label = browser.sort.label();
 
         v_flex()
@@ -3599,57 +3641,91 @@ impl OrbitShell {
                     )
                     .child(div().flex_1())
                     .child(
-                        files_icon_button("files-upload", IconName::Upload, can_upload)
-                            .when(can_upload, |this| {
-                                this.on_click(cx.listener(|this, _, _, cx| {
-                                    this.pick_upload_file(cx);
-                                }))
-                            })
-                            .test_support(),
+                        Button::new("files-upload")
+                            .ghost()
+                            .size(px(28.))
+                            .rounded(px(6.))
+                            .tooltip("上传本地文件")
+                            .disabled(!can_upload)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.pick_upload_file(cx);
+                            }))
+                            .child(theme::icon(
+                                IconName::Upload,
+                                15.,
+                                if can_upload {
+                                    theme::text_muted()
+                                } else {
+                                    theme::text_faint()
+                                },
+                            )),
                     )
                     .child(
-                        files_icon_button("files-upload-folder", IconName::FolderUp, can_upload)
-                            .when(can_upload, |this| {
-                                this.on_click(cx.listener(|this, _, _, cx| {
-                                    this.pick_upload_folder(cx);
-                                }))
-                            })
-                            .test_support(),
+                        Button::new("files-upload-folder")
+                            .ghost()
+                            .size(px(28.))
+                            .rounded(px(6.))
+                            .tooltip("上传文件夹（递归）")
+                            .disabled(!can_upload)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.pick_upload_folder(cx);
+                            }))
+                            .child(theme::icon(
+                                IconName::FolderUp,
+                                15.,
+                                if can_upload {
+                                    theme::text_muted()
+                                } else {
+                                    theme::text_faint()
+                                },
+                            )),
                     )
                     .child(
-                        files_icon_button(
-                            "files-new-folder",
-                            IconName::FolderPlus,
-                            !blocked_action,
-                        )
-                        .when(!blocked_action, |this| {
-                            this.on_click(cx.listener(|this, _, window, cx| {
+                        Button::new("files-new-folder")
+                            .ghost()
+                            .size(px(28.))
+                            .rounded(px(6.))
+                            .tooltip("新建文件夹")
+                            .disabled(!can_new_folder)
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_new_folder_input(window, cx);
                             }))
-                        })
-                        .test_support(),
+                            .child(theme::icon(
+                                IconName::FolderPlus,
+                                15.,
+                                if can_new_folder {
+                                    theme::text_muted()
+                                } else {
+                                    theme::text_faint()
+                                },
+                            )),
                     )
                     .child(
-                        files_icon_button(
-                            "files-refresh",
-                            IconName::RefreshCw,
-                            !editing && !loading,
-                        )
-                        .when(!editing && !loading, |this| {
-                            this.on_click(cx.listener(|this, _, _, cx| this.refresh_files(cx)))
-                        })
-                        .test_support(),
+                        Button::new("files-refresh")
+                            .ghost()
+                            .size(px(28.))
+                            .rounded(px(6.))
+                            .tooltip("刷新目录")
+                            .disabled(loading)
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh_files(cx)))
+                            .child(theme::icon(
+                                IconName::RefreshCw,
+                                15.,
+                                if loading {
+                                    theme::text_faint()
+                                } else {
+                                    theme::text_muted()
+                                },
+                            )),
                     )
                     .child(
-                        files_icon_button(
-                            "files-sort",
-                            IconName::ArrowUpDown,
-                            !editing && !loading,
-                        )
-                        .when(!editing && !loading, |this| {
-                            this.on_click(cx.listener(|this, _, _, cx| this.cycle_file_sort(cx)))
-                        })
-                        .test_support(),
+                        Button::new("files-sort")
+                            .ghost()
+                            .size(px(28.))
+                            .rounded(px(6.))
+                            .tooltip("切换排序（目录优先）")
+                            .on_click(cx.listener(|this, _, _, cx| this.cycle_file_sort(cx)))
+                            .child(theme::icon(IconName::ArrowUpDown, 15., theme::text_muted())),
                     )
                     .child(
                         div()
@@ -4157,6 +4233,17 @@ pub(super) fn files_preview_panel() -> AnyElement {
                         .child("文件"),
                 )
                 .child(div().flex_1())
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .opacity(0.45)
+                        .child(theme::icon(IconName::Upload, 15., theme::text_faint()))
+                        .child(theme::icon(IconName::FolderUp, 15., theme::text_faint()))
+                        .child(theme::icon(IconName::FolderPlus, 15., theme::text_faint()))
+                        .child(theme::icon(IconName::RefreshCw, 15., theme::text_faint()))
+                        .child(theme::icon(IconName::ArrowUpDown, 15., theme::text_faint())),
+                )
                 .child(
                     div()
                         .text_size(px(10.5))

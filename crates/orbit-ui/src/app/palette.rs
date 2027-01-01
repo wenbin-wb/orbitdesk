@@ -405,15 +405,20 @@ pub(super) fn bind_command_keys(cx: &mut App) {
     };
 
     #[cfg(target_os = "macos")]
-    cx.bind_keys([KeyBinding::new("cmd-k", OpenCommandPalette, None)]);
+    let primary_palette_shortcut = "cmd-k";
     #[cfg(not(target_os = "macos"))]
-    cx.bind_keys([KeyBinding::new(
-        "ctrl-k",
-        OpenCommandPalette,
-        Some("OrbitShell && !Terminal"),
-    )]);
+    let primary_palette_shortcut = "ctrl-k";
     cx.bind_keys([
-        KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
+        KeyBinding::new(
+            primary_palette_shortcut,
+            OpenCommandPalette,
+            Some("OrbitShell && !Terminal"),
+        ),
+        KeyBinding::new(
+            "ctrl-shift-p",
+            OpenCommandPalette,
+            Some("OrbitShell && !Terminal"),
+        ),
         KeyBinding::new("escape", PaletteCancel, Some("Palette > Input")),
         KeyBinding::new("enter", PaletteConfirm, Some("Palette > Input")),
         KeyBinding::new("down", PaletteSelectNext, Some("Palette > Input")),

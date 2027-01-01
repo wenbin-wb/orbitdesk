@@ -113,6 +113,11 @@ pub struct OrbitShell {
     log_status: Option<String>,
     known_host_reset_confirm: Option<String>,
     settings_open: bool,
+    snippet_confirm_run: Option<u64>,
+    snippet_confirm_delete: Option<u64>,
+    window_bounds_subscription: Option<Subscription>,
+    log_clear_confirm: Option<u64>,
+    log_filter_input: Option<Entity<InputState>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,9 +342,11 @@ struct LiveTerminal {
     grid_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     selection: Option<TerminalSelection>,
     search: Option<TerminalSearch>,
-    pending_command: Option<String>,
+    pending_commands: Vec<String>,
     output_log: String,
+    output_log_chars: usize,
     output_log_truncated: bool,
+    session_generation: u64,
 }
 
 struct TerminalSearch {
@@ -484,6 +491,11 @@ impl OrbitShell {
             log_status: None,
             known_host_reset_confirm: None,
             settings_open: false,
+            snippet_confirm_run: None,
+            snippet_confirm_delete: None,
+            window_bounds_subscription: None,
+            log_clear_confirm: None,
+            log_filter_input: None,
         };
         if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
             && let Some(section) = preview_section(&section)
@@ -559,6 +571,11 @@ impl OrbitShell {
                     log_status: None,
                     known_host_reset_confirm: None,
                     settings_open: false,
+                    snippet_confirm_run: None,
+                    snippet_confirm_delete: None,
+                    window_bounds_subscription: None,
+                    log_clear_confirm: None,
+                    log_filter_input: None,
                 }
             }
             Ok(_) => {
@@ -623,6 +640,11 @@ impl OrbitShell {
                     log_status: None,
                     known_host_reset_confirm: None,
                     settings_open: false,
+                    snippet_confirm_run: None,
+                    snippet_confirm_delete: None,
+                    window_bounds_subscription: None,
+                    log_clear_confirm: None,
+                    log_filter_input: None,
                 };
                 if shell.system_auto_refresh {
                     shell.start_system_auto_refresh(cx);
@@ -675,6 +697,11 @@ impl OrbitShell {
             log_status: None,
             known_host_reset_confirm: None,
             settings_open: false,
+            snippet_confirm_run: None,
+            snippet_confirm_delete: None,
+            window_bounds_subscription: None,
+            log_clear_confirm: None,
+            log_filter_input: None,
         }
     }
 
@@ -849,8 +876,11 @@ impl Render for OrbitShell {
                         focus
                     }
                 };
-                if !self.terminal_tabs.is_empty() {
-                    self.sync_terminal_sizes(window, cx);
+                if self.window_bounds_subscription.is_none() {
+                    let subscription = cx.observe_window_bounds(window, |this, window, cx| {
+                        this.sync_terminal_sizes(window, cx);
+                    });
+                    self.window_bounds_subscription = Some(subscription);
                 }
                 if self.search_input.is_none() {
                     let input = cx.new(|cx| {
@@ -870,6 +900,10 @@ impl Render for OrbitShell {
                         cx.new(|cx| InputState::new(window, cx).placeholder("命令，例如 df -h"));
                     self.snippet_name_input = Some(name);
                     self.snippet_command_input = Some(command);
+                }
+                if self.log_filter_input.is_none() {
+                    let input = cx.new(|cx| InputState::new(window, cx).placeholder("过滤日志行…"));
+                    self.log_filter_input = Some(input);
                 }
                 let mut root = v_flex()
                     .id("orbit-shell")
@@ -946,10 +980,14 @@ pub fn run() {
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
             let mut window_options = TitleBar::window_options();
             window_options.window_bounds = Some(WindowBounds::Windowed(bounds));
+            #[cfg(target_os = "macos")]
+            let traffic_light_position = Some(point(px(16.), px(15.)));
+            #[cfg(not(target_os = "macos"))]
+            let traffic_light_position = None;
             window_options.titlebar = Some(TitlebarOptions {
                 title: Some("OrbitDesk".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(16.), px(15.))),
+                traffic_light_position,
             });
             window_options.app_id = Some("com.orbitdesk.desktop".into());
             window_options.window_min_size = Some(size(px(1120.), px(700.)));

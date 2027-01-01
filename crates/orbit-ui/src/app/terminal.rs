@@ -21,14 +21,13 @@ impl OrbitShell {
     }
 
     fn persist_terminal_font_size(&self) {
-        if let Some(runtime) = self.open_runtime()
-            && let Ok(mut settings) = runtime.settings_blocking()
-        {
-            settings.extra.insert(
-                "ui.terminalFontSize".to_owned(),
-                serde_json::json!(f64::from(self.terminal_font_size)),
-            );
-            let _ = runtime.save_settings_blocking(settings);
+        if let Some(runtime) = self.open_runtime() {
+            let size = f64::from(self.terminal_font_size);
+            let _ = runtime.update_settings_blocking(move |settings| {
+                settings
+                    .extra
+                    .insert("ui.terminalFontSize".to_owned(), serde_json::json!(size));
+            });
         }
     }
 
@@ -91,9 +90,11 @@ impl OrbitShell {
             grid_bounds: Default::default(),
             selection: None,
             search: None,
-            pending_command: None,
+            pending_commands: Vec::new(),
             output_log: String::new(),
+            output_log_chars: 0,
             output_log_truncated: false,
+            session_generation: 0,
         });
         self.active_terminal = Some(tab_id);
         window.focus(&focus, cx);
@@ -143,6 +144,17 @@ impl OrbitShell {
         runtime: NativeRuntime,
         cx: &mut Context<Self>,
     ) {
+        let Some(generation) = self
+            .terminal_tabs
+            .iter_mut()
+            .find(|tab| tab.id == tab_id)
+            .map(|tab| {
+                tab.session_generation = tab.session_generation.wrapping_add(1);
+                tab.session_generation
+            })
+        else {
+            return;
+        };
         let node_name = self
             .terminal_tabs
             .iter()
@@ -158,12 +170,21 @@ impl OrbitShell {
             let result = task.await;
             let started = this.update(cx, |this, cx| {
                 let Some(tab) = this.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+                    if let Ok(session) = result {
+                        session.close();
+                    }
+                    return false;
+                };
+                if tab.session_generation != generation {
+                    if let Ok(session) = result {
+                        session.close();
+                    }
                     return false;
                 };
                 match result {
                     Ok(session) => {
-                        if let Some(command) = tab.pending_command.take() {
-                            session.send_input(format!("{command}\r").into_bytes());
+                        for payload in tab.pending_commands.drain(..) {
+                            session.send_input(payload.into_bytes());
                         }
                         tab.session = Some(session);
                         true
@@ -182,7 +203,7 @@ impl OrbitShell {
             });
             if let Ok(true) = started {
                 let _ = this.update(cx, |this, cx| {
-                    this.start_terminal_pump(tab_id, cx);
+                    this.start_terminal_pump(tab_id, generation, cx);
                     cx.notify();
                 });
             }
@@ -190,15 +211,20 @@ impl OrbitShell {
         .detach();
     }
 
-    pub(super) fn start_terminal_pump(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+    pub(super) fn start_terminal_pump(
+        &mut self,
+        tab_id: u64,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(25))
                     .await;
-                let Ok(keep_going) =
-                    this.update(cx, |this, cx| this.pump_terminal_events(tab_id, cx))
-                else {
+                let Ok(keep_going) = this.update(cx, |this, cx| {
+                    this.pump_terminal_events(tab_id, generation, cx)
+                }) else {
                     break;
                 };
                 if !keep_going {
@@ -209,11 +235,19 @@ impl OrbitShell {
         .detach();
     }
 
-    pub(super) fn pump_terminal_events(&mut self, tab_id: u64, cx: &mut Context<Self>) -> bool {
+    pub(super) fn pump_terminal_events(
+        &mut self,
+        tab_id: u64,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let (events, closed, node_name) = {
             let Some(tab) = self.terminal_tabs.iter().find(|tab| tab.id == tab_id) else {
                 return false;
             };
+            if tab.session_generation != generation {
+                return false;
+            }
             let Some(session) = tab.session.as_ref() else {
                 return true;
             };
@@ -235,11 +269,13 @@ impl OrbitShell {
                 }
                 TerminalSessionEvent::Data(data) => {
                     let cleaned = clean_terminal_output(&data);
-                    push_bounded_session_log(
+                    let added = cleaned.chars().count();
+                    let removed = push_bounded_session_log(
                         &mut live.output_log,
                         &cleaned,
                         &mut live.output_log_truncated,
                     );
+                    live.output_log_chars = live.output_log_chars + added - removed;
                     live.emulator.feed(&data);
                     changed = true;
                 }
@@ -1085,7 +1121,7 @@ impl OrbitShell {
             None => (
                 theme::success(),
                 theme::success(),
-                "alacritty_terminal · GPUI 原生渲染".to_owned(),
+                "UTF-8 · xterm-256color · 演示会话".to_owned(),
                 false,
             ),
             Some(live) => match &live.status {
@@ -1098,7 +1134,7 @@ impl OrbitShell {
                 TerminalStatus::Connected => (
                     theme::success(),
                     theme::success(),
-                    "SSH 已连接 · 点击终端后可直接输入".to_owned(),
+                    "SSH 已连接 · UTF-8 · xterm-256color".to_owned(),
                     false,
                 ),
                 TerminalStatus::Closed => (
@@ -1513,6 +1549,54 @@ impl OrbitShell {
                             })
                             .child(footer_text),
                     )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .id("terminal-open-snippets")
+                                    .h(px(20.))
+                                    .px(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(5.))
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(theme::surface_raised()))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.enter_section(AppSection::Snippets, window, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(theme::text_faint())
+                                            .child("快捷指令"),
+                                    )
+                                    .test_support(),
+                            )
+                            .child(
+                                div()
+                                    .id("terminal-open-logs")
+                                    .h(px(20.))
+                                    .px(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(5.))
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(theme::surface_raised()))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.enter_section(AppSection::Logs, window, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(theme::text_faint())
+                                            .child("会话日志"),
+                                    )
+                                    .test_support(),
+                            ),
+                    )
                     .when(snapshot.display_offset > 0, |this| {
                         this.child(
                             h_flex()
@@ -1633,9 +1717,13 @@ pub(super) fn clean_terminal_output(bytes: &[u8]) -> String {
     output
 }
 
-pub(super) fn push_bounded_session_log(log: &mut String, chunk: &str, truncated: &mut bool) {
+pub(super) fn push_bounded_session_log(
+    log: &mut String,
+    chunk: &str,
+    truncated: &mut bool,
+) -> usize {
     if chunk.is_empty() {
-        return;
+        return 0;
     }
     log.push_str(chunk);
     if log.len() > MAX_SESSION_LOG_BYTES {
@@ -1643,9 +1731,12 @@ pub(super) fn push_bounded_session_log(log: &mut String, chunk: &str, truncated:
         while !log.is_char_boundary(cut) {
             cut += 1;
         }
+        let removed_chars = log[..cut].chars().count();
         log.drain(..cut);
         *truncated = true;
+        return removed_chars;
     }
+    0
 }
 
 pub(super) fn snapshot_plain_text(snapshot: &TerminalSnapshot) -> String {
@@ -1768,6 +1859,18 @@ pub(super) fn terminal_bytes_for_keystroke(
         "end" => return Some(b"\x1b[F".to_vec()),
         "pageup" => return Some(b"\x1b[5~".to_vec()),
         "pagedown" => return Some(b"\x1b[6~".to_vec()),
+        "f1" => return Some(b"\x1bOP".to_vec()),
+        "f2" => return Some(b"\x1bOQ".to_vec()),
+        "f3" => return Some(b"\x1bOR".to_vec()),
+        "f4" => return Some(b"\x1bOS".to_vec()),
+        "f5" => return Some(b"\x1b[15~".to_vec()),
+        "f6" => return Some(b"\x1b[17~".to_vec()),
+        "f7" => return Some(b"\x1b[18~".to_vec()),
+        "f8" => return Some(b"\x1b[19~".to_vec()),
+        "f9" => return Some(b"\x1b[20~".to_vec()),
+        "f10" => return Some(b"\x1b[21~".to_vec()),
+        "f11" => return Some(b"\x1b[23~".to_vec()),
+        "f12" => return Some(b"\x1b[24~".to_vec()),
         _ => {}
     }
 
@@ -1899,70 +2002,152 @@ pub(super) fn terminal_lines(
     let cell_width = mono_cell_width(mono.as_ref(), font_size);
     let mut lines = Vec::with_capacity(rows);
     for row in 0..rows {
-        let mut runs: Vec<(usize, usize, Hsla, String)> = Vec::new();
+        let mut children: Vec<AnyElement> = Vec::new();
+
+        // Background spans (explicit ANSI background or reverse video). They
+        // cover spaces too, which is what vim/htop/tmux status lines need.
         let mut column = 0usize;
         while column < cols {
             let Some(cell) = snapshot.cell(row, column) else {
                 break;
             };
-            if normalized_cell_char(cell) == ' ' {
+            let Some(background) = terminal_cell_background(cell) else {
                 column += 1;
                 continue;
-            }
-            let color = terminal_color(cell.foreground);
+            };
             let start = column;
-            let mut text = String::new();
             while column < cols {
-                let Some(cell) = snapshot.cell(row, column) else {
+                let Some(next) = snapshot.cell(row, column) else {
                     break;
                 };
-                let character = normalized_cell_char(cell);
-                if character == ' ' || terminal_color(cell.foreground) != color {
+                if terminal_cell_background(next) != Some(background) {
                     break;
                 }
-                if !cell.flags.contains(CellFlags::WIDE_CHAR_SPACER) {
-                    text.push(character);
-                    text.extend(cell.zerowidth.iter());
-                }
                 column += 1;
-            }
-            runs.push((start, column - start, color, text));
-        }
-
-        // GPUI collapses whitespace inside text runs, so terminal columns are
-        // rebuilt from run start offsets with fixed-width spacer elements.
-        let mut children: Vec<AnyElement> = Vec::new();
-        let mut cursor = 0usize;
-        for (start, width, color, text) in runs {
-            if start > cursor {
-                children.push(
-                    div()
-                        .flex_shrink_0()
-                        .w(px((start - cursor) as f32 * cell_width))
-                        .into_any_element(),
-                );
             }
             children.push(
                 div()
-                    .font_family(mono.clone())
-                    .text_size(px(font_size))
-                    .text_color(color)
-                    .whitespace_nowrap()
-                    .child(text)
+                    .absolute()
+                    .left(px(start as f32 * cell_width))
+                    .top(px(0.))
+                    .w(px((column - start) as f32 * cell_width))
+                    .h(px(row_height))
+                    .bg(background)
                     .into_any_element(),
             );
-            cursor = start + width;
+        }
+
+        // Foreground text runs. GPUI collapses whitespace, so everything is
+        // positioned by terminal column instead of flex flow.
+        let mut column = 0usize;
+        while column < cols {
+            let Some(cell) = snapshot.cell(row, column) else {
+                break;
+            };
+            if normalized_cell_char(cell) == ' '
+                || cell.flags.contains(CellFlags::WIDE_CHAR_SPACER)
+                || cell.flags.contains(CellFlags::HIDDEN)
+            {
+                column += 1;
+                continue;
+            }
+            let style = terminal_cell_style(cell);
+            let start = column;
+            let mut text = String::new();
+            while column < cols {
+                let Some(next) = snapshot.cell(row, column) else {
+                    break;
+                };
+                let character = normalized_cell_char(next);
+                if character == ' ' || terminal_cell_style(next) != style {
+                    break;
+                }
+                if !next.flags.contains(CellFlags::WIDE_CHAR_SPACER)
+                    && !next.flags.contains(CellFlags::HIDDEN)
+                {
+                    text.push(character);
+                    text.extend(next.zerowidth.iter());
+                }
+                column += 1;
+            }
+            let mut run = div()
+                .absolute()
+                .left(px(start as f32 * cell_width))
+                .top(px(0.))
+                .h(px(row_height))
+                .flex()
+                .items_center()
+                .font_family(mono.clone())
+                .text_size(px(font_size))
+                .text_color(style.foreground)
+                .whitespace_nowrap();
+            if style.bold {
+                run = run.font_weight(FontWeight(700.));
+            }
+            if style.italic {
+                run = run.italic();
+            }
+            if style.underline {
+                run = run.underline();
+            }
+            children.push(run.child(text).into_any_element());
         }
         lines.push(
-            h_flex()
+            div()
+                .relative()
+                .w_full()
                 .h(px(row_height))
                 .flex_shrink_0()
-                .items_center()
                 .children(children)
                 .into_any_element(),
         );
     }
     lines
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct TerminalCellStyle {
+    foreground: Hsla,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+}
+
+fn terminal_cell_style(cell: &orbit_terminal::TerminalCell) -> TerminalCellStyle {
+    let inverse = cell.flags.contains(CellFlags::INVERSE);
+    let mut foreground = if inverse {
+        terminal_cell_background_color(cell.background).unwrap_or(theme::terminal_bg())
+    } else {
+        terminal_color(cell.foreground)
+    };
+    if !inverse && cell.flags.contains(CellFlags::DIM) {
+        foreground = foreground.opacity(0.7);
+    }
+    TerminalCellStyle {
+        foreground,
+        bold: cell
+            .flags
+            .intersects(CellFlags::BOLD | CellFlags::BOLD_ITALIC),
+        italic: cell
+            .flags
+            .intersects(CellFlags::ITALIC | CellFlags::BOLD_ITALIC),
+        underline: cell.flags.intersects(CellFlags::ALL_UNDERLINES),
+    }
+}
+
+fn terminal_cell_background(cell: &orbit_terminal::TerminalCell) -> Option<Hsla> {
+    if cell.flags.contains(CellFlags::INVERSE) {
+        Some(terminal_color(cell.foreground))
+    } else {
+        terminal_cell_background_color(cell.background)
+    }
+}
+
+fn terminal_cell_background_color(color: TerminalColor) -> Option<Hsla> {
+    match color {
+        TerminalColor::Named(TerminalNamedColor::Background) => None,
+        other => Some(terminal_color(other)),
+    }
 }
 
 pub(super) fn normalized_cell_char(cell: &orbit_terminal::TerminalCell) -> char {

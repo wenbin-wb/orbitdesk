@@ -916,6 +916,7 @@ impl OrbitShell {
             .id(format!("node-{}", node.id))
             .relative()
             .w(px(272.))
+            .h(px(118.))
             .flex_shrink_0()
             .rounded(px(10.))
             .overflow_hidden()
@@ -1025,9 +1026,24 @@ impl OrbitShell {
                                     .text_color(theme::text_body())
                                     .child(address),
                             )
-                            .child(div().flex_1())
-                            .when(!selected, |this| {
-                                this.children(tags.into_iter().map(|tag| {
+                            .child(div().flex_1()),
+                    )
+                    .when(selected, |this| {
+                        this.child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .child(self.node_inline_actions(node, cx)),
+                        )
+                    })
+                    .when(!selected, |this| {
+                        this.child(
+                            h_flex()
+                                .w_full()
+                                .flex_1()
+                                .items_center()
+                                .gap(px(6.))
+                                .children(tags.into_iter().map(|tag| {
                                     div()
                                         .max_w(px(84.))
                                         .overflow_hidden()
@@ -1040,15 +1056,7 @@ impl OrbitShell {
                                         .text_size(px(10.5))
                                         .text_color(theme::text_body())
                                         .child(tag)
-                                }))
-                            }),
-                    )
-                    .when(selected, |this| {
-                        this.child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .child(self.node_inline_actions(node, cx)),
+                                })),
                         )
                     }),
             )

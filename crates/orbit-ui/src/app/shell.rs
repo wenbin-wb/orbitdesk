@@ -36,29 +36,6 @@ impl OrbitShell {
                             .font_semibold()
                             .text_color(theme::text_strong())
                             .child("OrbitDesk"),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .id("collapse-sidebar")
-                            .size(px(26.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme::tab_hover()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar_collapsed = true;
-                                this.persist_sidebar_collapsed();
-                                cx.notify();
-                            }))
-                            .child(theme::icon(
-                                IconName::PanelLeftClose,
-                                15.,
-                                theme::text_faint(),
-                            ))
-                            .test_support(),
                     ),
             )
             .child(
@@ -173,32 +150,6 @@ impl OrbitShell {
                     .gap(px(6.))
                     .child(
                         div()
-                            .id("sidebar-command-palette")
-                            .flex_1()
-                            .h(px(32.))
-                            .px(px(9.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(theme::hairline_soft())
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme::surface_raised()))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_command_palette(window, cx);
-                            }))
-                            .child(theme::icon(IconName::Search, 14., theme::text_muted()))
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme::text_muted())
-                                    .child("命令面板"),
-                            )
-                            .test_support(),
-                    )
-                    .child(
-                        div()
                             .id("open-settings")
                             .size(px(32.))
                             .flex()
@@ -232,7 +183,8 @@ impl OrbitShell {
                             }))
                             .child(theme::icon(IconName::RefreshCw, 14., theme::text_muted()))
                             .test_support(),
-                    ),
+                    )
+                    .child(div().flex_1()),
             )
             .into_any_element()
     }
@@ -325,17 +277,6 @@ impl OrbitShell {
                 .test_support(),
         )
         .child(div().h(px(4.)))
-        .child(
-            self.rail_item(
-                "sidebar-command-palette".to_owned(),
-                IconName::Search,
-                false,
-            )
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.open_command_palette(window, cx);
-            }))
-            .test_support(),
-        )
         .child(
             self.rail_item("open-settings".to_owned(), IconName::Settings, false)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -459,14 +400,13 @@ impl OrbitShell {
             .border_l_1()
             .border_color(theme::hairline_soft());
         for (section, icon, id) in [
-            (AppSection::Files, IconName::Folder, "rail-files"),
+            (AppSection::Snippets, IconName::Zap, "rail-snippets"),
+            (AppSection::Logs, IconName::ScrollText, "rail-logs"),
             (
-                AppSection::Terminal,
-                IconName::SquareTerminal,
-                "rail-terminal",
+                AppSection::KnownHosts,
+                IconName::BookLock,
+                "rail-known-hosts",
             ),
-            (AppSection::System, IconName::Activity, "rail-system"),
-            (AppSection::Ai, IconName::Sparkles, "rail-ai"),
         ] {
             let active = self.model.active_section == section;
             rail = rail.child(
@@ -495,6 +435,22 @@ impl OrbitShell {
                     .test_support(),
             );
         }
+        rail = rail.child(
+            div()
+                .id("rail-settings")
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(7.))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::surface_raised()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_settings(cx);
+                }))
+                .child(theme::icon(IconName::Settings, 17., theme::text_muted()))
+                .test_support(),
+        );
         rail.child(div().flex_1())
             .child(
                 div()
@@ -628,32 +584,7 @@ impl OrbitShell {
                             }),
                         ),
                     )
-                    .child(
-                        icon_button("topbar-forwards", IconName::ArrowLeftRight).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.open_port_forward_dialog(window, cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        icon_button("topbar-backup", IconName::Archive).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.open_backup_export(window, cx);
-                            },
-                        )),
-                    )
-                    .when(
-                        !matches!(self.binding, RuntimeBinding::Failed { .. }),
-                        |this| {
-                            this.child(
-                                icon_button("refresh-workspace", IconName::RefreshCw).on_click(
-                                    cx.listener(|this, _, _, cx| {
-                                        this.refresh_model(cx);
-                                    }),
-                                ),
-                            )
-                        },
-                    ),
+                    .child(div().w(px(4.))),
             )
             .into_any_element()
     }
@@ -1069,16 +1000,12 @@ pub(super) fn load_sidebar_collapsed(runtime: &NativeRuntime) -> bool {
 }
 
 fn save_sidebar_collapsed(runtime: &NativeRuntime, collapsed: bool) {
-    if let Ok(mut settings) = runtime.settings_blocking() {
-        let key = "ui.sidebarCollapsed";
-        if settings.extra.get(key).and_then(serde_json::Value::as_bool) == Some(collapsed) {
-            return;
-        }
-        settings
-            .extra
-            .insert(key.to_owned(), serde_json::Value::Bool(collapsed));
-        let _ = runtime.save_settings_blocking(settings);
-    }
+    let _ = runtime.update_settings_blocking(move |settings| {
+        settings.extra.insert(
+            "ui.sidebarCollapsed".to_owned(),
+            serde_json::Value::Bool(collapsed),
+        );
+    });
 }
 
 pub(super) fn offline_module_banner(node: Option<&NodeSummary>) -> AnyElement {

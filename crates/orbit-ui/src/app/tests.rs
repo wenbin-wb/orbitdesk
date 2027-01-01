@@ -69,14 +69,12 @@ fn sidebar_collapses_to_icon_rail_and_expands(cx: &mut TestAppContext) {
 
     cx.update(|window, app| {
         window.render_frame(app);
-        assert!(window.try_find("collapse-sidebar").is_some());
 
         window.click("toggle-sidebar", app);
         window.render_frame(app);
         assert!(view.read(app).sidebar_collapsed);
         assert!(window.try_find("nav-terminal").is_some());
         assert!(window.try_find("expand-sidebar").is_some());
-        assert!(window.try_find("collapse-sidebar").is_none());
 
         window.click("nav-snippets", app);
         window.render_frame(app);
@@ -85,7 +83,7 @@ fn sidebar_collapses_to_icon_rail_and_expands(cx: &mut TestAppContext) {
         window.click("expand-sidebar", app);
         window.render_frame(app);
         assert!(!view.read(app).sidebar_collapsed);
-        assert!(window.try_find("collapse-sidebar").is_some());
+        assert!(window.try_find("toggle-sidebar").is_some());
     });
 }
 
@@ -141,6 +139,26 @@ fn snippets_add_edit_delete_and_validate_in_demo(cx: &mut TestAppContext) {
 
         window.click(format!("snippet-delete-{id}"), app);
         window.render_frame(app);
+        assert_eq!(view.read(app).snippet_confirm_delete, Some(id));
+        assert!(
+            window
+                .try_find(format!("snippet-delete-confirm-{id}"))
+                .is_some()
+        );
+        window.click(format!("snippet-delete-cancel-{id}"), app);
+        window.render_frame(app);
+        assert!(view.read(app).snippet_confirm_delete.is_none());
+        assert!(
+            view.read(app)
+                .snippets
+                .iter()
+                .any(|snippet| snippet.id == id)
+        );
+
+        window.click(format!("snippet-delete-{id}"), app);
+        window.render_frame(app);
+        window.click(format!("snippet-delete-confirm-{id}"), app);
+        window.render_frame(app);
         assert!(
             !view
                 .read(app)
@@ -148,6 +166,26 @@ fn snippets_add_edit_delete_and_validate_in_demo(cx: &mut TestAppContext) {
                 .iter()
                 .any(|snippet| snippet.id == id)
         );
+
+        // Dangerous commands need an explicit confirmation before running.
+        view.update(app, |shell, cx| {
+            let name = shell.snippet_name_input.clone().expect("name input");
+            let command = shell.snippet_command_input.clone().expect("command input");
+            name.update(cx, |state, cx| state.set_value("清理", window, cx));
+            command.update(cx, |state, cx| {
+                state.set_value("rm -rf /tmp/orbitdesk-demo", window, cx)
+            });
+        });
+        window.click("snippet-save", app);
+        window.render_frame(app);
+        let dangerous_id = view.read(app).snippets.last().expect("snippet").id;
+        window.click(format!("snippet-run-{dangerous_id}"), app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).snippet_confirm_run, Some(dangerous_id));
+        window.click(format!("snippet-run-confirm-{dangerous_id}"), app);
+        window.render_frame(app);
+        assert!(view.read(app).snippet_confirm_run.is_none());
+        assert!(view.read(app).model.activity.contains("预览模式"));
     });
 }
 
@@ -203,7 +241,8 @@ fn session_log_cleaning_strips_ansi_and_applies_overwrites() {
     let mut log = String::new();
     let mut truncated = false;
     let chunk = "汉".repeat(super::terminal::MAX_SESSION_LOG_BYTES);
-    super::terminal::push_bounded_session_log(&mut log, &chunk, &mut truncated);
+    let removed = super::terminal::push_bounded_session_log(&mut log, &chunk, &mut truncated);
+    assert!(removed > 0);
     assert!(truncated);
     assert!(log.len() <= super::terminal::MAX_SESSION_LOG_BYTES);
     assert!(log.chars().all(|character| character == '汉'));
@@ -213,6 +252,15 @@ fn session_log_cleaning_strips_ansi_and_applies_overwrites() {
     );
     assert_eq!(super::logs::sanitize_log_file_stem("主机 A/1"), "A-1");
     assert_eq!(super::logs::sanitize_log_file_stem("!!!"), "session");
+}
+
+#[test]
+fn dangerous_snippet_commands_are_detected() {
+    assert!(super::snippets::is_dangerous_command("rm -rf /tmp/demo"));
+    assert!(super::snippets::is_dangerous_command("sudo reboot"));
+    assert!(super::snippets::is_dangerous_command("mkfs.ext4 /dev/sdb"));
+    assert!(!super::snippets::is_dangerous_command("df -h"));
+    assert!(!super::snippets::is_dangerous_command("echo asphalt"));
 }
 
 #[gpui_kit::test]
@@ -226,6 +274,7 @@ fn session_logs_page_shows_preview_and_clears_live_tab_output(cx: &mut TestAppCo
         window.render_frame(app);
         assert_eq!(view.read(app).model.active_section, AppSection::Logs);
         assert!(window.try_find("session-log-scroll").is_some());
+        assert!(window.try_find("session-log-filter").is_some());
         assert!(window.try_find("session-log-copy").is_some());
 
         view.update(app, |shell, cx| {
@@ -251,9 +300,11 @@ fn session_logs_page_shows_preview_and_clears_live_tab_output(cx: &mut TestAppCo
                 grid_bounds: Default::default(),
                 selection: None,
                 search: None,
-                pending_command: None,
+                pending_commands: Vec::new(),
                 output_log: "hello log\nsecond line\n".to_owned(),
+                output_log_chars: "hello log\nsecond line\n".chars().count(),
                 output_log_truncated: false,
+                session_generation: 0,
             });
             cx.notify();
         });
@@ -263,7 +314,13 @@ fn session_logs_page_shows_preview_and_clears_live_tab_output(cx: &mut TestAppCo
 
         window.click("session-log-clear", app);
         window.render_frame(app);
+        assert_eq!(view.read(app).log_clear_confirm, Some(7));
+        assert!(window.try_find("session-log-clear-confirm").is_some());
+        window.click("session-log-clear-confirm", app);
+        window.render_frame(app);
         assert!(view.read(app).terminal_tabs[0].output_log.is_empty());
+        assert_eq!(view.read(app).terminal_tabs[0].output_log_chars, 0);
+        assert!(view.read(app).log_clear_confirm.is_none());
     });
 }
 
@@ -976,7 +1033,7 @@ fn port_forward_dialog_validates_and_surfaces_host_key_gate(cx: &mut TestAppCont
                 dialog.remote_port.clone(),
             )
         };
-        local_port.update(app, |state, cx| state.set_value("0", window, cx));
+        local_port.update(app, |state, cx| state.set_value("70000", window, cx));
         window.render_frame(app);
         window.click("forward-submit", app);
         window.render_frame(app);
@@ -1323,13 +1380,18 @@ fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut Tes
                 grid_bounds: Default::default(),
                 selection: None,
                 search: None,
-                pending_command: None,
+                pending_commands: Vec::new(),
                 output_log: String::new(),
+                output_log_chars: 0,
                 output_log_truncated: false,
+                session_generation: 0,
             });
             shell.active_terminal = Some(99);
             shell.model.select_section(AppSection::Terminal);
             cx.notify();
+        });
+        view.update(app, |shell, cx| {
+            shell.sync_terminal_sizes(window, cx);
         });
         window.render_frame(app);
     });

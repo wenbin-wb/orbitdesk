@@ -137,12 +137,12 @@ impl OrbitShell {
     }
 
     fn persist_system_auto_refresh(&self) {
-        if let Some(runtime) = self.open_runtime()
-            && let Ok(mut settings) = runtime.settings_blocking()
-        {
-            settings.auto_refresh = self.system_auto_refresh;
-            settings.auto_refresh_configured = true;
-            let _ = runtime.save_settings_blocking(settings);
+        if let Some(runtime) = self.open_runtime() {
+            let enabled = self.system_auto_refresh;
+            let _ = runtime.update_settings_blocking(move |settings| {
+                settings.auto_refresh = enabled;
+                settings.auto_refresh_configured = true;
+            });
         }
     }
 
@@ -510,9 +510,9 @@ impl OrbitShell {
             .unwrap_or_else(|| "—".to_owned());
         let disk_detail = match (inventory.disk_used, inventory.disk_total) {
             (Some(used), Some(total)) => format!(
-                "共 {} · 剩余 {}",
-                format_size(total),
-                format_size(total.saturating_sub(used))
+                "{} · 余 {}",
+                compact_size(total),
+                compact_size(total.saturating_sub(used))
             ),
             _ => "未采集到根分区信息".to_owned(),
         };
@@ -935,7 +935,7 @@ impl OrbitShell {
                                     "手动刷新 · 只读盘点"
                                 }
                             } else {
-                                "预览数据 · 只读盘点"
+                                "预览示例数据 · 只读盘点"
                             }),
                     ),
             );
@@ -1762,6 +1762,10 @@ pub(super) fn usage_percent(used: u64, total: u64) -> Option<f32> {
     } else {
         Some(((used as f64 / total as f64) * 100.).clamp(0., 100.) as f32)
     }
+}
+
+fn compact_size(bytes: u64) -> String {
+    format_size(bytes).replace(".0 ", " ")
 }
 
 pub(super) fn format_uptime(seconds: u64) -> String {
