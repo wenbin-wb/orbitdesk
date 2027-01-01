@@ -99,10 +99,10 @@ pub(super) fn status_color(status: NodeStatus) -> Hsla {
 
 pub(super) fn section_icon(section: AppSection) -> IconName {
     match section {
-        AppSection::Fleet => IconName::LayoutDashboard,
+        AppSection::Fleet => IconName::Server,
         AppSection::Terminal => IconName::SquareTerminal,
-        AppSection::Files => IconName::FolderOpen,
-        AppSection::System => IconName::MonitorCog,
+        AppSection::Files => IconName::Folder,
+        AppSection::System => IconName::Activity,
         AppSection::Ai => IconName::Sparkles,
     }
 }
@@ -120,118 +120,6 @@ pub(super) fn eyebrow(label: impl Into<SharedString>) -> AnyElement {
                 .child(label.into()),
         )
         .into_any_element()
-}
-
-pub(super) fn meta_chip(label: impl Into<SharedString>) -> AnyElement {
-    div()
-        .max_w(px(180.))
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis()
-        .px(px(7.))
-        .py(px(2.))
-        .rounded(px(6.))
-        .bg(theme::surface_raised())
-        .border_1()
-        .border_color(theme::hairline_soft())
-        .text_size(px(9.5))
-        .text_color(theme::text_muted())
-        .child(label.into())
-        .into_any_element()
-}
-
-pub(super) fn hairline() -> Div {
-    div()
-        .w_full()
-        .h(px(1.))
-        .flex_shrink_0()
-        .bg(theme::hairline_soft())
-}
-
-pub(super) fn vertical_separator() -> Div {
-    div()
-        .w(px(1.))
-        .h(px(11.))
-        .flex_shrink_0()
-        .bg(theme::hairline())
-}
-
-pub(super) fn status_badge(status: NodeStatus) -> AnyElement {
-    let color = status_color(status);
-    h_flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap(px(5.))
-        .px(px(7.))
-        .py(px(2.))
-        .rounded(px(999.))
-        .bg(color.opacity(0.10))
-        .border_1()
-        .border_color(color.opacity(0.20))
-        .child(div().size(px(5.)).rounded(px(999.)).bg(color))
-        .child(
-            div()
-                .text_size(px(9.5))
-                .font_medium()
-                .text_color(color)
-                .child(status.label()),
-        )
-        .into_any_element()
-}
-
-pub(super) fn detail_action(
-    id: &'static str,
-    icon: IconName,
-    label: &'static str,
-    enabled: bool,
-) -> Stateful<Div> {
-    let base = div()
-        .id(id)
-        .flex_1()
-        .min_w(px(0.))
-        .h(px(30.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .rounded(px(9.))
-        .border_1()
-        .border_color(if enabled {
-            theme::hairline()
-        } else {
-            theme::hairline_soft()
-        })
-        .bg(if enabled {
-            theme::surface_raised()
-        } else {
-            theme::surface_inset()
-        });
-    let base = if enabled {
-        base.cursor_pointer()
-            .hover(|style| style.bg(theme::surface_hover()))
-    } else {
-        base
-    };
-    base.child(theme::icon(
-        icon,
-        13.,
-        if enabled {
-            theme::text_body()
-        } else {
-            theme::text_faint()
-        },
-    ))
-    .child(
-        div()
-            .text_size(px(11.))
-            .font_medium()
-            .text_color(if enabled {
-                theme::text_body()
-            } else {
-                theme::text_faint()
-            })
-            .child(label),
-    )
 }
 
 pub(super) fn ambient_rings() -> AnyElement {

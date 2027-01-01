@@ -821,11 +821,27 @@ fn terminal_view_opens_live_session_gate_and_reconnect_state(cx: &mut TestAppCon
     });
 
     cx.update(|window, app| {
-        window.click(format!("sidebar-node-{second_id}"), app);
+        window.click("back-to-fleet", app);
+        window.render_frame(app);
+        window.click(format!("node-{second_id}"), app);
         window.render_frame(app);
         let shell = view.read(app);
         assert_eq!(shell.terminal_tabs.len(), 1);
         assert_eq!(shell.terminal_tabs[0].node_id, ids[0]);
+        window.click("nav-terminal", app);
+        window.render_frame(app);
+        let shell = view.read(app);
+        assert_eq!(shell.terminal_tabs.len(), 2);
+        assert_eq!(
+            shell.active_terminal,
+            shell
+                .terminal_tabs
+                .iter()
+                .find(|tab| tab.node_id == second_id)
+                .map(|tab| tab.id)
+        );
+        window.click("close-terminal-session", app);
+        window.render_frame(app);
         window.click("close-terminal-session", app);
         window.render_frame(app);
         let shell = view.read(app);

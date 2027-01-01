@@ -2057,227 +2057,151 @@ impl OrbitShell {
                 .as_ref()
                 .is_some_and(|node| node.id == viewer.node_id)
         });
-        let editing = editor.is_some() || hex_viewer.is_some();
 
-        let toolbar = h_flex()
-            .flex_shrink_0()
-            .h(px(34.))
-            .items_center()
-            .gap(px(6.))
-            .child(
-                Button::new("file-up")
-                    .ghost()
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(7.))
-                    .disabled(editing || browser.is_none_or(|browser| browser.parent.is_none()))
-                    .on_click(cx.listener(|this, _, _, cx| this.go_up_files(cx)))
-                    .child(theme::icon(IconName::ArrowUp, 13., theme::text_muted())),
-            )
-            .child(
-                Button::new("files-refresh")
-                    .ghost()
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(7.))
-                    .disabled(editing || browser.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_files(cx)))
-                    .child(theme::icon(IconName::RefreshCw, 13., theme::text_muted())),
-            )
-            .child(
-                Button::new("files-sort")
-                    .outline()
-                    .h(px(28.))
-                    .px(px(9.))
-                    .rounded(px(7.))
-                    .disabled(editing || browser.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_file_sort(cx)))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .font_medium()
-                            .text_color(theme::text_body())
-                            .child(format!(
-                                "排序 · {}",
-                                browser
-                                    .map(|browser| browser.sort.label())
-                                    .unwrap_or("名称")
-                            )),
-                    ),
-            )
-            .child(
-                Button::new("files-upload")
-                    .outline()
-                    .h(px(28.))
-                    .px(px(9.))
-                    .rounded(px(7.))
-                    .disabled(editing || browser.is_none_or(|browser| browser.loading))
-                    .on_click(cx.listener(|this, _, _, cx| this.pick_upload_file(cx)))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(theme::icon(IconName::Upload, 12., theme::text_body()))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_medium()
-                                    .text_color(theme::text_body())
-                                    .child("上传"),
-                            ),
-                    ),
-            )
-            .child(
-                Button::new("files-upload-folder")
-                    .outline()
-                    .h(px(28.))
-                    .px(px(9.))
-                    .rounded(px(7.))
-                    .disabled(editing || browser.is_none_or(|browser| browser.loading))
-                    .on_click(cx.listener(|this, _, _, cx| this.pick_upload_folder(cx)))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(theme::icon(IconName::FolderOpen, 12., theme::text_body()))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_medium()
-                                    .text_color(theme::text_body())
-                                    .child("上传文件夹"),
-                            ),
-                    ),
-            )
-            .child(
-                Button::new("files-new-folder")
-                    .outline()
-                    .h(px(28.))
-                    .px(px(9.))
-                    .rounded(px(7.))
-                    .disabled(
-                        editing
-                            || browser.is_none_or(|browser| {
-                                browser.loading || browser.file_action.is_some()
-                            }),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_new_folder_input(window, cx);
-                    }))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(theme::icon(IconName::FolderPlus, 12., theme::text_body()))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_medium()
-                                    .text_color(theme::text_body())
-                                    .child("新建文件夹"),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .h(px(28.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .bg(theme::surface())
-                    .child(
-                        div()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_size(px(11.))
-                            .text_color(theme::text_muted())
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(match browser {
-                                Some(browser) if !browser.path.is_empty() => browser.path.clone(),
-                                _ => "/".to_owned(),
-                            }),
-                    ),
-            )
-            .when_some(selected.clone(), |this, node| {
-                this.child(node_context_chip(&node))
-            })
-            .child(
-                Button::new("back-to-fleet")
-                    .outline()
-                    .h(px(28.))
-                    .px(px(9.))
-                    .rounded(px(7.))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.model.select_section(AppSection::Fleet);
-                        cx.notify();
-                    }))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(theme::icon(IconName::ArrowLeft, 12., theme::text_body()))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_medium()
-                                    .text_color(theme::text_body())
-                                    .child("返回主机"),
-                            ),
-                    ),
-            );
-
-        let body = match selected.as_ref() {
-            None => gate_panel(
+        let locked = match selected.as_ref() {
+            None => Some(gate_panel(
                 "未选择节点",
                 "请先在主机页选择一个节点后再浏览远程文件。",
                 IconName::FolderOpen,
-            ),
-            Some(node) => {
-                if !online {
-                    gate_panel(
-                        "节点离线 · 文件工作台已锁定",
-                        "当前节点处于离线状态，无法建立 SFTP 会话。返回主机页可切换节点。",
-                        IconName::Lock,
-                    )
-                } else if !runtime_open {
-                    files_preview_panel()
-                } else if let Some(editor) = editor {
-                    self.file_editor_body(editor, cx)
-                } else if let Some(viewer) = hex_viewer {
-                    self.hex_viewer_body(viewer, cx)
-                } else if let Some(browser) = browser {
-                    self.files_browser_body(browser, cx)
-                } else {
-                    self.files_ready_panel(node, cx)
-                }
-            }
+            )),
+            Some(_) if !online => Some(gate_panel(
+                "节点离线 · 文件工作台已锁定",
+                "当前节点处于离线状态，无法建立 SFTP 会话。返回主机页可切换节点。",
+                IconName::Lock,
+            )),
+            _ => None,
         };
 
-        v_flex()
+        let is_locked = locked.is_some();
+        let main = if let Some(panel) = locked {
+            panel
+        } else if !runtime_open {
+            v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .h_full()
+                .p(px(20.))
+                .gap(px(12.))
+                .overflow_hidden()
+                .child(notice_banner(
+                    theme::warning(),
+                    IconName::Info,
+                    "预览数据：连接真实工作区后，这里将通过 SFTP 加载远端目录，并支持上传、在线编辑文本文件与下载后用本机应用打开。",
+                ))
+                .child(self.files_workspace_hint(
+                    selected.as_ref(),
+                    browser.map(|browser| browser.path.as_str()),
+                ))
+                .into_any_element()
+        } else if let Some(editor) = editor {
+            self.file_editor_body(editor, cx)
+        } else if let Some(viewer) = hex_viewer {
+            self.hex_viewer_body(viewer, cx)
+        } else if let Some(browser) = browser {
+            self.files_workspace_hint(selected.as_ref(), Some(browser.path.as_str()))
+        } else if let Some(node) = selected.as_ref() {
+            self.files_ready_panel(node, cx)
+        } else {
+            gate_panel(
+                "未选择节点",
+                "请先在主机页选择一个节点后再浏览远程文件。",
+                IconName::FolderOpen,
+            )
+        };
+
+        let panel = if is_locked {
+            None
+        } else if !runtime_open {
+            Some(files_preview_panel())
+        } else {
+            browser.map(|browser| self.files_browser_body(browser, cx))
+        };
+        let has_panel = panel.is_some();
+
+        h_flex()
             .relative()
             .flex_1()
             .min_w(px(0.))
+            .min_h(px(0.))
             .h_full()
             .overflow_hidden()
             .bg(theme::canvas())
+            .when_some(panel, |this, panel| {
+                this.child(
+                    v_flex()
+                        .w(px(380.))
+                        .h_full()
+                        .flex_shrink_0()
+                        .min_h(px(0.))
+                        .overflow_hidden()
+                        .border_r_1()
+                        .border_color(theme::hairline_soft())
+                        .child(panel),
+                )
+            })
             .child(
                 v_flex()
-                    .relative()
                     .flex_1()
+                    .min_w(px(0.))
                     .min_h(px(0.))
-                    .px(px(16.))
-                    .pt(px(10.))
-                    .pb(px(12.))
-                    .gap(px(8.))
-                    .child(toolbar)
-                    .child(body),
+                    .h_full()
+                    .overflow_hidden()
+                    .when(!has_panel, |this| this.p(px(20.)))
+                    .child(main),
             )
+            .child(self.session_rail(cx))
+            .into_any_element()
+    }
+
+    pub(super) fn files_workspace_hint(
+        &self,
+        node: Option<&NodeSummary>,
+        browser_path: Option<&str>,
+    ) -> AnyElement {
+        let mono = "monospace";
+        v_flex()
+            .size_full()
+            .bg(theme::canvas())
+            .items_center()
+            .justify_center()
+            .gap(px(10.))
+            .child(icon_tile(IconName::FileText, theme::text_faint(), 46.))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .font_semibold()
+                    .text_color(theme::text_body())
+                    .child("选择一个文件进行编辑或预览"),
+            )
+            .child(
+                div()
+                    .max_w(px(430.))
+                    .text_center()
+                    .text_size(px(12.))
+                    .text_color(theme::text_faint())
+                    .child(format!(
+                        "{} · 点击左侧文本文件在线编辑，二进制文件可切换十六进制预览。",
+                        node.map(|node| node.name.as_str()).unwrap_or("远程主机")
+                    )),
+            )
+            .when_some(browser_path, |this, path| {
+                this.child(
+                    div()
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .bg(theme::surface())
+                        .font_family(mono)
+                        .text_size(px(11.))
+                        .text_color(theme::text_faint())
+                        .child(if path.is_empty() {
+                            "/".to_owned()
+                        } else {
+                            path.to_owned()
+                        }),
+                )
+            })
             .into_any_element()
     }
 
@@ -3120,9 +3044,8 @@ impl OrbitShell {
                     .child(theme::icon(icon, 12., tone))
                     .child(
                         div()
+                            .flex_1()
                             .min_w(px(0.))
-                            .flex_shrink_0()
-                            .max_w(px(320.))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -3132,7 +3055,8 @@ impl OrbitShell {
                     )
                     .child(
                         div()
-                            .flex_1()
+                            .flex_shrink_0()
+                            .max_w(px(110.))
                             .min_w(px(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -3395,72 +3319,18 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bookmarked = browser.bookmarks.iter().any(|path| path == &browser.path);
-        let mut row = h_flex()
-            .h(px(34.))
-            .flex_shrink_0()
-            .px(px(12.))
-            .gap(px(6.))
-            .items_center()
-            .border_b_1()
-            .border_color(theme::hairline_soft())
-            .bg(theme::sidebar())
-            .child(
-                Button::new("files-bookmark-toggle")
-                    .ghost()
-                    .h(px(24.))
-                    .px(px(7.))
-                    .rounded(px(5.))
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.toggle_current_directory_bookmark(cx)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_medium()
-                            .text_color(if bookmarked {
-                                theme::warning()
-                            } else {
-                                theme::text_muted()
-                            })
-                            .child(if bookmarked {
-                                "取消收藏"
-                            } else {
-                                "收藏当前目录"
-                            }),
-                    ),
-            );
-        if !browser.bookmarks.is_empty() {
-            row = row.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(9.5))
-                    .text_color(theme::text_faint())
-                    .child("收藏"),
-            );
-            for (index, path) in browser.bookmarks.iter().take(4).enumerate() {
-                let target = path.clone();
-                row = row.child(
-                    Button::new(format!("file-bookmark-{index}"))
-                        .ghost()
-                        .h(px(23.))
-                        .max_w(px(150.))
-                        .px(px(6.))
-                        .rounded(px(5.))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_bookmarked_directory(target.clone(), cx);
-                        }))
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(10.))
-                                .text_color(theme::text_body())
-                                .child(path.clone()),
-                        ),
-                );
-            }
-        }
+        let can_up = browser.parent.is_some();
+        let path = if browser.path.is_empty() {
+            "/".to_owned()
+        } else {
+            browser.path.clone()
+        };
+        let bookmarks = browser
+            .bookmarks
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>();
         let recent = browser
             .recent_directories
             .iter()
@@ -3468,39 +3338,140 @@ impl OrbitShell {
             .take(3)
             .cloned()
             .collect::<Vec<_>>();
-        if !recent.is_empty() {
-            row = row.child(
+        let has_chips = !bookmarks.is_empty() || !recent.is_empty();
+
+        let crumb = h_flex()
+            .h(px(36.))
+            .flex_shrink_0()
+            .px(px(8.))
+            .gap(px(2.))
+            .items_center()
+            .border_b_1()
+            .border_color(theme::hairline_soft())
+            .child(
+                files_icon_button("file-up", IconName::ArrowUp, can_up)
+                    .when(can_up, |this| {
+                        this.on_click(cx.listener(|this, _, _, cx| this.go_up_files(cx)))
+                    })
+                    .test_support(),
+            )
+            .child(
                 div()
-                    .flex_shrink_0()
-                    .text_size(px(9.5))
-                    .text_color(theme::text_faint())
-                    .child("最近"),
+                    .flex_1()
+                    .min_w(px(0.))
+                    .px(px(8.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(12.5))
+                    .text_color(theme::text_body())
+                    .child(path),
+            )
+            .child(
+                files_icon_button(
+                    "files-bookmark-toggle",
+                    if bookmarked {
+                        IconName::StarOff
+                    } else {
+                        IconName::Star
+                    },
+                    true,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_current_directory_bookmark(cx)))
+                .test_support(),
             );
-            for (index, path) in recent.into_iter().enumerate() {
-                let target = path.clone();
-                row = row.child(
-                    Button::new(format!("file-recent-{index}"))
-                        .ghost()
-                        .h(px(23.))
-                        .max_w(px(126.))
-                        .px(px(6.))
-                        .rounded(px(5.))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_bookmarked_directory(target.clone(), cx);
-                        }))
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(10.))
-                                .text_color(theme::text_faint())
-                                .child(path),
-                        ),
-                );
-            }
-        }
-        row.into_any_element()
+
+        v_flex()
+            .flex_shrink_0()
+            .child(crumb)
+            .when(has_chips, move |this| {
+                this.child(
+                    h_flex()
+                        .h(px(32.))
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .gap(px(4.))
+                        .items_center()
+                        .overflow_hidden()
+                        .border_b_1()
+                        .border_color(theme::hairline_soft())
+                        .when(!bookmarks.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme::text_faint())
+                                    .child("收藏"),
+                            )
+                            .children(
+                                bookmarks.into_iter().enumerate().map(|(index, path)| {
+                                    let target = path.clone();
+                                    div()
+                                        .id(format!("file-bookmark-{index}"))
+                                        .h(px(22.))
+                                        .max_w(px(96.))
+                                        .px(px(7.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(5.))
+                                        .bg(theme::surface())
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(theme::surface_raised()))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_bookmarked_directory(target.clone(), cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_size(px(10.5))
+                                                .text_color(theme::text_body())
+                                                .child(path),
+                                        )
+                                        .test_support()
+                                }),
+                            )
+                        })
+                        .when(!recent.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme::text_faint())
+                                    .child("最近"),
+                            )
+                            .children(
+                                recent.into_iter().enumerate().map(|(index, path)| {
+                                    let target = path.clone();
+                                    div()
+                                        .id(format!("file-recent-{index}"))
+                                        .h(px(22.))
+                                        .max_w(px(96.))
+                                        .px(px(7.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(5.))
+                                        .bg(theme::surface())
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(theme::surface_raised()))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_bookmarked_directory(target.clone(), cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_size(px(10.5))
+                                                .text_color(theme::text_faint())
+                                                .child(path),
+                                        )
+                                        .test_support()
+                                }),
+                            )
+                        }),
+                )
+            })
+            .into_any_element()
     }
 
     pub(super) fn files_browser_body(
@@ -3509,26 +3480,29 @@ impl OrbitShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if browser.loading && browser.entries.is_empty() {
-            return gate_panel(
-                "正在读取目录…",
-                "通过 SFTP 获取远端目录内容。",
-                IconName::FolderOpen,
-            );
+            return v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .child(icon_tile(IconName::FolderOpen, theme::text_faint(), 42.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(theme::text_muted())
+                        .child("正在读取目录…"),
+                )
+                .into_any_element();
         }
         if let Some(error) = &browser.error
             && browser.entries.is_empty()
         {
             return v_flex()
-                .flex_1()
-                .min_h(px(0.))
-                .w_full()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(theme::hairline())
-                .bg(theme::surface())
+                .size_full()
                 .items_center()
                 .justify_center()
                 .gap(px(10.))
+                .p(px(16.))
                 .child(icon_tile(IconName::CircleAlert, theme::danger(), 44.))
                 .child(
                     div()
@@ -3539,9 +3513,9 @@ impl OrbitShell {
                 )
                 .child(
                     div()
-                        .max_w(px(460.))
+                        .max_w(px(300.))
                         .text_center()
-                        .text_size(px(10.5))
+                        .text_size(px(11.5))
                         .text_color(theme::danger())
                         .child(error.clone()),
                 )
@@ -3579,58 +3553,82 @@ impl OrbitShell {
             "点击文本文件编辑 · 可复制/剪切后进入目标目录粘贴 · 其他文件下载打开".to_owned()
         };
         let mono = cx.theme().mono_font_family.clone();
+        let editing = self.file_editor.is_some() || self.hex_viewer.is_some();
+        let loading = browser.loading;
+        let blocked_action = editing || loading || browser.file_action.is_some();
+        let can_upload = !editing && !loading;
+        let sort_label = browser.sort.label();
+
         v_flex()
-            .flex_1()
+            .size_full()
             .min_h(px(0.))
-            .w_full()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(theme::hairline())
-            .bg(theme::surface())
+            .bg(theme::canvas())
             .overflow_hidden()
             .child(
                 h_flex()
-                    .h(px(28.))
+                    .h(px(40.))
                     .flex_shrink_0()
                     .px(px(12.))
-                    .gap(px(10.))
+                    .gap(px(2.))
                     .items_center()
                     .border_b_1()
                     .border_color(theme::hairline_soft())
                     .child(
                         div()
-                            .flex_1()
-                            .text_size(px(10.))
+                            .text_size(px(14.))
                             .font_semibold()
-                            .text_color(theme::text_faint())
-                            .child("名称"),
+                            .text_color(theme::text_strong())
+                            .child("文件"),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        files_icon_button("files-upload", IconName::Upload, can_upload)
+                            .when(can_upload, |this| {
+                                this.on_click(cx.listener(|this, _, _, cx| {
+                                    this.pick_upload_file(cx);
+                                }))
+                            })
+                            .test_support(),
+                    )
+                    .child(
+                        files_icon_button("files-upload-folder", IconName::FolderUp, can_upload)
+                            .when(can_upload, |this| {
+                                this.on_click(cx.listener(|this, _, _, cx| {
+                                    this.pick_upload_folder(cx);
+                                }))
+                            })
+                            .test_support(),
+                    )
+                    .child(
+                        files_icon_button(
+                            "files-new-folder",
+                            IconName::FolderPlus,
+                            !blocked_action,
+                        )
+                        .when(!blocked_action, |this| {
+                            this.on_click(cx.listener(|this, _, window, cx| {
+                                this.open_new_folder_input(window, cx);
+                            }))
+                        })
+                        .test_support(),
+                    )
+                    .child(
+                        files_icon_button(
+                            "files-sort",
+                            IconName::ArrowUpDown,
+                            !editing && !loading,
+                        )
+                        .when(!editing && !loading, |this| {
+                            this.on_click(cx.listener(|this, _, _, cx| this.cycle_file_sort(cx)))
+                        })
+                        .test_support(),
                     )
                     .child(
                         div()
-                            .w(px(48.))
-                            .text_center()
-                            .text_size(px(10.))
-                            .font_semibold()
+                            .px(px(4.))
+                            .text_size(px(10.5))
                             .text_color(theme::text_faint())
-                            .child("权限"),
-                    )
-                    .child(
-                        div()
-                            .w(px(80.))
-                            .text_right()
-                            .text_size(px(10.))
-                            .font_semibold()
-                            .text_color(theme::text_faint())
-                            .child("大小"),
-                    )
-                    .child(
-                        div()
-                            .w(px(92.))
-                            .text_right()
-                            .text_size(px(10.))
-                            .font_semibold()
-                            .text_color(theme::text_faint())
-                            .child("修改时间"),
+                            .child(sort_label.to_owned()),
                     ),
             )
             .child(self.file_navigation_bar(browser, cx))
@@ -3640,6 +3638,37 @@ impl OrbitShell {
             .when_some(browser.clipboard.as_ref(), |this, clipboard| {
                 this.child(self.file_clipboard_bar(clipboard, browser, cx))
             })
+            .child(
+                h_flex()
+                    .h(px(26.))
+                    .flex_shrink_0()
+                    .px(px(12.))
+                    .gap(px(8.))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(11.))
+                            .text_color(theme::text_faint())
+                            .child("名称"),
+                    )
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .text_right()
+                            .text_size(px(11.))
+                            .text_color(theme::text_faint())
+                            .child("大小"),
+                    )
+                    .child(
+                        div()
+                            .w(px(88.))
+                            .text_right()
+                            .text_size(px(11.))
+                            .text_color(theme::text_faint())
+                            .child("修改时间"),
+                    ),
+            )
             .child(
                 v_flex()
                     .id("file-list")
@@ -3675,14 +3704,20 @@ impl OrbitShell {
             })
             .child(
                 h_flex()
-                    .h(px(30.))
+                    .h(px(26.))
                     .flex_shrink_0()
                     .px(px(12.))
                     .gap(px(8.))
                     .items_center()
                     .border_t_1()
                     .border_color(theme::hairline_soft())
-                    .bg(theme::sidebar())
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .text_color(theme::text_faint())
+                            .child(format!("{} 项", browser.entries.len())),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -3690,20 +3725,14 @@ impl OrbitShell {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(10.))
+                            .text_right()
+                            .text_size(px(10.5))
                             .text_color(if browser.error.is_some() {
                                 theme::danger()
                             } else {
                                 theme::text_faint()
                             })
                             .child(status_text),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(10.))
-                            .text_color(theme::text_faint())
-                            .child(format!("{} 项", browser.entries.len())),
                     ),
             )
             .into_any_element()
@@ -3805,24 +3834,27 @@ impl OrbitShell {
         let color = if entry.is_dir {
             theme::warning()
         } else {
-            theme::text_muted()
+            file_kind_color(&entry.name)
         };
+        let group = format!("file-row-{}", entry.name);
         div()
             .id(format!("file-entry-{}", entry.name))
+            .group(group.clone())
+            .relative()
             .w_full()
-            .h(px(34.))
+            .h(px(32.))
             .flex_shrink_0()
             .px(px(12.))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(9.))
             .cursor_pointer()
             .hover(|style| style.bg(theme::surface_raised()))
             .on_click(cx.listener({
                 let entry = entry.clone();
                 move |this, _, window, cx| this.handle_file_entry(entry.clone(), window, cx)
             }))
-            .child(theme::icon(icon, 14., color))
+            .child(theme::icon(icon, 16., color))
             .child(
                 div()
                     .flex_1()
@@ -3830,7 +3862,7 @@ impl OrbitShell {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(px(12.))
+                    .text_size(px(12.5))
                     .text_color(if entry.is_dir {
                         theme::text_body()
                     } else {
@@ -3845,7 +3877,7 @@ impl OrbitShell {
                         .py(px(1.))
                         .rounded(px(4.))
                         .bg(theme::surface_raised())
-                        .text_size(px(9.))
+                        .text_size(px(9.5))
                         .text_color(theme::text_faint())
                         .child("link"),
                 )
@@ -3853,33 +3885,18 @@ impl OrbitShell {
             .when(is_busy, |this| {
                 this.child(
                     div()
-                        .text_size(px(10.))
-                        .text_color(theme::accent())
+                        .text_size(px(10.5))
+                        .text_color(theme::text_muted())
                         .child("下载中…"),
                 )
             })
             .child(
                 div()
-                    .w(px(48.))
-                    .flex_shrink_0()
-                    .text_center()
-                    .font_family(mono.clone())
-                    .text_size(px(10.))
-                    .text_color(theme::text_faint())
-                    .child(
-                        entry
-                            .permissions
-                            .map(|mode| format!("{:04o}", mode & 0o7777))
-                            .unwrap_or_else(|| "—".to_owned()),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(80.))
+                    .w(px(60.))
                     .flex_shrink_0()
                     .text_right()
                     .font_family(mono.clone())
-                    .text_size(px(10.5))
+                    .text_size(px(11.))
                     .text_color(theme::text_faint())
                     .child(if entry.is_dir {
                         "—".to_owned()
@@ -3889,124 +3906,136 @@ impl OrbitShell {
             )
             .child(
                 div()
-                    .w(px(92.))
+                    .w(px(88.))
                     .flex_shrink_0()
                     .text_right()
-                    .text_size(px(10.5))
+                    .text_size(px(11.))
                     .text_color(theme::text_faint())
                     .child(format_time_ms(entry.modified_ms)),
             )
-            .when(entry.is_dir, |this| {
-                this.child(
-                    Button::new(format!("file-download-dir-{}", entry.name))
-                        .ghost()
-                        .h(px(24.))
-                        .px(px(4.))
-                        .rounded(px(4.))
-                        .on_click(cx.listener({
-                            let entry = entry.clone();
-                            move |this, _, _, cx| {
-                                this.pick_download_directory(entry.clone(), cx);
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .child(
-                            div()
-                                .text_size(px(9.5))
-                                .text_color(theme::text_faint())
-                                .child("下载"),
-                        ),
-                )
-            })
             .child(
-                Button::new(format!("file-copy-{}", entry.name))
-                    .ghost()
+                h_flex()
+                    .absolute()
+                    .right(px(6.))
+                    .top(px(4.))
                     .h(px(24.))
-                    .px(px(4.))
-                    .rounded(px(4.))
-                    .on_click(cx.listener({
-                        let entry = entry.clone();
-                        move |this, _, _, cx| {
-                            this.copy_file_entry(entry.clone(), cx);
-                            cx.stop_propagation();
-                        }
-                    }))
+                    .items_center()
+                    .gap(px(1.))
+                    .px(px(3.))
+                    .rounded(px(6.))
+                    .bg(theme::surface_raised())
+                    .opacity(0.)
+                    .group_hover(group, |style| style.opacity(1.))
+                    .when(entry.is_dir, |this| {
+                        this.child(
+                            Button::new(format!("file-download-dir-{}", entry.name))
+                                .ghost()
+                                .h(px(22.))
+                                .px(px(5.))
+                                .rounded(px(4.))
+                                .on_click(cx.listener({
+                                    let entry = entry.clone();
+                                    move |this, _, _, cx| {
+                                        this.pick_download_directory(entry.clone(), cx);
+                                        cx.stop_propagation();
+                                    }
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(theme::text_body())
+                                        .child("下载"),
+                                ),
+                        )
+                    })
                     .child(
-                        div()
-                            .text_size(px(9.5))
-                            .text_color(theme::text_faint())
-                            .child("复制"),
-                    ),
-            )
-            .child(
-                Button::new(format!("file-cut-{}", entry.name))
-                    .ghost()
-                    .h(px(24.))
-                    .px(px(4.))
-                    .rounded(px(4.))
-                    .on_click(cx.listener({
-                        let entry = entry.clone();
-                        move |this, _, _, cx| {
-                            this.cut_file_entry(entry.clone(), cx);
-                            cx.stop_propagation();
-                        }
-                    }))
+                        Button::new(format!("file-copy-{}", entry.name))
+                            .ghost()
+                            .h(px(22.))
+                            .px(px(5.))
+                            .rounded(px(4.))
+                            .on_click(cx.listener({
+                                let entry = entry.clone();
+                                move |this, _, _, cx| {
+                                    this.copy_file_entry(entry.clone(), cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(theme::text_body())
+                                    .child("复制"),
+                            ),
+                    )
                     .child(
-                        div()
-                            .text_size(px(9.5))
-                            .text_color(theme::text_faint())
-                            .child("剪切"),
-                    ),
-            )
-            .child(
-                Button::new(format!("file-permissions-{}", entry.name))
-                    .ghost()
-                    .h(px(24.))
-                    .px(px(4.))
-                    .rounded(px(4.))
-                    .on_click(cx.listener({
-                        let entry = entry.clone();
-                        move |this, _, window, cx| {
-                            this.begin_permissions_entry(entry.clone(), window, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
+                        Button::new(format!("file-cut-{}", entry.name))
+                            .ghost()
+                            .h(px(22.))
+                            .px(px(5.))
+                            .rounded(px(4.))
+                            .on_click(cx.listener({
+                                let entry = entry.clone();
+                                move |this, _, _, cx| {
+                                    this.cut_file_entry(entry.clone(), cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(theme::text_body())
+                                    .child("剪切"),
+                            ),
+                    )
                     .child(
-                        div()
-                            .text_size(px(9.5))
-                            .text_color(theme::text_faint())
-                            .child("权限"),
+                        Button::new(format!("file-permissions-{}", entry.name))
+                            .ghost()
+                            .h(px(22.))
+                            .px(px(5.))
+                            .rounded(px(4.))
+                            .on_click(cx.listener({
+                                let entry = entry.clone();
+                                move |this, _, window, cx| {
+                                    this.begin_permissions_entry(entry.clone(), window, cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(theme::text_body())
+                                    .child("权限"),
+                            ),
+                    )
+                    .child(
+                        Button::new(format!("file-rename-{}", entry.name))
+                            .ghost()
+                            .size(px(22.))
+                            .rounded(px(4.))
+                            .on_click(cx.listener({
+                                let entry = entry.clone();
+                                move |this, _, window, cx| {
+                                    this.begin_rename_entry(entry.clone(), window, cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .child(theme::icon(IconName::Pencil, 12., theme::text_muted())),
+                    )
+                    .child(
+                        Button::new(format!("file-delete-{}", entry.name))
+                            .ghost()
+                            .size(px(22.))
+                            .rounded(px(4.))
+                            .on_click(cx.listener({
+                                let entry = entry.clone();
+                                move |this, _, _, cx| {
+                                    this.request_delete_entry(entry.clone(), cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .child(theme::icon(IconName::Trash, 12., theme::text_muted())),
                     ),
-            )
-            .child(
-                Button::new(format!("file-rename-{}", entry.name))
-                    .ghost()
-                    .h(px(24.))
-                    .px(px(4.))
-                    .rounded(px(4.))
-                    .on_click(cx.listener({
-                        let entry = entry.clone();
-                        move |this, _, window, cx| {
-                            this.begin_rename_entry(entry.clone(), window, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(theme::icon(IconName::Pencil, 11., theme::text_faint())),
-            )
-            .child(
-                Button::new(format!("file-delete-{}", entry.name))
-                    .ghost()
-                    .h(px(24.))
-                    .px(px(4.))
-                    .rounded(px(4.))
-                    .on_click(cx.listener({
-                        let entry = entry.clone();
-                        move |this, _, _, cx| {
-                            this.request_delete_entry(entry.clone(), cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(theme::icon(IconName::Trash, 11., theme::text_faint())),
             )
             .test_support()
             .into_any_element()
@@ -4023,10 +4052,10 @@ pub(super) fn files_preview_panel() -> AnyElement {
     ];
     let rows = PREVIEW.iter().map(|(name, is_dir, size, modified)| {
         h_flex()
-            .h(px(34.))
+            .h(px(32.))
             .w_full()
             .px(px(12.))
-            .gap(px(10.))
+            .gap(px(9.))
             .items_center()
             .child(theme::icon(
                 if *is_dir {
@@ -4034,17 +4063,21 @@ pub(super) fn files_preview_panel() -> AnyElement {
                 } else {
                     file_icon(name)
                 },
-                14.,
+                16.,
                 if *is_dir {
                     theme::warning()
                 } else {
-                    theme::text_muted()
+                    file_kind_color(name)
                 },
             ))
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(12.))
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(12.5))
                     .text_color(if *is_dir {
                         theme::text_body()
                     } else {
@@ -4054,9 +4087,10 @@ pub(super) fn files_preview_panel() -> AnyElement {
             )
             .child(
                 div()
-                    .w(px(80.))
+                    .w(px(60.))
                     .text_right()
-                    .text_size(px(10.5))
+                    .font_family("monospace")
+                    .text_size(px(11.))
                     .text_color(theme::text_faint())
                     .child(if *is_dir {
                         "—".to_owned()
@@ -4066,74 +4100,111 @@ pub(super) fn files_preview_panel() -> AnyElement {
             )
             .child(
                 div()
-                    .w(px(92.))
+                    .w(px(88.))
                     .text_right()
-                    .text_size(px(10.5))
+                    .text_size(px(11.))
                     .text_color(theme::text_faint())
                     .child(*modified),
             )
     });
     v_flex()
-        .flex_1()
+        .size_full()
         .min_h(px(0.))
-        .w_full()
-        .gap(px(8.))
-        .child(notice_banner(
-            theme::warning(),
-            IconName::Info,
-            "预览数据：连接真实工作区后，这里将通过 SFTP 加载远端目录，并支持上传、在线编辑文本文件与下载后用本机应用打开。",
-        ))
+        .bg(theme::canvas())
+        .overflow_hidden()
         .child(
-            v_flex()
-                .flex_1()
-                .min_h(px(0.))
-                .w_full()
-                .rounded(px(10.))
-                .border_1()
-                .border_color(theme::hairline())
-                .bg(theme::surface())
-                .overflow_hidden()
+            h_flex()
+                .h(px(40.))
+                .flex_shrink_0()
+                .px(px(12.))
+                .items_center()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(theme::hairline_soft())
                 .child(
-                    h_flex()
-                        .h(px(28.))
-                        .flex_shrink_0()
-                        .px(px(12.))
-                        .gap(px(10.))
-                        .items_center()
-                        .border_b_1()
-                        .border_color(theme::hairline_soft())
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(10.))
-                                .font_semibold()
-                                .text_color(theme::text_faint())
-                                .child("名称"),
-                        )
-                        .child(
-                            div()
-                                .w(px(80.))
-                                .text_right()
-                                .text_size(px(10.))
-                                .font_semibold()
-                                .text_color(theme::text_faint())
-                                .child("大小"),
-                        )
-                        .child(
-                            div()
-                                .w(px(92.))
-                                .text_right()
-                                .text_size(px(10.))
-                                .font_semibold()
-                                .text_color(theme::text_faint())
-                                .child("修改时间"),
-                        ),
+                    div()
+                        .text_size(px(14.))
+                        .font_semibold()
+                        .text_color(theme::text_strong())
+                        .child("文件"),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(theme::text_faint())
+                        .child("预览"),
+                ),
+        )
+        .child(
+            h_flex()
+                .h(px(36.))
+                .flex_shrink_0()
+                .px(px(12.))
+                .gap(px(8.))
+                .items_center()
+                .border_b_1()
+                .border_color(theme::hairline_soft())
+                .child(theme::icon(IconName::ArrowUp, 14., theme::text_faint()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(12.5))
+                        .text_color(theme::text_body())
+                        .child("/srv/app"),
+                )
+                .child(theme::icon(IconName::Star, 14., theme::text_faint())),
+        )
+        .child(
+            h_flex()
+                .h(px(26.))
+                .flex_shrink_0()
+                .px(px(12.))
+                .gap(px(8.))
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(11.))
+                        .text_color(theme::text_faint())
+                        .child("名称"),
                 )
                 .child(
-                    v_flex()
-                        .id("file-list")
-                        .children(rows)
-                        .test_support(),
+                    div()
+                        .w(px(60.))
+                        .text_right()
+                        .text_size(px(11.))
+                        .text_color(theme::text_faint())
+                        .child("大小"),
+                )
+                .child(
+                    div()
+                        .w(px(88.))
+                        .text_right()
+                        .text_size(px(11.))
+                        .text_color(theme::text_faint())
+                        .child("修改时间"),
+                ),
+        )
+        .child(v_flex().id("file-list").children(rows).test_support())
+        .child(div().flex_1())
+        .child(
+            h_flex()
+                .h(px(26.))
+                .flex_shrink_0()
+                .px(px(12.))
+                .items_center()
+                .border_t_1()
+                .border_color(theme::hairline_soft())
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme::text_faint())
+                        .child("5 项 · 预览"),
                 ),
         )
         .into_any_element()
@@ -4397,5 +4468,42 @@ pub(super) fn file_icon(name: &str) -> IconName {
         "rs" | "go" | "py" | "js" | "ts" | "json" | "toml" | "yaml" | "yml" | "sh" | "md"
         | "conf" | "sql" | "html" | "css" => IconName::FileCode,
         _ => IconName::FileText,
+    }
+}
+
+pub(super) fn file_kind_color(name: &str) -> Hsla {
+    let extension = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    match extension.as_str() {
+        "yaml" | "yml" | "toml" | "json" | "conf" | "ini" | "cfg" | "properties" => theme::blue(),
+        "sh" | "bash" | "zsh" | "py" | "js" | "ts" | "go" | "rs" | "sql" => theme::success(),
+        "zip" | "tar" | "gz" | "bz2" | "xz" | "7z" | "rar" => theme::warning(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" => theme::violet(),
+        "md" | "txt" | "log" | "csv" | "tsv" => theme::text_muted(),
+        _ => theme::text_faint(),
+    }
+}
+
+fn files_icon_button(id: &'static str, icon: IconName, enabled: bool) -> Stateful<Div> {
+    let base = div()
+        .id(id)
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .child(theme::icon(
+            icon,
+            15.,
+            if enabled {
+                theme::text_muted()
+            } else {
+                theme::text_faint().opacity(0.5)
+            },
+        ));
+    if enabled {
+        base.cursor_pointer()
+            .hover(|style| style.bg(theme::surface_raised()))
+    } else {
+        base
     }
 }

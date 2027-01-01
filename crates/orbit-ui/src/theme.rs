@@ -17,7 +17,7 @@ pub fn canvas() -> Hsla {
 }
 
 pub fn canvas_top() -> Hsla {
-    hex(0x131820FF)
+    hex(0x11151BFF)
 }
 
 pub fn sidebar() -> Hsla {
@@ -28,68 +28,76 @@ pub fn topbar() -> Hsla {
     hex(0x181C23FF)
 }
 
-pub fn surface() -> Hsla {
-    hex(0x1A1F27FF)
+pub fn shell() -> Hsla {
+    hex(0x181C23FF)
 }
 
-pub fn surface_raised() -> Hsla {
+pub fn surface() -> Hsla {
     hex(0x1F242DFF)
 }
 
+pub fn surface_raised() -> Hsla {
+    hex(0x252B35FF)
+}
+
 pub fn surface_hover() -> Hsla {
-    hex(0x262C36FF)
+    hex(0x3C4657FF)
 }
 
 pub fn surface_inset() -> Hsla {
-    hex(0x0E1218FF)
+    hex(0x0B0E13FF)
 }
 
 pub fn hairline() -> Hsla {
-    hex(0x2B323DFF)
+    hex(0x333C4AFF)
 }
 
 pub fn hairline_soft() -> Hsla {
-    hex(0x222831FF)
+    hex(0x262E3AFF)
 }
 
 pub fn hairline_strong() -> Hsla {
-    hex(0x3A4452FF)
+    hex(0x434E5FFF)
+}
+
+pub fn window_stroke() -> Hsla {
+    hex(0x434E5FFF)
 }
 
 pub fn text_strong() -> Hsla {
-    hex(0xECEFF5FF)
+    hex(0xE2E7EEFF)
 }
 
 pub fn text_body() -> Hsla {
-    hex(0xCFD6E1FF)
+    hex(0xD5DCE6FF)
 }
 
 pub fn text_muted() -> Hsla {
-    hex(0x9AA5B4FF)
+    hex(0x9EA8B6FF)
 }
 
 pub fn text_faint() -> Hsla {
-    hex(0x6E7887FF)
+    hex(0x717C8CFF)
 }
 
 pub fn accent() -> Hsla {
-    hex(0x5CD8E8FF)
+    hex(0xE2E7EEFF)
 }
 
 pub fn accent_bright() -> Hsla {
-    hex(0x8BEAF4FF)
+    hex(0xFFFFFFFF)
 }
 
 pub fn accent_ink() -> Hsla {
-    hex(0x0B1016FF)
+    hex(0x11151BFF)
 }
 
 pub fn primary() -> Hsla {
-    hex(0xE4E9F1FF)
+    hex(0xE2E7EEFF)
 }
 
 pub fn primary_hover() -> Hsla {
-    hex(0xF5F7FAFF)
+    hex(0xFFFFFFFF)
 }
 
 pub fn primary_active() -> Hsla {
@@ -113,15 +121,27 @@ pub fn danger() -> Hsla {
 }
 
 pub fn violet() -> Hsla {
-    hex(0xA896FFFF)
+    hex(0xB08CF0FF)
+}
+
+pub fn blue() -> Hsla {
+    hex(0x6EA0F0FF)
 }
 
 pub fn terminal_bg() -> Hsla {
     hex(0x0B0E13FF)
 }
 
-pub fn terminal_chrome() -> Hsla {
-    hex(0x181C23FF)
+pub fn tab_hover() -> Hsla {
+    hex(0x282F3AFF)
+}
+
+pub fn tab_active() -> Hsla {
+    hex(0x3B4657FF)
+}
+
+pub fn tab_close_hot() -> Hsla {
+    hex(0x475365FF)
 }
 
 pub fn group_color(index: usize) -> Hsla {
@@ -144,8 +164,8 @@ pub fn gradient(angle: f32, from: Hsla, to: Hsla) -> Background {
 pub fn install(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
-        theme.radius = px(10.);
-        theme.radius_lg = px(16.);
+        theme.radius = px(8.);
+        theme.radius_lg = px(12.);
 
         theme.background = canvas();
         theme.foreground = text_body();
@@ -155,30 +175,30 @@ pub fn install(cx: &mut App) {
         theme.popover = surface();
         theme.popover_foreground = text_strong();
         theme.overlay = hex(0x080B10CC);
-        theme.selection = accent().opacity(0.25);
-        theme.ring = accent();
+        theme.selection = tab_active();
+        theme.ring = text_faint();
 
         theme.primary = primary();
         theme.primary_hover = primary_hover();
         theme.primary_active = primary_active();
         theme.primary_foreground = primary_ink();
 
-        theme.secondary = surface_raised();
-        theme.secondary_hover = surface_hover();
-        theme.secondary_active = surface_inset();
+        theme.secondary = surface();
+        theme.secondary_hover = surface_raised();
+        theme.secondary_active = surface_hover();
         theme.secondary_foreground = text_strong();
 
-        theme.button = surface_raised();
-        theme.button_hover = surface_hover();
-        theme.button_active = surface_inset();
+        theme.button = surface();
+        theme.button_hover = surface_raised();
+        theme.button_active = surface_hover();
         theme.button_foreground = text_strong();
         theme.button_primary = primary();
         theme.button_primary_hover = primary_hover();
         theme.button_primary_active = primary_active();
         theme.button_primary_foreground = primary_ink();
-        theme.button_secondary = surface_raised();
-        theme.button_secondary_hover = surface_hover();
-        theme.button_secondary_active = surface_inset();
+        theme.button_secondary = surface();
+        theme.button_secondary_hover = surface_raised();
+        theme.button_secondary_active = surface_hover();
         theme.button_secondary_foreground = text_strong();
 
         theme.sidebar = sidebar();
@@ -191,22 +211,22 @@ pub fn install(cx: &mut App) {
         theme.status_bar = sidebar();
         theme.status_bar_border = hairline();
 
-        theme.input = surface_raised();
+        theme.input = surface();
         theme.colors.list = surface();
-        theme.list_hover = surface_hover();
+        theme.list_hover = surface_raised();
         theme.list_active = surface_hover();
-        theme.list_active_border = accent().opacity(0.35);
+        theme.list_active_border = window_stroke();
         theme.accent = surface_hover();
         theme.accent_foreground = text_strong();
 
         theme.success = success();
         theme.warning = warning();
         theme.danger = danger();
-        theme.info = accent();
+        theme.info = blue();
         theme.skeleton = surface_raised();
-        theme.scrollbar = surface_hover();
-        theme.scrollbar_thumb = hairline_strong();
-        theme.scrollbar_thumb_hover = accent().opacity(0.5);
+        theme.scrollbar = surface();
+        theme.scrollbar_thumb = hairline();
+        theme.scrollbar_thumb_hover = hairline_strong();
     });
 }
 

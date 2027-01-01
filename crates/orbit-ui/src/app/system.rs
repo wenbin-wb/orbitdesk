@@ -100,67 +100,8 @@ impl OrbitShell {
                 .as_ref()
                 .is_some_and(|node| node.id == state.node_id)
         });
-
-        let toolbar = h_flex()
-            .flex_shrink_0()
-            .h(px(34.))
-            .items_center()
-            .gap(px(8.))
-            .child(
-                Button::new("system-refresh")
-                    .ghost()
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(7.))
-                    .disabled(state.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_system(cx)))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(theme::icon(IconName::RefreshCw, 12., theme::text_muted()))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(theme::text_body())
-                                    .child("刷新"),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(theme::text_muted())
-                    .child("主机系统概览 · 只读盘点"),
-            )
-            .child(div().flex_1())
-            .when_some(selected.clone(), |this, node| {
-                this.child(node_context_chip(&node))
-            })
-            .child(
-                Button::new("back-to-fleet")
-                    .outline()
-                    .h(px(28.))
-                    .px(px(9.))
-                    .rounded(px(7.))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.model.select_section(AppSection::Fleet);
-                        cx.notify();
-                    }))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(theme::icon(IconName::ArrowLeft, 12., theme::text_body()))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_medium()
-                                    .text_color(theme::text_body())
-                                    .child("返回主机"),
-                            ),
-                    ),
-            );
+        let rich =
+            online && (!runtime_open || state.is_some_and(|state| state.inventory.is_some()));
 
         let body = match selected.as_ref() {
             None => gate_panel(
@@ -185,10 +126,11 @@ impl OrbitShell {
             }
         };
 
-        v_flex()
+        h_flex()
             .relative()
             .flex_1()
             .min_w(px(0.))
+            .min_h(px(0.))
             .h_full()
             .overflow_hidden()
             .bg(theme::canvas())
@@ -196,14 +138,13 @@ impl OrbitShell {
                 v_flex()
                     .relative()
                     .flex_1()
+                    .min_w(px(0.))
                     .min_h(px(0.))
-                    .px(px(16.))
-                    .pt(px(10.))
-                    .pb(px(12.))
-                    .gap(px(8.))
-                    .child(toolbar)
+                    .h_full()
+                    .when(!rich, |this| this.px(px(20.)).pt(px(16.)).pb(px(16.)))
                     .child(body),
             )
+            .child(self.session_rail(cx))
             .into_any_element()
     }
 
@@ -271,16 +212,19 @@ impl OrbitShell {
 
     pub(super) fn system_body(&self, state: &SystemState, cx: &mut Context<Self>) -> AnyElement {
         if let Some(inventory) = &state.inventory {
+            let error = state.error.clone();
             return v_flex()
                 .id("system-dashboard")
                 .flex_1()
                 .min_h(px(0.))
                 .w_full()
-                .gap(px(10.))
-                .overflow_y_scroll()
                 .test_support()
-                .when_some(state.error.clone(), |this, error| {
-                    this.child(notice_banner(theme::danger(), IconName::CircleAlert, error))
+                .when_some(error, |this, error| {
+                    this.child(div().px(px(14.)).pt(px(10.)).child(notice_banner(
+                        theme::danger(),
+                        IconName::CircleAlert,
+                        error,
+                    )))
                 })
                 .child(self.system_dashboard(inventory, &state.node_name, Some(&state.node_id), cx))
                 .into_any_element();
@@ -437,14 +381,7 @@ impl OrbitShell {
             .flex_1()
             .min_h(px(0.))
             .w_full()
-            .gap(px(10.))
-            .overflow_y_scroll()
             .test_support()
-            .child(notice_banner(
-                theme::warning(),
-                IconName::Info,
-                "预览数据：连接真实工作区后，这里会通过 SSH 只读命令采集当前主机的系统信息。",
-            ))
             .child(self.system_dashboard(&preview, "edge-gateway-01", None, cx))
             .into_any_element()
     }
@@ -473,7 +410,7 @@ impl OrbitShell {
                         format!("{one:.2}"),
                         Some("1 分钟负载".to_owned()),
                         cores.map(|cores| format!("{cores} 核")),
-                        format!("5 分钟 {five:.2} · 15 分钟 {fifteen:.2}"),
+                        format!("5m {five:.2} · 15m {fifteen:.2}"),
                         meter,
                     )
                 }
@@ -565,7 +502,7 @@ impl OrbitShell {
                                     .text_size(px(16.))
                                     .font_semibold()
                                     .text_color(theme::text_strong())
-                                    .child(hostname),
+                                    .child(hostname.clone()),
                             )
                             .child(
                                 h_flex()
@@ -603,7 +540,7 @@ impl OrbitShell {
                                 theme::text_muted(),
                             ))
                             .child(system_tag(IconName::Cpu, &arch, theme::text_muted()))
-                            .when_some(uptime, |this, uptime| {
+                            .when_some(uptime.clone(), |this, uptime| {
                                 this.child(system_tag(
                                     IconName::Clock,
                                     &format!("已运行 {uptime}"),
@@ -613,38 +550,64 @@ impl OrbitShell {
                     ),
             );
 
-        let metrics = h_flex()
+        let network_ips = inventory.ip_addresses.len();
+        let network_ports = inventory.listening_ports.len();
+        let metric_grid = v_flex()
             .w_full()
             .flex_shrink_0()
-            .items_stretch()
             .gap(px(10.))
-            .child(system_metric_card(
-                IconName::Cpu,
-                "处理器",
-                cpu_value,
-                cpu_suffix,
-                cpu_detail,
-                cpu_badge.map(|label| (label, theme::text_body())),
-                cpu_meter,
-            ))
-            .child(system_metric_card(
-                IconName::MemoryStick,
-                "内存",
-                memory_value,
-                memory_suffix,
-                memory_detail,
-                memory_pct.map(|pct| (format!("{pct:.0}%"), usage_tone(pct))),
-                memory_pct,
-            ))
-            .child(system_metric_card(
-                IconName::HardDrive,
-                "根分区",
-                disk_value,
-                disk_suffix,
-                disk_detail,
-                disk_pct.map(|pct| (format!("{pct:.0}%"), usage_tone(pct))),
-                disk_pct,
-            ));
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_stretch()
+                    .gap(px(10.))
+                    .child(system_metric_card(MetricCard {
+                        icon: IconName::Cpu,
+                        title: "CPU",
+                        value: cpu_value,
+                        suffix: cpu_suffix,
+                        detail: cpu_detail,
+                        badge: cpu_badge,
+                        meter: cpu_meter,
+                        tone: theme::blue(),
+                    }))
+                    .child(system_metric_card(MetricCard {
+                        icon: IconName::MemoryStick,
+                        title: "内存",
+                        value: memory_value,
+                        suffix: memory_suffix,
+                        detail: memory_detail,
+                        badge: memory_pct.map(|pct| format!("{pct:.0}%")),
+                        meter: memory_pct,
+                        tone: theme::success(),
+                    })),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_stretch()
+                    .gap(px(10.))
+                    .child(system_metric_card(MetricCard {
+                        icon: IconName::HardDrive,
+                        title: "系统盘",
+                        value: disk_value,
+                        suffix: disk_suffix,
+                        detail: disk_detail,
+                        badge: disk_pct.map(|pct| format!("{pct:.0}%")),
+                        meter: disk_pct,
+                        tone: theme::warning(),
+                    }))
+                    .child(system_metric_card(MetricCard {
+                        icon: IconName::Network,
+                        title: "网络",
+                        value: network_ips.to_string(),
+                        suffix: Some("个地址".to_owned()),
+                        detail: format!("{network_ports} 个监听端口"),
+                        badge: None,
+                        meter: None,
+                        tone: theme::violet(),
+                    })),
+            );
 
         let network_row = h_flex()
             .w_full()
@@ -801,19 +764,119 @@ impl OrbitShell {
                 .child("盘点通过只读命令完成；服务与容器启停重启必须二次确认，并在当前 SSH 用户权限下执行。"),
         );
 
-        v_flex()
-            .w_full()
+        let facts = system_facts_card(vec![
+            ("主机名", hostname),
+            ("系统", os),
+            ("内核", kernel),
+            ("架构", arch),
+            ("运行时间", uptime.unwrap_or_else(|| "—".to_owned())),
+            (
+                "负载",
+                inventory
+                    .load_average
+                    .map(|(one, five, fifteen)| format!("{one:.2} / {five:.2} / {fifteen:.2}"))
+                    .unwrap_or_else(|| "—".to_owned()),
+            ),
+            (
+                "时区",
+                inventory.timezone.clone().unwrap_or_else(|| "—".to_owned()),
+            ),
+        ]);
+
+        let monitor = v_flex()
+            .id("system-monitor")
+            .w(px(340.))
+            .h_full()
             .flex_shrink_0()
+            .overflow_y_scroll()
+            .px(px(14.))
+            .pt(px(10.))
+            .pb(px(14.))
             .gap(px(10.))
-            .child(identity)
-            .child(metrics)
-            .child(network_row)
-            .child(network_config_row)
-            .child(system_state_row)
-            .child(services_row)
-            .child(process_panel)
-            .child(log_panel)
-            .child(footer)
+            .border_l_1()
+            .border_color(theme::hairline_soft())
+            .bg(theme::canvas())
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(px(28.))
+                    .items_center()
+                    .gap(px(8.))
+                    .child(theme::icon(IconName::Activity, 15., theme::text_muted()))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_semibold()
+                            .text_color(theme::text_strong())
+                            .child("监控"),
+                    )
+                    .child(div().flex_1())
+                    .when(node_id.is_some(), |this| {
+                        this.child(
+                            Button::new("system-refresh")
+                                .ghost()
+                                .size(px(26.))
+                                .rounded(px(6.))
+                                .on_click(cx.listener(|this, _, _, cx| this.refresh_system(cx)))
+                                .child(theme::icon(IconName::RefreshCw, 13., theme::text_muted())),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme::text_faint())
+                            .child(if node_id.is_some() {
+                                "只读"
+                            } else {
+                                "预览"
+                            }),
+                    ),
+            )
+            .child(metric_grid)
+            .child(facts)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(7.))
+                    .pt(px(2.))
+                    .child(theme::icon(IconName::Clock, 11., theme::text_faint()))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme::text_faint())
+                            .child("自动刷新 · 只读盘点 · 刚刚同步"),
+                    ),
+            );
+
+        h_flex()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .h_full()
+            .overflow_hidden()
+            .child(
+                v_flex()
+                    .id("system-detail")
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .h_full()
+                    .overflow_y_scroll()
+                    .px(px(24.))
+                    .pt(px(16.))
+                    .pb(px(16.))
+                    .gap(px(10.))
+                    .child(identity)
+                    .child(network_row)
+                    .child(network_config_row)
+                    .child(system_state_row)
+                    .child(services_row)
+                    .child(process_panel)
+                    .child(log_panel)
+                    .child(footer),
+            )
+            .child(monitor)
             .into_any_element()
     }
 
@@ -1266,12 +1329,12 @@ fn system_panel(
     v_flex()
         .flex_1()
         .min_w(px(0.))
-        .gap(px(9.))
-        .px(px(14.))
-        .py(px(12.))
-        .rounded(px(12.))
+        .gap(px(8.))
+        .px(px(12.))
+        .py(px(10.))
+        .rounded(px(10.))
         .border_1()
-        .border_color(theme::hairline())
+        .border_color(theme::hairline_soft())
         .bg(theme::surface())
         .child(
             h_flex()
@@ -1280,7 +1343,7 @@ fn system_panel(
                 .child(theme::icon(icon, 13., icon_tone))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .font_medium()
                         .text_color(theme::text_muted())
                         .child(title),
@@ -1453,44 +1516,56 @@ pub(super) fn system_tag(icon: IconName, label: &str, icon_tone: Hsla) -> AnyEle
         .into_any_element()
 }
 
-pub(super) fn system_metric_card(
+pub(super) struct MetricCard {
     icon: IconName,
     title: &'static str,
     value: String,
     suffix: Option<String>,
     detail: String,
-    badge: Option<(String, Hsla)>,
+    badge: Option<String>,
     meter: Option<f32>,
-) -> AnyElement {
+    tone: Hsla,
+}
+
+pub(super) fn system_metric_card(card: MetricCard) -> AnyElement {
+    let MetricCard {
+        icon,
+        title,
+        value,
+        suffix,
+        detail,
+        badge,
+        meter,
+        tone,
+    } = card;
     v_flex()
         .flex_1()
         .min_w(px(0.))
-        .gap(px(9.))
-        .px(px(14.))
-        .py(px(12.))
-        .rounded(px(12.))
+        .gap(px(6.))
+        .px(px(12.))
+        .py(px(11.))
+        .rounded(px(10.))
         .border_1()
-        .border_color(theme::hairline())
+        .border_color(theme::hairline_soft())
         .bg(theme::surface())
         .child(
             h_flex()
                 .items_center()
-                .gap(px(7.))
-                .child(theme::icon(icon, 13., theme::text_muted()))
+                .gap(px(6.))
+                .child(theme::icon(icon, 13., tone))
                 .child(
                     div()
-                        .text_size(px(11.))
-                        .font_medium()
+                        .text_size(px(12.))
                         .text_color(theme::text_muted())
                         .child(title),
                 )
                 .child(div().flex_1())
-                .when_some(badge, |this, (label, tone)| {
+                .when_some(badge, |this, label| {
                     this.child(
                         div()
                             .text_size(px(10.5))
                             .font_medium()
-                            .text_color(tone)
+                            .text_color(theme::text_faint())
                             .child(label),
                     )
                 }),
@@ -1502,33 +1577,38 @@ pub(super) fn system_metric_card(
                 .min_w(px(0.))
                 .child(
                     div()
-                        .text_size(px(20.))
+                        .text_size(px(21.))
                         .font_semibold()
-                        .text_color(theme::text_strong())
+                        .text_color(tone)
                         .child(value),
                 )
                 .when_some(suffix, |this, suffix| {
                     this.child(
                         div()
                             .min_w(px(0.))
-                            .text_size(px(11.))
-                            .text_color(theme::text_muted())
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(10.5))
+                            .text_color(theme::text_faint())
                             .child(suffix),
                     )
                 }),
         )
         .child(
             div()
-                .text_size(px(10.5))
-                .text_color(theme::text_faint())
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(11.))
+                .text_color(theme::text_muted())
                 .child(detail),
         )
         .when_some(meter, |this, percent| {
-            let tone = usage_tone(percent);
             this.child(
                 div()
                     .w_full()
-                    .h(px(6.))
+                    .h(px(4.))
                     .rounded(px(999.))
                     .bg(theme::surface_inset())
                     .overflow_hidden()
@@ -1544,21 +1624,50 @@ pub(super) fn system_metric_card(
         .into_any_element()
 }
 
+fn system_facts_card(rows: Vec<(&'static str, String)>) -> AnyElement {
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .px(px(12.))
+        .py(px(4.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(theme::hairline_soft())
+        .bg(theme::surface())
+        .children(rows.into_iter().map(|(label, value)| {
+            h_flex()
+                .w_full()
+                .h(px(28.))
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.5))
+                        .text_color(theme::text_muted())
+                        .child(label),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .max_w(px(200.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(11.5))
+                        .text_color(theme::text_body())
+                        .child(value),
+                )
+        }))
+        .into_any_element()
+}
+
 pub(super) fn usage_percent(used: u64, total: u64) -> Option<f32> {
     if total == 0 {
         None
     } else {
         Some(((used as f64 / total as f64) * 100.).clamp(0., 100.) as f32)
-    }
-}
-
-pub(super) fn usage_tone(percent: f32) -> Hsla {
-    if percent >= 90. {
-        theme::danger()
-    } else if percent >= 75. {
-        theme::warning()
-    } else {
-        theme::accent()
     }
 }
 

@@ -712,25 +712,28 @@ impl OrbitShell {
             offline_terminal_gate()
         };
 
-        v_flex()
+        let multiple_tabs = self.terminal_tabs.len() > 1;
+        h_flex()
             .relative()
             .flex_1()
             .min_w_0()
+            .min_h_0()
             .h_full()
             .overflow_hidden()
-            .bg(theme::canvas())
+            .bg(theme::terminal_bg())
             .child(
                 v_flex()
                     .relative()
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
-                    .px(px(16.))
-                    .pt(px(10.))
-                    .pb(px(12.))
-                    .gap(px(8.))
-                    .child(self.terminal_tab_bar(online, cx))
+                    .h_full()
+                    .when(multiple_tabs, |this| {
+                        this.child(self.terminal_tab_bar(online, cx))
+                    })
                     .child(body),
             )
+            .child(self.session_rail(cx))
             .into_any_element()
     }
 
@@ -742,207 +745,105 @@ impl OrbitShell {
         let can_open = selected_online && self.is_runtime_open();
         let mut bar = h_flex()
             .flex_shrink_0()
-            .h(px(30.))
+            .h(px(34.))
+            .px(px(8.))
             .items_center()
-            .gap(px(4.));
-        if self.terminal_tabs.is_empty() {
+            .gap(px(4.))
+            .bg(theme::terminal_bg())
+            .border_b_1()
+            .border_color(theme::hairline_soft());
+        for tab in &self.terminal_tabs {
+            let active = self.active_terminal == Some(tab.id);
+            let status = match &tab.status {
+                TerminalStatus::Connecting => theme::warning(),
+                TerminalStatus::Connected => theme::success(),
+                TerminalStatus::Closed => theme::text_faint(),
+                TerminalStatus::Failed(_) => theme::danger(),
+            };
+            let tab_id = tab.id;
+            let node_id = tab.node_id.clone();
             bar = bar.child(
                 div()
-                    .px(px(8.))
+                    .id(format!("terminal-tab-{node_id}"))
                     .h(px(26.))
+                    .px(px(9.))
                     .flex()
                     .items_center()
-                    .gap(px(5.))
-                    .rounded(px(6.))
-                    .bg(theme::surface())
-                    .child(div().size(px(6.)).rounded(px(999.)).bg(theme::success()))
+                    .gap(px(7.))
+                    .rounded(px(7.))
+                    .bg(if active {
+                        theme::tab_active()
+                    } else {
+                        theme::transparent()
+                    })
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::tab_hover()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(tab) = this.terminal_tabs.iter().find(|tab| tab.id == tab_id) {
+                            let focus = tab.focus.clone();
+                            this.active_terminal = Some(tab_id);
+                            window.focus(&focus, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(div().size(px(6.)).rounded(px(999.)).bg(status))
                     .child(
                         div()
-                            .text_size(px(10.5))
-                            .text_color(theme::text_muted())
-                            .child(if self.is_runtime_open() {
-                                "尚无活动会话"
+                            .text_size(px(12.))
+                            .text_color(if active {
+                                theme::text_strong()
                             } else {
-                                "终端预览"
-                            }),
-                    ),
-            );
-        } else {
-            for tab in &self.terminal_tabs {
-                let active = self.active_terminal == Some(tab.id);
-                let status = match &tab.status {
-                    TerminalStatus::Connecting => theme::warning(),
-                    TerminalStatus::Connected => theme::success(),
-                    TerminalStatus::Closed => theme::text_faint(),
-                    TerminalStatus::Failed(_) => theme::danger(),
-                };
-                let tab_id = tab.id;
-                let node_id = tab.node_id.clone();
-                bar = bar.child(
-                    div()
-                        .id(format!("terminal-tab-{node_id}"))
-                        .h(px(28.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(7.))
-                        .border_1()
-                        .border_color(if active {
-                            theme::hairline()
-                        } else {
-                            theme::transparent()
-                        })
-                        .bg(if active {
-                            theme::surface_hover()
-                        } else {
-                            theme::transparent()
-                        })
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme::surface_raised()))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(tab) =
-                                this.terminal_tabs.iter().find(|tab| tab.id == tab_id)
-                            {
-                                let focus = tab.focus.clone();
-                                this.active_terminal = Some(tab_id);
-                                window.focus(&focus, cx);
-                            }
-                            cx.notify();
-                        }))
-                        .child(div().size(px(6.)).rounded(px(999.)).bg(status))
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .font_medium()
-                                .text_color(if active {
-                                    theme::text_strong()
-                                } else {
-                                    theme::text_muted()
-                                })
-                                .child(tab.node_name.clone()),
-                        )
-                        .child(
-                            div()
-                                .id(format!("terminal-tab-close-{node_id}"))
-                                .size(px(16.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(4.))
-                                .cursor_pointer()
-                                .hover(|style| style.bg(theme::surface_raised()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.close_terminal_tab(tab_id, cx);
-                                    cx.stop_propagation();
-                                }))
-                                .child(theme::icon(IconName::X, 10., theme::text_faint()))
-                                .test_support(),
-                        )
-                        .test_support(),
-                );
-            }
-            bar = bar.child(
-                div()
-                    .id("new-terminal-tab")
-                    .size(px(26.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme::surface_raised()))
-                    .when(can_open, |this| {
-                        this.on_click(cx.listener(|this, _, window, cx| {
-                            this.open_terminal_for_selected(window, cx);
-                        }))
-                    })
-                    .child(theme::icon(
-                        IconName::Plus,
-                        13.,
-                        if can_open {
-                            theme::text_muted()
-                        } else {
-                            theme::text_faint()
-                        },
-                    ))
+                                theme::text_muted()
+                            })
+                            .child(tab.node_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .id(format!("terminal-tab-close-{node_id}"))
+                            .size(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(5.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::tab_close_hot()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.close_terminal_tab(tab_id, cx);
+                                cx.stop_propagation();
+                            }))
+                            .child(theme::icon(IconName::X, 11., theme::text_muted()))
+                            .test_support(),
+                    )
                     .test_support(),
             );
         }
-        bar = bar.child(div().flex_1());
-        if self.is_runtime_open() {
-            bar = bar.child(
-                Button::new("open-port-forwards")
-                    .ghost()
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(7.))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_port_forward_dialog(window, cx);
+        bar.child(
+            div()
+                .id("new-terminal-tab")
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::tab_hover()))
+                .when(can_open, |this| {
+                    this.on_click(cx.listener(|this, _, window, cx| {
+                        this.open_terminal_for_selected(window, cx);
                     }))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(theme::icon(IconName::Network, 12., theme::text_muted()))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(theme::text_body())
-                                    .child("端口转发"),
-                            ),
-                    ),
-            );
-        }
-        if self.active_terminal.is_some() {
-            bar = bar.child(
-                Button::new("close-terminal-session")
-                    .ghost()
-                    .h(px(28.))
-                    .px(px(8.))
-                    .rounded(px(7.))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_terminal_session(cx);
-                    }))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(theme::icon(IconName::X, 12., theme::text_muted()))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(theme::text_body())
-                                    .child("关闭标签"),
-                            ),
-                    ),
-            );
-        }
-        bar = bar.child(
-            Button::new("back-to-fleet")
-                .outline()
-                .h(px(28.))
-                .px(px(9.))
-                .rounded(px(7.))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.model.select_section(AppSection::Fleet);
-                    cx.notify();
-                }))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .child(theme::icon(IconName::ArrowLeft, 12., theme::text_body()))
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .font_medium()
-                                .text_color(theme::text_body())
-                                .child("返回主机"),
-                        ),
-                ),
-        );
-        bar.into_any_element()
+                })
+                .child(theme::icon(
+                    IconName::Plus,
+                    14.,
+                    if can_open {
+                        theme::text_muted()
+                    } else {
+                        theme::text_faint()
+                    },
+                ))
+                .test_support(),
+        )
+        .into_any_element()
     }
 
     pub(super) fn terminal_ready_panel(
@@ -954,14 +855,11 @@ impl OrbitShell {
             .flex_1()
             .min_h_0()
             .w_full()
-            .rounded(px(14.))
-            .border_1()
-            .border_color(theme::hairline())
-            .bg(theme::gradient(160., theme::surface_raised(), theme::surface()))
+            .bg(theme::terminal_bg())
             .items_center()
             .justify_center()
-            .gap(px(10.))
-            .child(icon_tile(IconName::SquareTerminal, theme::accent(), 48.))
+            .gap(px(12.))
+            .child(icon_tile(IconName::SquareTerminal, theme::text_muted(), 48.))
             .child(
                 div()
                     .text_size(px(16.))
@@ -973,15 +871,15 @@ impl OrbitShell {
                 div()
                     .max_w(px(430.))
                     .text_center()
-                    .text_size(px(11.5))
+                    .text_size(px(12.5))
                     .text_color(theme::text_muted())
                     .child("将通过已固定的主机指纹建立 SSH PTY 会话。连接后点击终端即可输入，支持方向键、Tab、Ctrl 组合键与粘贴。"),
             )
             .child(
                 Button::new("start-terminal-session")
                     .primary()
-                    .h(px(34.))
-                    .px(px(14.))
+                    .h(px(36.))
+                    .px(px(16.))
                     .rounded(px(9.))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_terminal_for_selected(window, cx);
@@ -993,13 +891,13 @@ impl OrbitShell {
                             .child(theme::icon(
                                 IconName::SquareTerminal,
                                 14.,
-                                theme::accent_ink(),
+                                theme::primary_ink(),
                             ))
                             .child(
                                 div()
                                     .text_size(px(12.5))
                                     .font_semibold()
-                                    .text_color(theme::accent_ink())
+                                    .text_color(theme::primary_ink())
                                     .child("启动 SSH 会话"),
                             ),
                     ),
@@ -1239,92 +1137,93 @@ impl OrbitShell {
             .min_h_0()
             .w_full()
             .overflow_hidden()
-            .rounded(px(14.))
-            .border_1()
-            .border_color(theme::hairline())
             .bg(theme::terminal_bg())
             .child(
                 h_flex()
-                    .h(px(36.))
+                    .h(px(34.))
                     .flex_shrink_0()
-                    .px(px(12.))
+                    .px(px(14.))
                     .gap(px(10.))
                     .items_center()
-                    .bg(theme::terminal_chrome())
+                    .bg(theme::terminal_bg())
                     .border_b_1()
-                    .border_color(theme::hairline())
+                    .border_color(theme::hairline_soft())
+                    .child(div().size(px(6.)).rounded(px(999.)).bg(tab_dot))
                     .child(
-                        h_flex()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .size(px(9.))
-                                    .rounded(px(999.))
-                                    .bg(theme::danger().opacity(0.7)),
-                            )
-                            .child(
-                                div()
-                                    .size(px(9.))
-                                    .rounded(px(999.))
-                                    .bg(theme::warning().opacity(0.7)),
-                            )
-                            .child(
-                                div()
-                                    .size(px(9.))
-                                    .rounded(px(999.))
-                                    .bg(theme::success().opacity(0.7)),
-                            ),
+                        div()
+                            .text_size(px(12.5))
+                            .font_medium()
+                            .text_color(theme::text_body())
+                            .child(node_name.to_owned()),
                     )
-                    .child(div().w(px(1.)).h(px(14.)).bg(theme::hairline()))
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(div().size(px(6.)).rounded(px(999.)).bg(tab_dot))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_medium()
-                                    .text_color(theme::text_body())
-                                    .child(node_name.to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .px(px(5.))
-                                    .py(px(1.))
-                                    .rounded(px(4.))
-                                    .bg(theme::accent().opacity(0.12))
-                                    .text_size(px(9.))
-                                    .font_medium()
-                                    .text_color(theme::accent())
-                                    .child("SSH"),
-                            ),
+                        div()
+                            .font_family(mono.clone())
+                            .text_size(px(11.))
+                            .text_color(theme::text_faint())
+                            .child(endpoint.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .bg(theme::surface())
+                            .text_size(px(9.5))
+                            .font_medium()
+                            .text_color(theme::text_muted())
+                            .child("SSH"),
                     )
                     .child(div().flex_1())
                     .when_some(reconnect_tab, |this, tab_id| {
                         this.child(
-                            Button::new("terminal-search-open")
-                                .ghost()
+                            div()
+                                .id("terminal-search-open")
                                 .h(px(24.))
-                                .px(px(7.))
-                                .rounded(px(5.))
+                                .px(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme::surface_raised()))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.toggle_terminal_search(tab_id, window, cx);
                                 }))
+                                .child(theme::icon(IconName::Search, 13., theme::text_muted()))
                                 .child(
                                     div()
-                                        .text_size(px(10.))
-                                        .text_color(theme::text_body())
+                                        .text_size(px(11.5))
+                                        .text_color(theme::text_muted())
                                         .child("查找"),
-                                ),
+                                )
+                                .test_support(),
+                        )
+                    })
+                    .when(self.active_terminal.is_some(), |this| {
+                        this.child(
+                            div()
+                                .id("close-terminal-session")
+                                .size(px(24.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme::surface_raised()))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_terminal_session(cx);
+                                }))
+                                .child(theme::icon(IconName::X, 13., theme::text_muted()))
+                                .test_support(),
                         )
                     })
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(px(10.5))
                             .text_color(theme::text_faint())
                             .child(format!(
-                                "xterm-256color · {}×{}",
+                                "{}×{}",
                                 snapshot.size.cols, snapshot.size.rows
                             )),
                     ),
@@ -1460,14 +1359,14 @@ impl OrbitShell {
             )
             .child(
                 h_flex()
-                    .h(px(28.))
+                    .h(px(26.))
                     .flex_shrink_0()
-                    .px(px(12.))
+                    .px(px(14.))
                     .gap(px(12.))
                     .items_center()
-                    .bg(theme::sidebar())
+                    .bg(theme::terminal_bg())
                     .border_t_1()
-                    .border_color(theme::hairline())
+                    .border_color(theme::hairline_soft())
                     .child(
                         div()
                             .font_family(mono)
@@ -1559,9 +1458,8 @@ pub(super) fn demo_terminal_snapshot() -> TerminalSnapshot {
 
 pub(super) fn terminal_size_for_window(window: &Window) -> (u16, u16) {
     let bounds = window.bounds();
-    let available_width = f32::from(bounds.size.width) - 208.0 - 32.0 - 32.0;
-    let available_height =
-        f32::from(bounds.size.height) - 42.0 - 28.0 - 32.0 - 30.0 - 10.0 - 36.0 - 28.0 - 32.0;
+    let available_width = f32::from(bounds.size.width) - 196.0 - 8.0 - 44.0 - 32.0;
+    let available_height = f32::from(bounds.size.height) - 40.0 - 8.0 - 34.0 - 26.0 - 32.0;
     let cols = ((available_width / 7.6).floor() as i64).clamp(60, 200) as u16;
     let rows = ((available_height / TERMINAL_ROW_HEIGHT).floor() as i64).clamp(8, 60) as u16;
     (cols, rows)

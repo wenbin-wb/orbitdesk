@@ -5,129 +5,170 @@ use super::*;
 impl OrbitShell {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
-            .w(px(208.))
+            .w(px(196.))
             .h_full()
             .flex_shrink_0()
-            .bg(theme::sidebar())
-            .border_r_1()
-            .border_color(theme::hairline())
+            .bg(theme::shell())
             .child(
-                v_flex()
-                    .px(px(14.))
+                h_flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(20.))
                     .pt(px(14.))
-                    .pb(px(10.))
-                    .gap(px(12.))
+                    .pb(px(20.))
+                    .child(theme::brand_tile(28.))
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(9.))
-                            .child(theme::brand_tile(26.))
-                            .child(
-                                v_flex()
-                                    .gap(px(1.))
-                                    .child(
-                                        div()
-                                            .text_size(px(15.))
-                                            .font_semibold()
-                                            .text_color(theme::text_strong())
-                                            .child("OrbitDesk"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(9.5))
-                                            .text_color(theme::text_faint())
-                                            .child("星轨工作台"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        v_flex().gap(px(2.)).children(
-                            AppSection::ALL
-                                .into_iter()
-                                .map(|section| self.nav_item(section, cx)),
-                        ),
+                        div()
+                            .text_size(px(20.))
+                            .font_semibold()
+                            .text_color(theme::text_strong())
+                            .child("OrbitDesk"),
                     ),
             )
-            .child(div().mx(px(12.)).h(px(1.)).bg(theme::hairline_soft()))
             .child(
                 v_flex()
                     .flex_1()
                     .min_h_0()
-                    .pt(px(10.))
+                    .px(px(12.))
                     .gap(px(2.))
-                    .child(
-                        h_flex()
-                            .px(px(18.))
-                            .pb(px(4.))
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .font_semibold()
-                                    .text_color(theme::text_faint())
-                                    .child("节点"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .text_color(theme::text_faint())
-                                    .child(format!("{} 在线", self.model.online_count())),
-                            ),
+                    .children(
+                        AppSection::ALL
+                            .into_iter()
+                            .map(|section| self.nav_item(section, cx)),
                     )
                     .child(
-                        v_flex()
-                            .id("sidebar-nodes")
-                            .flex_1()
-                            .min_h_0()
+                        div()
+                            .mx(px(4.))
+                            .my(px(8.))
+                            .h(px(1.))
+                            .bg(theme::hairline_soft()),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-forwards")
+                            .w_full()
+                            .h(px(36.))
+                            .flex_shrink_0()
                             .px(px(8.))
-                            .gap(px(1.))
-                            .overflow_y_scroll()
-                            .children(
-                                self.model
-                                    .nodes
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(index, node)| self.sidebar_node(index, node, cx)),
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::surface_raised()))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_port_forward_dialog(window, cx);
+                            }))
+                            .child(theme::icon(
+                                IconName::ArrowLeftRight,
+                                16.,
+                                theme::text_muted(),
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme::text_muted())
+                                    .child("端口转发"),
                             )
-                            .when(self.model.nodes.is_empty(), |this| {
-                                this.child(
-                                    div()
-                                        .px(px(12.))
-                                        .py(px(10.))
-                                        .text_size(px(10.5))
-                                        .text_color(theme::text_faint())
-                                        .child("尚无节点接入当前工作区"),
-                                )
-                            }),
+                            .test_support(),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-backup")
+                            .w_full()
+                            .h(px(36.))
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::surface_raised()))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_backup_export(window, cx);
+                            }))
+                            .child(theme::icon(IconName::Archive, 16., theme::text_muted()))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme::text_muted())
+                                    .child("备份与恢复"),
+                            )
+                            .test_support(),
                     ),
             )
-            .child(self.sidebar_footer())
+            .child(
+                v_flex()
+                    .px(px(12.))
+                    .pb(px(12.))
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .id("sidebar-command-palette")
+                            .w_full()
+                            .h(px(36.))
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::surface_raised()))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_command_palette(window, cx);
+                            }))
+                            .child(theme::icon(IconName::Search, 16., theme::text_muted()))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme::text_muted())
+                                    .child("命令面板"),
+                            )
+                            .test_support(),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-refresh")
+                            .w_full()
+                            .h(px(36.))
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::surface_raised()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.refresh_model(cx);
+                            }))
+                            .child(theme::icon(IconName::RefreshCw, 16., theme::text_muted()))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme::text_muted())
+                                    .child("刷新工作区"),
+                            )
+                            .test_support(),
+                    ),
+            )
             .into_any_element()
     }
 
     pub(super) fn nav_item(&self, section: AppSection, cx: &mut Context<Self>) -> AnyElement {
         let active = self.model.active_section == section;
-        let label_color = if active {
-            theme::text_strong()
-        } else {
-            theme::text_body()
-        };
-        let icon_color = if active {
-            theme::accent()
-        } else {
-            theme::text_muted()
-        };
         div()
             .id(format!("nav-{}", section.id()))
             .w_full()
-            .h(px(32.))
+            .h(px(36.))
             .flex_shrink_0()
-            .px(px(9.))
+            .px(px(8.))
             .flex()
             .items_center()
-            .gap(px(9.))
-            .rounded(px(7.))
+            .gap(px(12.))
+            .rounded(px(8.))
             .bg(if active {
                 theme::surface_hover()
             } else {
@@ -138,280 +179,226 @@ impl OrbitShell {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.enter_section(section, window, cx);
             }))
-            .child(theme::icon(section_icon(section), 15., icon_color))
+            .child(theme::icon(
+                section_icon(section),
+                16.,
+                if active {
+                    theme::text_strong()
+                } else {
+                    theme::text_muted()
+                },
+            ))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.5))
-                    .font_medium()
-                    .text_color(label_color)
-                    .child(section.label()),
+                    .text_size(px(13.))
+                    .text_color(if active {
+                        theme::text_strong()
+                    } else {
+                        theme::text_muted()
+                    })
+                    .child(nav_label(section)),
             )
-            .when(section == AppSection::Fleet, |this| {
-                this.child(
-                    div()
-                        .min_w(px(18.))
-                        .h(px(18.))
-                        .px(px(5.))
-                        .rounded(px(5.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if active {
-                            theme::sidebar().opacity(0.75)
-                        } else {
-                            theme::surface()
-                        })
-                        .text_size(px(9.5))
-                        .font_medium()
-                        .text_color(if active {
-                            theme::text_strong()
-                        } else {
-                            theme::text_muted()
-                        })
-                        .child(self.model.nodes.len().to_string()),
-                )
-            })
             .test_support()
             .into_any_element()
     }
 
-    pub(super) fn sidebar_node(
-        &self,
-        index: usize,
-        node: &NodeSummary,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let selected = self.model.selected_node == Some(index);
-        let color = status_color(node.status);
-        let latency = node
-            .latency_ms
-            .map(|value| format!("{value} ms"))
-            .unwrap_or_default();
-        div()
-            .id(format!("sidebar-node-{}", node.id))
-            .w_full()
-            .h(px(30.))
+    pub(super) fn session_rail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut rail = v_flex()
+            .w(px(44.))
+            .h_full()
             .flex_shrink_0()
-            .px(px(8.))
-            .flex()
             .items_center()
-            .gap(px(7.))
-            .rounded(px(6.))
-            .bg(if selected {
-                theme::surface_hover()
-            } else {
-                theme::transparent()
-            })
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::surface_raised()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select_node(index, cx);
-            }))
-            .child(
+            .pt(px(10.))
+            .pb(px(10.))
+            .gap(px(2.))
+            .bg(theme::canvas())
+            .border_l_1()
+            .border_color(theme::hairline_soft());
+        for (section, icon, id) in [
+            (AppSection::Files, IconName::Folder, "rail-files"),
+            (
+                AppSection::Terminal,
+                IconName::SquareTerminal,
+                "rail-terminal",
+            ),
+            (AppSection::System, IconName::Activity, "rail-system"),
+            (AppSection::Ai, IconName::Sparkles, "rail-ai"),
+        ] {
+            let active = self.model.active_section == section;
+            rail = rail.child(
                 div()
-                    .size(px(10.))
-                    .flex_shrink_0()
-                    .rounded(px(999.))
+                    .id(id)
+                    .size(px(32.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(color.opacity(0.16))
-                    .child(div().size(px(5.)).rounded(px(999.)).bg(color)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(11.5))
-                    .text_color(if selected {
-                        theme::text_strong()
-                    } else {
-                        theme::text_body()
-                    })
-                    .child(node.name.clone()),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(9.))
-                    .text_color(theme::text_faint())
-                    .child(latency),
-            )
-            .test_support()
-            .into_any_element()
-    }
-
-    pub(super) fn sidebar_footer(&self) -> AnyElement {
-        let unlocked = matches!(
-            self.binding,
-            RuntimeBinding::Demo | RuntimeBinding::Open { .. }
-        );
-        let (status_text, dot_color) = match &self.binding {
-            RuntimeBinding::Demo | RuntimeBinding::Open { .. } => ("本地工作区", theme::success()),
-            RuntimeBinding::Locked { .. } => ("工作区已锁定", theme::warning()),
-            RuntimeBinding::Failed { .. } => ("工作区异常", theme::danger()),
-        };
-        v_flex()
-            .p(px(12.))
-            .gap(px(5.))
-            .border_t_1()
-            .border_color(theme::hairline_soft())
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(7.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .when(active, |this| this.bg(theme::surface_hover()))
+                    .hover(|style| style.bg(theme::surface_raised()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.enter_section(section, window, cx);
+                    }))
                     .child(theme::icon(
-                        if unlocked {
-                            IconName::ShieldCheck
+                        icon,
+                        17.,
+                        if active {
+                            theme::text_strong()
                         } else {
-                            IconName::Shield
+                            theme::text_muted()
                         },
-                        14.,
-                        dot_color,
                     ))
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .font_medium()
-                            .text_color(theme::text_body())
-                            .child(status_text),
-                    )
-                    .child(div().flex_1())
-                    .child(theme::icon(IconName::Lock, 12., theme::text_faint())),
-            )
+                    .test_support(),
+            );
+        }
+        rail.child(div().flex_1())
             .child(
                 div()
-                    .text_size(px(9.5))
-                    .text_color(theme::text_faint())
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(self.workspace_hint()),
+                    .id("back-to-fleet")
+                    .size(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::surface_raised()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.model.select_section(AppSection::Fleet);
+                        cx.notify();
+                    }))
+                    .child(theme::icon(IconName::ArrowLeft, 17., theme::text_muted()))
+                    .test_support(),
             )
             .into_any_element()
     }
 
     pub(super) fn top_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let section = self.model.active_section;
+        let session_open = section != AppSection::Fleet;
+        let selected = self.model.selected();
+        let tab_title = match section {
+            AppSection::Fleet => nav_label(section).to_owned(),
+            _ => selected
+                .map(|node| node.name.clone())
+                .unwrap_or_else(|| nav_label(section).to_owned()),
+        };
+        let tab_dot = selected
+            .map(|node| status_color(node.status))
+            .unwrap_or(theme::text_faint());
+
+        let icon_button = |id: &'static str, icon: IconName| {
+            div()
+                .id(id)
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::tab_hover()))
+                .child(theme::icon(icon, 16., theme::text_muted()))
+                .test_support()
+        };
+
         TitleBar::new()
-            .h(px(42.))
-            .border_color(theme::hairline())
-            .bg(theme::topbar())
+            .h(px(40.))
+            .border_color(theme::shell())
+            .bg(theme::shell())
             .child(
                 h_flex()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .pr(px(12.))
+                    .pr(px(10.))
                     .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(theme::text_faint())
-                            .child("工作台"),
-                    )
-                    .child(theme::icon(
-                        IconName::ChevronRight,
-                        11.,
-                        theme::text_faint(),
+                    .gap(px(6.))
+                    .child(icon_button("toggle-sidebar", IconName::PanelLeft).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.sidebar_collapsed = !this.sidebar_collapsed;
+                            cx.notify();
+                        }),
                     ))
+                    .when(session_open, |this| {
+                        this.child(
+                            h_flex()
+                                .h(px(28.))
+                                .pl(px(9.))
+                                .pr(px(5.))
+                                .gap(px(8.))
+                                .items_center()
+                                .rounded(px(8.))
+                                .bg(theme::tab_active())
+                                .child(theme::icon(section_icon(section), 14., theme::text_body()))
+                                .child(
+                                    div()
+                                        .max_w(px(180.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(px(12.))
+                                        .font_medium()
+                                        .text_color(theme::text_strong())
+                                        .child(tab_title),
+                                )
+                                .child(div().size(px(6.)).rounded(px(999.)).bg(tab_dot))
+                                .child(
+                                    div()
+                                        .id("close-session-tab")
+                                        .size(px(20.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(5.))
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(theme::tab_close_hot()))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.model.select_section(AppSection::Fleet);
+                                            cx.notify();
+                                        }))
+                                        .child(theme::icon(IconName::X, 12., theme::text_muted()))
+                                        .test_support(),
+                                ),
+                        )
+                    })
                     .child(
-                        div()
-                            .text_size(px(11.5))
-                            .font_medium()
-                            .text_color(theme::text_body())
-                            .child(section.label()),
+                        icon_button("topbar-new-node", IconName::Plus).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.open_create_node(window, cx);
+                            },
+                        )),
                     )
                     .child(div().flex_1())
                     .child(
-                        Button::new("open-command-palette")
-                            .ghost()
-                            .h(px(28.))
-                            .px(px(8.))
-                            .rounded(px(7.))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                        icon_button("open-command-palette", IconName::Search).on_click(
+                            cx.listener(|this, _, window, cx| {
                                 this.open_command_palette(window, cx);
-                            }))
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .child(theme::icon(IconName::Search, 12., theme::text_muted()))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(theme::text_body())
-                                            .child("命令"),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(4.))
-                                            .py(px(1.))
-                                            .rounded(px(4.))
-                                            .bg(theme::surface_raised())
-                                            .text_size(px(9.))
-                                            .text_color(theme::text_faint())
-                                            .child(if cfg!(target_os = "macos") {
-                                                "⌘K"
-                                            } else {
-                                                "Ctrl K"
-                                            }),
-                                    ),
-                            ),
+                            }),
+                        ),
                     )
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .px(px(9.))
-                            .py(px(4.))
-                            .rounded(px(6.))
-                            .bg(theme::surface())
-                            .child(div().size(px(6.)).rounded(px(999.)).bg(theme::success()))
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(theme::text_muted())
-                                    .child(self.workspace_title()),
-                            ),
+                        icon_button("topbar-forwards", IconName::ArrowLeftRight).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.open_port_forward_dialog(window, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        icon_button("topbar-backup", IconName::Archive).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.open_backup_export(window, cx);
+                            },
+                        )),
                     )
                     .when(
                         !matches!(self.binding, RuntimeBinding::Failed { .. }),
                         |this| {
                             this.child(
-                                Button::new(if self.is_runtime_open() {
-                                    "refresh-workspace"
-                                } else {
-                                    "reset-demo"
-                                })
-                                .ghost()
-                                .h(px(28.))
-                                .px(px(8.))
-                                .rounded(px(7.))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.refresh_model(cx);
-                                }))
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap(px(5.))
-                                        .child(theme::icon(
-                                            IconName::RefreshCw,
-                                            12.,
-                                            theme::text_muted(),
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_size(px(11.))
-                                                .text_color(theme::text_body())
-                                                .child("刷新"),
-                                        ),
+                                icon_button("refresh-workspace", IconName::RefreshCw).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.refresh_model(cx);
+                                    }),
                                 ),
                             )
                         },
@@ -591,76 +578,6 @@ impl OrbitShell {
                             ),
                     )
                     .child(module_note(section)),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let selected = self.model.selected();
-        let (dot, status_text) = match selected {
-            Some(node) => (
-                status_color(node.status),
-                format!("{} · {}", node.name, node.status.label()),
-            ),
-            None => (theme::text_faint(), "未选择节点".to_owned()),
-        };
-        let workspace_state = match &self.binding {
-            RuntimeBinding::Demo => "本地工作区 · 预览",
-            RuntimeBinding::Open { .. } => "本地工作区已解锁",
-            _ => "本地工作区",
-        };
-        let _ = cx;
-        h_flex()
-            .h(px(28.))
-            .flex_shrink_0()
-            .px(px(14.))
-            .gap(px(12.))
-            .items_center()
-            .bg(theme::sidebar())
-            .border_t_1()
-            .border_color(theme::hairline())
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().size(px(5.)).rounded(px(999.)).bg(theme::success()))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(theme::text_muted())
-                            .child(workspace_state),
-                    ),
-            )
-            .child(vertical_separator())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(10.))
-                    .text_color(theme::text_faint())
-                    .child(self.model.activity.clone()),
-            )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(div().size(px(6.)).rounded(px(999.)).bg(dot))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(theme::text_muted())
-                            .child(status_text),
-                    ),
-            )
-            .child(vertical_separator())
-            .child(
-                div()
-                    .text_size(px(10.))
-                    .text_color(theme::text_faint())
-                    .child("Native Rust · GPUI"),
             )
             .into_any_element()
     }
@@ -888,6 +805,16 @@ impl OrbitShell {
                     ),
             )
             .into_any_element()
+    }
+}
+
+pub(super) fn nav_label(section: AppSection) -> &'static str {
+    match section {
+        AppSection::Fleet => "主机",
+        AppSection::Terminal => "终端",
+        AppSection::Files => "文件",
+        AppSection::System => "监控",
+        AppSection::Ai => "AI 助手",
     }
 }
 

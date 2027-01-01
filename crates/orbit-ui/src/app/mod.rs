@@ -91,6 +91,7 @@ pub struct OrbitShell {
     system_state: Option<SystemState>,
     command_palette: Option<CommandPalette>,
     shell_focus: Option<FocusHandle>,
+    sidebar_collapsed: bool,
 }
 
 struct CommandPalette {
@@ -436,6 +437,7 @@ impl OrbitShell {
             system_state: None,
             command_palette: None,
             shell_focus: None,
+            sidebar_collapsed: false,
         };
         if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
             && let Some(section) = preview_section(&section)
@@ -487,6 +489,7 @@ impl OrbitShell {
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
+                    sidebar_collapsed: false,
                 }
             }
             Ok(_) => {
@@ -516,6 +519,7 @@ impl OrbitShell {
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
+                    sidebar_collapsed: false,
                 }
             }
             Err(error) => Self::from_startup_error(error.to_string()),
@@ -549,6 +553,7 @@ impl OrbitShell {
             system_state: None,
             command_palette: None,
             shell_focus: None,
+            sidebar_collapsed: false,
         }
     }
 
@@ -562,14 +567,6 @@ impl OrbitShell {
                 runtime.status().ok()
             }
             RuntimeBinding::Demo | RuntimeBinding::Failed { .. } => None,
-        }
-    }
-
-    fn workspace_title(&self) -> &'static str {
-        match &self.binding {
-            RuntimeBinding::Demo => "生产工作区",
-            RuntimeBinding::Open { .. } | RuntimeBinding::Locked { .. } => "本地工作区",
-            RuntimeBinding::Failed { .. } => "启动异常",
         }
     }
 
@@ -756,10 +753,28 @@ impl Render for OrbitShell {
                         h_flex()
                             .flex_1()
                             .min_h_0()
-                            .child(self.sidebar(cx))
-                            .child(self.content(cx)),
-                    )
-                    .child(self.status_bar(cx));
+                            .when(!self.sidebar_collapsed, |this| this.child(self.sidebar(cx)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .pr(px(8.))
+                                    .pb(px(8.))
+                                    .when(self.sidebar_collapsed, |this| this.pl(px(8.)))
+                                    .child(
+                                        v_flex()
+                                            .relative()
+                                            .size_full()
+                                            .overflow_hidden()
+                                            .rounded(px(10.))
+                                            .border_1()
+                                            .border_color(theme::window_stroke())
+                                            .bg(theme::canvas())
+                                            .child(self.content(cx)),
+                                    ),
+                            ),
+                    );
                 if let Some(palette) = self.command_palette.as_ref() {
                     root = root.child(self.command_palette_overlay(palette, cx));
                 } else if let Some(dialog) = self.backup_dialog.as_ref() {
@@ -791,7 +806,7 @@ pub fn run() {
             theme::install(cx);
             bind_command_keys(cx);
             cx.set_window_appearance(Some(WindowAppearance::Dark));
-            let bounds = Bounds::centered(None, size(px(1320.), px(840.)), cx);
+            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
             let mut window_options = TitleBar::window_options();
             window_options.window_bounds = Some(WindowBounds::Windowed(bounds));
             window_options.titlebar = Some(TitlebarOptions {
