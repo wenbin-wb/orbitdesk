@@ -47,6 +47,7 @@ impl OrbitShell {
             original_auth: AuthMethodChoice::Password,
             has_credential: false,
             error: None,
+            reset_host_key_confirm: false,
         });
         cx.notify();
     }
@@ -131,12 +132,74 @@ impl OrbitShell {
             original_auth: auth_method,
             has_credential: node.has_credential,
             error: None,
+            reset_host_key_confirm: false,
         });
         cx.notify();
     }
 
     pub(super) fn close_node_editor(&mut self, cx: &mut Context<Self>) {
         self.node_editor = None;
+        cx.notify();
+    }
+
+    pub(super) fn begin_reset_host_key(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.node_editor.as_mut() {
+            editor.reset_host_key_confirm = true;
+            editor.error = None;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn cancel_reset_host_key(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.node_editor.as_mut() {
+            editor.reset_host_key_confirm = false;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn confirm_reset_host_key(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.node_editor.as_ref() else {
+            return;
+        };
+        let NodeEditorMode::Edit { id } = &editor.mode else {
+            return;
+        };
+        let id = id.clone();
+        let Some(runtime) = self.open_runtime() else {
+            if let Some(editor) = self.node_editor.as_mut() {
+                editor.error = Some("当前为预览工作区，无法重置主机密钥。".to_owned());
+            }
+            cx.notify();
+            return;
+        };
+        match runtime.reset_host_key_blocking(&id) {
+            Ok(machine) => {
+                self.pending_host_key = None;
+                self.host_key_error = None;
+                self.model = model_from_runtime(&runtime);
+                if let Some(index) = self.model.nodes.iter().position(|node| node.id == id) {
+                    self.model.select_node(index);
+                }
+                self.model.activity = format!(
+                    "已重置 {} 的主机密钥，请重新探测并确认指纹",
+                    if machine.name.trim().is_empty() {
+                        machine.host
+                    } else {
+                        machine.name
+                    }
+                );
+                if let Some(editor) = self.node_editor.as_mut() {
+                    editor.reset_host_key_confirm = false;
+                    editor.error = None;
+                }
+            }
+            Err(error) => {
+                if let Some(editor) = self.node_editor.as_mut() {
+                    editor.reset_host_key_confirm = false;
+                    editor.error = Some(format!("重置主机密钥失败 ({}): {error}", error.code()));
+                }
+            }
+        }
         cx.notify();
     }
 
@@ -517,6 +580,53 @@ impl OrbitShell {
                             ),
                     )
                     .child(form)
+                    .when(editor.reset_host_key_confirm, |this| {
+                        this.child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .gap(px(8.))
+                                .items_center()
+                                .px(px(18.))
+                                .py(px(9.))
+                                .bg(theme::warning().opacity(0.08))
+                                .border_t_1()
+                                .border_color(theme::warning().opacity(0.22))
+                                .child(theme::icon(
+                                    IconName::CircleAlert,
+                                    12.,
+                                    theme::warning(),
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(px(10.))
+                                        .text_color(theme::warning())
+                                        .child("将清除本机保存的主机指纹与 known_hosts 条目，下一次连接必须重新确认。"),
+                                )
+                                .child(
+                                    Button::new("node-reset-host-key-confirm")
+                                        .outline()
+                                        .h(px(26.))
+                                        .px(px(8.))
+                                        .rounded(px(6.))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_reset_host_key(cx);
+                                        }))
+                                        .label("确认重置"),
+                                )
+                                .child(
+                                    Button::new("node-reset-host-key-cancel")
+                                        .ghost()
+                                        .h(px(26.))
+                                        .px(px(8.))
+                                        .rounded(px(6.))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_reset_host_key(cx);
+                                        }))
+                                        .label("取消"),
+                                )
+                        )
+                    })
                     .child(
                         h_flex()
                             .flex_shrink_0()
@@ -536,6 +646,24 @@ impl OrbitShell {
                             .child(
                                 h_flex()
                                     .gap(px(8.))
+                                    .when(is_edit && runtime_open, |this| {
+                                        this.child(
+                                            Button::new("node-reset-host-key")
+                                                .ghost()
+                                                .h(px(32.))
+                                                .px(px(10.))
+                                                .rounded(px(8.))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.begin_reset_host_key(cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .text_color(theme::warning())
+                                                        .child("重置主机密钥"),
+                                                ),
+                                        )
+                                    })
                                     .child(
                                         Button::new("node-modal-cancel")
                                             .ghost()

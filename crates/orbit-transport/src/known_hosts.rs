@@ -199,6 +199,49 @@ pub fn upsert_known_host_line(
     upsert_known_host_key(path, host, port, &public_key)
 }
 
+pub fn remove_known_host_keys(path: &Path, host: &str, port: u16) -> Result<bool, TransportError> {
+    if port == 0 {
+        return Err(TransportError::InvalidEndpoint);
+    }
+    let normalized_host = normalize_target_host(host);
+    if normalized_host.is_empty() {
+        return Err(TransportError::InvalidEndpoint);
+    }
+    let Some(existing) = read_known_hosts(path)? else {
+        return Ok(false);
+    };
+    let mut retained = Vec::new();
+    let mut removed = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('@') {
+            retained.push(line.to_owned());
+            continue;
+        }
+        let fields = trimmed.split_whitespace().collect::<Vec<_>>();
+        let matches_target = fields.len() >= 3
+            && parse_host_field(fields[0])
+                .into_iter()
+                .any(|(entry_host, entry_port)| {
+                    entry_host == normalized_host && entry_port == port
+                });
+        if matches_target {
+            removed = true;
+        } else {
+            retained.push(line.to_owned());
+        }
+    }
+    if !removed {
+        return Ok(false);
+    }
+    let mut content = retained.join("\n");
+    if !content.is_empty() {
+        content.push('\n');
+    }
+    atomic_write_private(path, content.as_bytes())?;
+    Ok(true)
+}
+
 fn normalize_target_host(host: &str) -> String {
     let trimmed = host.trim();
     let unwrapped = trimmed
@@ -408,6 +451,19 @@ mod tests {
             Some(record.fingerprint)
         );
         assert!(preferred_host_key(&path, "missing", 22).unwrap().is_none());
+        upsert_known_host_key(&path, "other.internal", 22, &first).unwrap();
+        assert!(remove_known_host_keys(&path, "EXAMPLE.internal", 2222).unwrap());
+        assert!(!remove_known_host_keys(&path, "example.internal", 2222).unwrap());
+        assert!(
+            known_host_pin(&path, "example.internal", 2222)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            known_host_pin(&path, "other.internal", 22)
+                .unwrap()
+                .is_some()
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;

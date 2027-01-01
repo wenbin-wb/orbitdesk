@@ -453,4 +453,14 @@ fn host_key_trust_persists_to_machine_and_isolated_known_hosts() {
             .code(),
         "INVALID_ARGUMENT"
     );
+
+    let reset = runtime
+        .reset_host_key_blocking(&machine_id)
+        .expect("reset host key");
+    assert!(reset.host_key.fingerprint.is_empty());
+    assert_eq!(reset.host_key.verified_at, 0);
+    assert_eq!(
+        known_host_pin(&paths.data_dir.join("known-hosts"), "192.0.2.10", 22).expect("known_hosts"),
+        None
+    );
 }

@@ -22,7 +22,7 @@ use orbit_storage::{
 };
 use orbit_transport::{
     DirectTcpIpConnector, HostKeyProbe, SshConnection, SshTimeouts, probe_host_key,
-    upsert_known_host_line,
+    remove_known_host_keys, upsert_known_host_line,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
@@ -448,6 +448,30 @@ impl NativeRuntime {
         probe: &HostKeyProbe,
     ) -> Result<PublicMachine, RuntimeError> {
         browser_runtime()?.block_on(self.trust_host_key(machine_id, probe))
+    }
+
+    pub async fn reset_host_key(&self, machine_id: &str) -> Result<PublicMachine, RuntimeError> {
+        let id = MachineId::parse(machine_id)?;
+        let repository = self.repository()?;
+        let mut machine = repository
+            .get(&id)
+            .await?
+            .ok_or_else(|| orbit_domain::OrbitError::not_found("节点", id.as_str()))?;
+        remove_known_host_keys(
+            &self.paths.data_dir.join("known-hosts"),
+            &machine.host,
+            machine.port,
+        )?;
+        machine.host_key.clear();
+        machine.updated_at = now_ms();
+        if !repository.update(machine.clone()).await? {
+            return Err(orbit_domain::OrbitError::not_found("节点", id.as_str()).into());
+        }
+        Ok(machine.public_view())
+    }
+
+    pub fn reset_host_key_blocking(&self, machine_id: &str) -> Result<PublicMachine, RuntimeError> {
+        browser_runtime()?.block_on(self.reset_host_key(machine_id))
     }
 
     pub async fn check_node(&self, machine_id: &str) -> Result<PublicMachine, RuntimeError> {

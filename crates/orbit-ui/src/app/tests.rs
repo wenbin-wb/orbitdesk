@@ -335,6 +335,39 @@ fn node_editor_creates_edits_and_deletes_real_nodes(cx: &mut TestAppContext) {
             assert!(node.has_credential);
         }
 
+        window.click("edit-node", app);
+        window.render_frame(app);
+        assert!(window.try_find("node-reset-host-key").is_some());
+        window.click("node-reset-host-key", app);
+        window.render_frame(app);
+        assert!(window.try_find("node-reset-host-key-confirm").is_some());
+        window.click("node-reset-host-key-cancel", app);
+        window.render_frame(app);
+        assert!(
+            !view
+                .read(app)
+                .node_editor
+                .as_ref()
+                .expect("editor")
+                .reset_host_key_confirm
+        );
+        window.click("node-reset-host-key", app);
+        window.render_frame(app);
+        window.click("node-reset-host-key-confirm", app);
+        window.render_frame(app);
+        assert!(view.read(app).model.activity.contains("已重置"));
+        assert!(
+            !view
+                .read(app)
+                .node_editor
+                .as_ref()
+                .expect("editor")
+                .reset_host_key_confirm
+        );
+        window.click("node-modal-cancel", app);
+        window.render_frame(app);
+        assert!(view.read(app).node_editor.is_none());
+
         window.click("delete-node", app);
         window.render_frame(app);
         assert!(window.try_find("delete-confirm").is_some());

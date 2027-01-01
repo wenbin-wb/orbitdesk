@@ -29,7 +29,7 @@
 | 新增/编辑/删除、密码与私钥认证 | P0 | 4A | 领域校验 + 金库存储 | 凭据保留/替换/清除、目标变化清理 | 实现中 |
 | 标签、置顶、批量导入导出 | P0 | 4A | 类型化导入导出 + 冲突策略 | 不含凭据导出；兼容旧格式 | 待开始 |
 | 在线探测、自动刷新与离线门控 | P0 | 4A | SSH 探测服务 + 可取消任务 | 离线禁用终端/文件/浏览器/转发 | 实现中 |
-| 跳板机、隔离 known-hosts、主机密钥 | P0 | 3/4A | orbit-transport | TOFU、变更确认、resetHostKey、真实主机测试 | 实现中 |
+| 跳板机、隔离 known-hosts、主机密钥 | P0 | 3/4A | orbit-transport | TOFU、目标变更失效、主机密钥不匹配拒绝与显式重置（清 known_hosts 条目与节点信任状态）已实现；跳板机与真实主机矩阵待补 | 实现中 |
 | 多磁盘指标与详情 | P1 | 4A/4C | 远程探测 DTO + 原生浮层 | 多挂载点、离线缓存、错误态 | 待开始 |
 
 ## 2. 终端
@@ -188,7 +188,8 @@
 - [x] 分组展示、分组着色、分组筛选、实时搜索、新建/编辑/删除节点、密码/私钥认证、ProxyJump 字段与备注。
 - [ ] 标签、置顶排序、批量导入导出（OpenSSH config、PuTTY、MobaXterm、Xshell、Tabby、WinSCP 等常用来源）。
 - [ ] ssh-agent、FIDO/安全密钥、OpenSSH 用户证书、PuTTY `.ppk`（含加密）、`keyboard-interactive` 多问答、TOTP/HOTP 自动填充。
-- [ ] 每主机 ssh-agent 转发开关、身份限制 (`IdentitiesOnly`)、保活参数与主机密钥重置流程。
+- [ ] 每主机 ssh-agent 转发开关、身份限制 (`IdentitiesOnly`) 与保活参数。
+- [x] 主机密钥重置流程：节点编辑器二次确认后删除对应 known_hosts 条目并清空节点信任状态，提示重新探测指纹。
 
 ### 文件与编辑
 

@@ -128,7 +128,7 @@
 ### 节点编辑器 / 删除确认
 
 - `new-node` 与详情面板编辑图标打开 640px 原生表单弹层：名称、分组、主机地址、端口、用户名、认证方式（密码登录 / 私钥认证）、密码或 PEM 私钥内容+路径、ProxyJump、备注。
-- 提交前校验；编辑时留空凭据字段保留原金库凭据，切换认证方式必须提供新凭据；保存通过 `create_node_blocking` / `update_node_blocking` 写入 SQLite；目标变更提示重新确认主机密钥。
+- 提交前校验；编辑时留空凭据字段保留原金库凭据，切换认证方式必须提供新凭据；保存通过 `create_node_blocking` / `update_node_blocking` 写入 SQLite；目标变更提示重新确认主机密钥。编辑真实节点时显示 `node-reset-host-key`，点击后展开警告条与 `node-reset-host-key-confirm` / `node-reset-host-key-cancel`，确认后才清除 known_hosts 与节点信任状态。
 - 删除通过详情面板垃圾桶图标进入二次确认弹层；确认后调用 `delete_node_blocking`。
 - 预览工作区可打开表单并校验，但不写 SQLite，并显示琥珀色提示条。
 
@@ -146,7 +146,7 @@
 - 文本编辑器：`file-editor`、`editor-dirty`、`editor-find-replace`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
 - 系统中心：`system-refresh`、`start-system-inventory`、`system-dashboard`、`system-retry`、`system-preview`。
 - 命令面板：`open-command-palette`、`command-palette`、`palette-input`、`palette-command-{id}`。
-- 节点编辑器：`node-form-name/host/port/user/password/group/remark/proxy/key-path`、`auth-password` / `auth-key`、`node-form-submit`、`node-modal-cancel/close`、`node-form-error`、`delete-confirm/cancel`、`delete-error`。
+- 节点编辑器：`node-form-name/host/port/user/password/group/remark/proxy/key-path`、`auth-password` / `auth-key`、`node-form-submit`、`node-modal-cancel/close`、`node-form-error`、`node-reset-host-key`、`node-reset-host-key-confirm/cancel`、`delete-confirm/cancel`、`delete-error`。
 
 ## 8. 预览与验收
 

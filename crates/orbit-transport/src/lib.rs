@@ -12,7 +12,7 @@ pub use connector::{DirectTcpIpConnector, TunnelStream};
 pub use error::TransportError;
 pub use known_hosts::{
     KnownHostKey, known_host_pin, matching_host_keys, parse_known_hosts, preferred_host_key,
-    read_known_hosts, upsert_known_host_key, upsert_known_host_line,
+    read_known_hosts, remove_known_host_keys, upsert_known_host_key, upsert_known_host_line,
 };
 pub use provider::{SshSocksSession, SshTunnelProvider};
 pub use sftp::{SftpClient, SftpEntry, SftpFileStat};

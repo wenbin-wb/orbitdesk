@@ -369,6 +369,7 @@ struct NodeEditor {
     original_auth: AuthMethodChoice,
     has_credential: bool,
     error: Option<String>,
+    reset_host_key_confirm: bool,
 }
 
 struct DeleteConfirm {
