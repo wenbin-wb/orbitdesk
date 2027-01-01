@@ -630,6 +630,7 @@ fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut Tes
                 focus,
                 grid_bounds: Default::default(),
                 selection: None,
+                search: None,
             });
             shell.active_terminal = Some(99);
             shell.model.select_section(AppSection::Terminal);
@@ -698,6 +699,49 @@ fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut Tes
         window.render_frame(app);
         let offset = view.read(app).terminal_tabs[0].snapshot.display_offset;
         assert!(offset > 0, "shift-home should jump to the oldest output");
+
+        window.click("terminal-search-open", app);
+        window.render_frame(app);
+        assert!(window.try_find("terminal-search-input").is_some());
+        let search_input = view.read(app).terminal_tabs[0]
+            .search
+            .as_ref()
+            .expect("terminal search")
+            .input
+            .clone();
+        search_input.update(app, |state, cx| state.set_value("history-19", window, cx));
+        view.update(app, |shell, cx| {
+            shell.refresh_terminal_search(99, true, cx);
+        });
+        window.render_frame(app);
+        let search = view.read(app).terminal_tabs[0]
+            .search
+            .as_ref()
+            .expect("terminal search");
+        assert!(search.matches.len() > 1);
+        assert_eq!(search.active, Some(0));
+        assert!(view.read(app).terminal_tabs[0].snapshot.display_offset > 0);
+
+        window.click("terminal-search-next", app);
+        assert_eq!(
+            view.read(app).terminal_tabs[0]
+                .search
+                .as_ref()
+                .and_then(|search| search.active),
+            Some(1)
+        );
+        window.click("terminal-search-prev", app);
+        assert_eq!(
+            view.read(app).terminal_tabs[0]
+                .search
+                .as_ref()
+                .and_then(|search| search.active),
+            Some(0)
+        );
+        window.click("terminal-search-close", app);
+        window.render_frame(app);
+        assert!(view.read(app).terminal_tabs[0].search.is_none());
+        assert!(window.try_find("terminal-search-input").is_none());
     });
 }
 

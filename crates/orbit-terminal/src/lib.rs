@@ -6,5 +6,5 @@ pub use alacritty_terminal::vte::ansi::{
 };
 pub use emulator::{
     EmulatorEvent, TerminalCell, TerminalConfig, TerminalConfigError, TerminalCursor,
-    TerminalEmulator, TerminalSize, TerminalSnapshot,
+    TerminalEmulator, TerminalSearchMatch, TerminalSize, TerminalSnapshot,
 };

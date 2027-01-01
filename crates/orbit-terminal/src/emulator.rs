@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, Processor};
@@ -164,6 +165,15 @@ impl TerminalSnapshot {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSearchMatch {
+    pub line: i32,
+    pub column: usize,
+    pub width: usize,
+}
+
+const MAX_SEARCH_MATCHES: usize = 1_000;
+
 pub struct TerminalEmulator {
     term: Term<Listener>,
     processor: Processor,
@@ -261,6 +271,88 @@ impl TerminalEmulator {
 
     pub fn scroll_to_bottom(&mut self) {
         self.term.scroll_display(Scroll::Bottom);
+    }
+
+    pub fn search(&self, query: &str, case_insensitive: bool) -> Vec<TerminalSearchMatch> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let query = if case_insensitive {
+            query
+                .chars()
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        } else {
+            query.to_owned()
+        };
+        let grid = self.term.grid();
+        let columns = grid.columns();
+        let mut matches = Vec::new();
+        for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+            let row = &grid[Line(line)];
+            let mut text = String::new();
+            let mut column_map = Vec::new();
+            let mut width_map = Vec::new();
+            for column in 0..columns {
+                let cell = &row[Column(column)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let width = usize::from(cell.flags.contains(Flags::WIDE_CHAR)) + 1;
+                if case_insensitive {
+                    for character in cell.c.to_lowercase() {
+                        text.push(character);
+                        column_map.push(column);
+                        width_map.push(width);
+                    }
+                } else {
+                    text.push(cell.c);
+                    column_map.push(column);
+                    width_map.push(width);
+                }
+            }
+            let mut search_from = 0;
+            while let Some(offset) = text[search_from..].find(&query) {
+                let byte_start = search_from + offset;
+                let char_start = text[..byte_start].chars().count();
+                let char_end = char_start + query.chars().count();
+                let Some(column) = column_map.get(char_start).copied() else {
+                    break;
+                };
+                let width = width_map[char_start..char_end].iter().sum();
+                matches.push(TerminalSearchMatch {
+                    line,
+                    column,
+                    width,
+                });
+                if matches.len() == MAX_SEARCH_MATCHES {
+                    return matches;
+                }
+                search_from = byte_start + query.len().max(1);
+                if search_from >= text.len() {
+                    break;
+                }
+            }
+        }
+        matches
+    }
+
+    pub fn scroll_to_line(&mut self, line: i32) -> bool {
+        let history = self.term.grid().history_size() as i32;
+        let rows = i32::from(self.size.rows);
+        if line < -history || line >= rows {
+            return false;
+        }
+        let current = self.term.grid().display_offset() as i32;
+        let desired = if line >= 0 {
+            0
+        } else {
+            (-line + 2).clamp(0, history)
+        };
+        if desired != current {
+            self.term.scroll_display(Scroll::Delta(desired - current));
+        }
+        true
     }
 
     pub fn drain_events(&self) -> Vec<EmulatorEvent> {
@@ -393,5 +485,35 @@ mod tests {
         );
         assert_eq!(snapshot.cell(0, 2).unwrap().character, '好');
         assert!(snapshot.bracketed_paste);
+    }
+
+    #[test]
+    fn searches_scrollback_case_insensitively_and_scrolls_to_match() {
+        let mut terminal = TerminalEmulator::new(TerminalConfig {
+            size: TerminalSize::new(40, 6).expect("terminal size"),
+            scrollback: 200,
+        })
+        .expect("terminal");
+        for index in 0..50 {
+            let line = if index == 12 {
+                format!("line-{index} NEEDLE value\r\n")
+            } else {
+                format!("line-{index}\r\n")
+            };
+            terminal.feed(line.as_bytes());
+        }
+
+        let matches = terminal.search("needle", true);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].column, 8);
+        assert_eq!(matches[0].width, 6);
+        assert!(terminal.scroll_to_line(matches[0].line));
+        let snapshot = terminal.snapshot();
+        assert!(
+            (0..6).any(|row| line_text(&snapshot, row).contains("NEEDLE")),
+            "match should be visible after scrolling"
+        );
+        assert!(terminal.search("missing", true).is_empty());
+        assert!(terminal.search("", false).is_empty());
     }
 }

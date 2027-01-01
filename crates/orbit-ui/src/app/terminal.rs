@@ -60,6 +60,7 @@ impl OrbitShell {
             focus: focus.clone(),
             grid_bounds: Default::default(),
             selection: None,
+            search: None,
         });
         self.active_terminal = Some(tab_id);
         window.focus(&focus, cx);
@@ -227,11 +228,19 @@ impl OrbitShell {
             live.selection = None;
             live.snapshot = live.emulator.snapshot();
         }
+        let refresh_search = changed
+            && live
+                .search
+                .as_ref()
+                .is_some_and(|search| !search.query.is_empty());
         if let Some(message) = activity {
             self.model.activity = message;
         }
         if changed {
             cx.notify();
+        }
+        if refresh_search {
+            self.refresh_terminal_search(tab_id, false, cx);
         }
         !terminal_ended && !closed
     }
@@ -476,6 +485,121 @@ impl OrbitShell {
         let count = text.chars().count();
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.model.activity = format!("已复制终端选区 · {count} 个字符");
+    }
+
+    pub(super) fn toggle_terminal_search(
+        &mut self,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        if let Some(search) = tab.search.as_ref() {
+            let input = search.input.clone();
+            input.update(cx, |state, cx| state.focus(window, cx));
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索终端输出"));
+        let subscription = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.refresh_terminal_search(tab_id, true, cx);
+            }
+        });
+        tab.search = Some(TerminalSearch {
+            input: input.clone(),
+            _subscription: subscription,
+            query: String::new(),
+            matches: Vec::new(),
+            active: None,
+        });
+        input.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn close_terminal_search(
+        &mut self,
+        tab_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        tab.search = None;
+        let focus = tab.focus.clone();
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn refresh_terminal_search(
+        &mut self,
+        tab_id: u64,
+        jump: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        let Some(search) = tab.search.as_ref() else {
+            return;
+        };
+        let query = search.input.read(cx).value().to_string();
+        let query_changed = search.query != query;
+        let current_active = search.active;
+        let matches = tab.emulator.search(&query, true);
+        let active = if matches.is_empty() {
+            None
+        } else if query_changed {
+            Some(0)
+        } else {
+            Some(current_active.unwrap_or(0).min(matches.len() - 1))
+        };
+        if jump && let Some(index) = active {
+            let target = matches[index];
+            if tab.emulator.scroll_to_line(target.line) {
+                tab.snapshot = tab.emulator.snapshot();
+                tab.selection = None;
+            }
+        }
+        if let Some(search) = tab.search.as_mut() {
+            search.query = query;
+            search.matches = matches;
+            search.active = active;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn jump_terminal_search(
+        &mut self,
+        tab_id: u64,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        let Some(search) = tab.search.as_mut() else {
+            return;
+        };
+        if search.matches.is_empty() {
+            return;
+        }
+        let count = search.matches.len();
+        let next = match (search.active, forward) {
+            (Some(index), true) => (index + 1) % count,
+            (Some(index), false) => (index + count - 1) % count,
+            (None, true) => 0,
+            (None, false) => count - 1,
+        };
+        search.active = Some(next);
+        let target = search.matches[next];
+        if tab.emulator.scroll_to_line(target.line) {
+            tab.snapshot = tab.emulator.snapshot();
+            tab.selection = None;
+        }
+        cx.notify();
     }
 
     pub(super) fn handle_terminal_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
@@ -859,6 +983,102 @@ impl OrbitShell {
             .into_any_element()
     }
 
+    pub(super) fn terminal_search_bar(
+        &self,
+        tab_id: u64,
+        search: &TerminalSearch,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let match_label = if search.query.is_empty() {
+            "输入关键词".to_owned()
+        } else if search.matches.is_empty() {
+            "无匹配".to_owned()
+        } else {
+            format!(
+                "{}/{}",
+                search.active.unwrap_or(0).min(search.matches.len() - 1) + 1,
+                search.matches.len()
+            )
+        };
+        h_flex()
+            .h(px(36.))
+            .flex_shrink_0()
+            .px(px(12.))
+            .gap(px(6.))
+            .items_center()
+            .bg(theme::surface_raised())
+            .border_b_1()
+            .border_color(theme::hairline())
+            .child(
+                Input::new(&search.input)
+                    .id("terminal-search-input")
+                    .w(px(250.)),
+            )
+            .child(
+                div()
+                    .w(px(64.))
+                    .text_size(px(10.))
+                    .text_color(if search.query.is_empty() || !search.matches.is_empty() {
+                        theme::text_faint()
+                    } else {
+                        theme::warning()
+                    })
+                    .child(match_label),
+            )
+            .child(
+                Button::new("terminal-search-prev")
+                    .ghost()
+                    .h(px(24.))
+                    .px(px(6.))
+                    .rounded(px(5.))
+                    .disabled(search.matches.is_empty())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.jump_terminal_search(tab_id, false, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme::text_body())
+                            .child("上一个"),
+                    ),
+            )
+            .child(
+                Button::new("terminal-search-next")
+                    .ghost()
+                    .h(px(24.))
+                    .px(px(6.))
+                    .rounded(px(5.))
+                    .disabled(search.matches.is_empty())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.jump_terminal_search(tab_id, true, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme::text_body())
+                            .child("下一个"),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("terminal-search-close")
+                    .ghost()
+                    .h(px(24.))
+                    .px(px(6.))
+                    .rounded(px(5.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_terminal_search(tab_id, window, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(theme::text_faint())
+                            .child("关闭"),
+                    ),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn terminal_window(
         &self,
         node_name: &str,
@@ -871,6 +1091,7 @@ impl OrbitShell {
         let reconnect_tab = live.map(|tab| tab.id);
         let grid_bounds = live.map(|tab| tab.grid_bounds.clone());
         let selection = live.and_then(|tab| tab.selection);
+        let search_state = live.and_then(|tab| tab.search.as_ref());
         let lines = terminal_lines(snapshot, &mono);
         let cols = usize::from(snapshot.size.cols);
         let rows = usize::from(snapshot.size.rows);
@@ -1056,6 +1277,24 @@ impl OrbitShell {
                             ),
                     )
                     .child(div().flex_1())
+                    .when_some(reconnect_tab, |this, tab_id| {
+                        this.child(
+                            Button::new("terminal-search-open")
+                                .ghost()
+                                .h(px(24.))
+                                .px(px(7.))
+                                .rounded(px(5.))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.toggle_terminal_search(tab_id, window, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(theme::text_body())
+                                        .child("查找"),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .text_size(px(10.))
@@ -1066,6 +1305,10 @@ impl OrbitShell {
                             )),
                     ),
             )
+            .when_some(search_state, |this, search| {
+                let tab_id = reconnect_tab.expect("search belongs to a live terminal");
+                this.child(self.terminal_search_bar(tab_id, search, cx))
+            })
             .child(
                 surface
                     .child(
@@ -1089,6 +1332,14 @@ impl OrbitShell {
                             .when_some(selection, |this, selection| {
                                 this.children(terminal_selection_overlays(
                                     selection,
+                                    snapshot,
+                                    cell_width,
+                                ))
+                            })
+                            .when_some(search_state, |this, search| {
+                                this.children(terminal_search_overlays(
+                                    &search.matches,
+                                    search.active,
                                     snapshot,
                                     cell_width,
                                 ))
@@ -1442,6 +1693,44 @@ fn terminal_selection_overlays(
                 .rounded(px(2.))
                 .bg(theme::accent().opacity(0.18))
                 .into_any_element()
+        })
+        .collect()
+}
+
+fn terminal_search_overlays(
+    matches: &[TerminalSearchMatch],
+    active: Option<usize>,
+    snapshot: &TerminalSnapshot,
+    cell_width: f32,
+) -> Vec<AnyElement> {
+    let rows = i32::from(snapshot.size.rows);
+    let columns = usize::from(snapshot.size.cols);
+    let display_offset = i32::try_from(snapshot.display_offset).unwrap_or(i32::MAX);
+    matches
+        .iter()
+        .enumerate()
+        .filter_map(|(index, search_match)| {
+            let row = search_match.line.checked_add(display_offset)?;
+            if row < 0 || row >= rows || search_match.column >= columns {
+                return None;
+            }
+            let width = search_match.width.min(columns - search_match.column);
+            let tone = if active == Some(index) {
+                theme::warning()
+            } else {
+                theme::accent()
+            };
+            Some(
+                div()
+                    .absolute()
+                    .left(px(search_match.column as f32 * cell_width))
+                    .top(px(row as f32 * TERMINAL_ROW_HEIGHT))
+                    .w(px(width as f32 * cell_width))
+                    .h(px(20.))
+                    .rounded(px(2.))
+                    .bg(tone.opacity(if active == Some(index) { 0.35 } else { 0.20 }))
+                    .into_any_element(),
+            )
         })
         .collect()
 }

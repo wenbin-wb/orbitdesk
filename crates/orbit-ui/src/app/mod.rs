@@ -27,8 +27,8 @@ use orbit_runtime::{
     TextEncoding, TextFile, open_with_default_app, scan_upload_folder,
 };
 use orbit_terminal::{
-    CellFlags, TerminalColor, TerminalConfig, TerminalEmulator, TerminalNamedColor, TerminalSize,
-    TerminalSnapshot,
+    CellFlags, TerminalColor, TerminalConfig, TerminalEmulator, TerminalNamedColor,
+    TerminalSearchMatch, TerminalSize, TerminalSnapshot,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -288,6 +288,15 @@ struct LiveTerminal {
     focus: FocusHandle,
     grid_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     selection: Option<TerminalSelection>,
+    search: Option<TerminalSearch>,
+}
+
+struct TerminalSearch {
+    input: Entity<InputState>,
+    _subscription: Subscription,
+    query: String,
+    matches: Vec<TerminalSearchMatch>,
+    active: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
