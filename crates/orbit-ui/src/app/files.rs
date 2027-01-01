@@ -3614,6 +3614,17 @@ impl OrbitShell {
                     )
                     .child(
                         files_icon_button(
+                            "files-refresh",
+                            IconName::RefreshCw,
+                            !editing && !loading,
+                        )
+                        .when(!editing && !loading, |this| {
+                            this.on_click(cx.listener(|this, _, _, cx| this.refresh_files(cx)))
+                        })
+                        .test_support(),
+                    )
+                    .child(
+                        files_icon_button(
                             "files-sort",
                             IconName::ArrowUpDown,
                             !editing && !loading,
