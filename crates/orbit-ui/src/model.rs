@@ -7,17 +7,19 @@ pub enum AppSection {
     Files,
     System,
     Logs,
+    KnownHosts,
     Ai,
     Snippets,
 }
 
 impl AppSection {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Fleet,
         Self::Terminal,
         Self::Files,
         Self::System,
         Self::Logs,
+        Self::KnownHosts,
         Self::Ai,
         Self::Snippets,
     ];
@@ -29,6 +31,7 @@ impl AppSection {
             Self::Files => "files",
             Self::System => "system",
             Self::Logs => "logs",
+            Self::KnownHosts => "known-hosts",
             Self::Ai => "ai",
             Self::Snippets => "snippets",
         }
@@ -41,6 +44,7 @@ impl AppSection {
             Self::Files => "文",
             Self::System => "系",
             Self::Logs => "志",
+            Self::KnownHosts => "钥",
             Self::Ai => "智",
             Self::Snippets => "令",
         }
@@ -53,6 +57,7 @@ impl AppSection {
             Self::Files => "文件工作台",
             Self::System => "系统中心",
             Self::Logs => "会话日志",
+            Self::KnownHosts => "已知主机",
             Self::Ai => "AI 助手",
             Self::Snippets => "快捷指令",
         }
@@ -65,6 +70,7 @@ impl AppSection {
             Self::Files => "SFTP、传输队列与下载替代预览",
             Self::System => "存储、网络、服务与 Docker",
             Self::Logs => "SSH 会话输出与回滚记录",
+            Self::KnownHosts => "已固定主机指纹与信任状态",
             Self::Ai => "模型会话、知识库与工具审批",
             Self::Snippets => "常用命令片段与一键发送到终端",
         }
@@ -77,6 +83,7 @@ impl AppSection {
             Self::Files => "流式 SFTP 正在接入；富预览首版统一改为下载后本机打开。",
             Self::System => "只读主机盘点与受控系统操作正在接入。",
             Self::Logs => "终端会话输出保留最近 200 KB，可复制或清空。",
+            Self::KnownHosts => "集中查看已固定指纹，探测新指纹或重置信任。",
             Self::Ai => "流式模型会话、知识库与工具审批正在接入。",
             Self::Snippets => "保存常用命令片段，一键发送到当前 SSH 会话。",
         }
@@ -120,6 +127,9 @@ pub struct NodeSummary {
     pub proxy_jump: String,
     pub group: String,
     pub remark: String,
+    pub host_key_fingerprint: String,
+    pub host_key_algorithm: String,
+    pub host_key_verified_at: i64,
 }
 
 impl NodeSummary {
@@ -160,6 +170,9 @@ impl NodeSummary {
             proxy_jump: machine.proxy_jump.to_string(),
             group: machine.group_id.clone(),
             remark: machine.remark.clone(),
+            host_key_fingerprint: machine.host_key.fingerprint.trim().to_owned(),
+            host_key_algorithm: machine.host_key.algorithm.trim().to_owned(),
+            host_key_verified_at: machine.host_key.verified_at,
         }
     }
 
@@ -226,6 +239,9 @@ impl OrbitViewModel {
                 proxy_jump: String::new(),
                 group: "生产".into(),
                 remark: String::new(),
+                host_key_fingerprint: "SHA256:8rT2kXH1mQ0vYb7uWz9pLc3fJd6sNq4eA5oBgE1".into(),
+                host_key_algorithm: "ssh-ed25519".into(),
+                host_key_verified_at: 1_767_000_000,
             },
             NodeSummary {
                 id: "staging-db-02".into(),
@@ -242,6 +258,9 @@ impl OrbitViewModel {
                 proxy_jump: String::new(),
                 group: "预发".into(),
                 remark: String::new(),
+                host_key_fingerprint: "SHA256:Pq4mZ7cLw2nR8tYu3vXs6kHd9fGa1bJc5eNiO0".into(),
+                host_key_algorithm: "ssh-ed25519".into(),
+                host_key_verified_at: 1_766_980_000,
             },
             NodeSummary {
                 id: "gpu-lab-03".into(),
@@ -258,6 +277,9 @@ impl OrbitViewModel {
                 proxy_jump: String::new(),
                 group: "生产".into(),
                 remark: String::new(),
+                host_key_fingerprint: String::new(),
+                host_key_algorithm: String::new(),
+                host_key_verified_at: 0,
             },
             NodeSummary {
                 id: "nu-jump-01".into(),
@@ -274,6 +296,9 @@ impl OrbitViewModel {
                 proxy_jump: "ops@10.0.12.8:22".into(),
                 group: "边界".into(),
                 remark: "边界跳板".into(),
+                host_key_fingerprint: "SHA256:Zk9sW2pXb6mQc4nRt8yVf1hJd3gLa5eUo7iN".into(),
+                host_key_algorithm: "ssh-rsa".into(),
+                host_key_verified_at: 1_766_950_000,
             },
         ];
 

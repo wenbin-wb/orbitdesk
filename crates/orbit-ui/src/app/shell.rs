@@ -199,6 +199,24 @@ impl OrbitShell {
                     )
                     .child(
                         div()
+                            .id("open-settings")
+                            .size(px(32.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(theme::hairline_soft())
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::surface_raised()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_settings(cx);
+                            }))
+                            .child(theme::icon(IconName::Settings, 14., theme::text_muted()))
+                            .test_support(),
+                    )
+                    .child(
+                        div()
                             .id("sidebar-refresh")
                             .size(px(32.))
                             .flex()
@@ -317,6 +335,13 @@ impl OrbitShell {
                 this.open_command_palette(window, cx);
             }))
             .test_support(),
+        )
+        .child(
+            self.rail_item("open-settings".to_owned(), IconName::Settings, false)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_settings(cx);
+                }))
+                .test_support(),
         )
         .child(
             self.rail_item("sidebar-refresh".to_owned(), IconName::RefreshCw, false)
@@ -1012,6 +1037,7 @@ pub(super) fn nav_label(section: AppSection) -> &'static str {
         AppSection::Files => "文件",
         AppSection::System => "监控",
         AppSection::Logs => "会话日志",
+        AppSection::KnownHosts => "已知主机",
         AppSection::Ai => "AI 助手",
         AppSection::Snippets => "快捷指令",
     }

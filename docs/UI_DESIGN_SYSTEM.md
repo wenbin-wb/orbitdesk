@@ -72,7 +72,7 @@
 - 分组标题：`工作台` 与 `工具`（10.5px medium、`text_faint`），为导航提供清晰层级。
 - 导航（36px 行、圆角 8、18px 图标、13.5px medium）：主机（右侧显示节点数）、终端、文件、监控、AI 助手；`工具` 分组下为端口转发（`sidebar-forwards`）与备份恢复（`sidebar-backup`）。
 - 工作区状态卡（底部）：`surface` 底色 + 柔和描边圆角 10px，显示状态点、工作区名称（预览/本地/已锁定/异常）、节点总数与在线数。
-- 底部动作行：`命令面板`（`sidebar-command-palette`）与刷新图标按钮（`sidebar-refresh`），32px 高、柔和描边。
+- 底部动作行：`命令面板`（`sidebar-command-palette`）、设置（`open-settings`）与刷新图标按钮（`sidebar-refresh`），32px 高、柔和描边。
 - 选中态为 `surface_hover` 圆角底 + 近白文字与图标；未选中为 `text_muted`；悬停 `surface_raised`。
 - 侧栏不重复节点列表：节点切换与分组筛选集中在主机页。
 - **折叠**：顶栏 `toggle-sidebar`、侧栏标题栏的 `collapse-sidebar`、快捷键 `⌘B`（macOS）/ `Ctrl+Shift+B`（其他平台）或命令面板「切换侧栏折叠」将侧栏折叠为 60px 图标栏（品牌标 `expand-sidebar`、6 个导航图标、工具图标、工作区状态点、命令面板与刷新），再次点击展开；折叠状态保存到工作区设置 `ui.sidebarCollapsed`，重启后保持。
@@ -165,6 +165,20 @@
 - 无活动会话时显示空态与 `logs-open-terminal` 按钮；预览模式使用演示终端的快照文本展示日志布局，并标注「预览」。
 - 日志按会话保存在内存中，关闭标签后释放；不写入磁盘。
 
+### 已知主机（Known Hosts）
+
+- 侧栏 `已知主机`（`nav-known-hosts`）与命令面板「前往 · 已知主机」进入；48px 页头显示标题、`已固定/总数` 统计与当前节点，右侧为 44px 图标栏。
+- 每台主机一行卡片（`known-hosts-scroll`）：信任盾牌图标（已固定为绿色 `ShieldCheck`，未固定为琥珀 `ShieldAlert`）、名称 + 状态点/文案 + 「已固定 / 未固定」徽标、`user@host:port`、算法与确认时间（`MM-DD HH:MM` UTC）；已固定时右侧显示截断的等宽指纹。
+- 行尾操作：`known-host-probe-{id}` 选中该节点并发起主机密钥探测（结果通过页内浮出的 `trust-host-key` / `cancel-host-key` 确认卡完成固定）；`known-host-reset-{id}` 展开警告条，`known-host-reset-confirm-{id}` 调用 `reset_host_key_blocking` 清除指纹并刷新模型，`known-host-reset-cancel-{id}` 取消；预览模式确认重置时提示无法写入。
+- 数据来自主机模型的 `host_key`：`fingerprint`、`algorithm`、`verified_at`。
+
+### 设置对话框
+
+- 入口：侧栏底部 `open-settings`、折叠图标栏的设置图标、命令面板「打开设置」；窗口 `settings-dialog` 为 560px 居中弹层，底部「完成」（`settings-done`）或右上角关闭（`settings-close`）。
+- 界面：`settings-sidebar` 切换侧栏折叠（与 `toggle-sidebar` / `⌘B` 同一状态）；`settings-host-view-list` / `settings-host-view-grid` 切换主机列表/网格视图。
+- 终端与监控：`settings-font-dec` / `settings-font-inc` 调整终端字号（9–20px）；`settings-auto-refresh` 切换系统监控自动刷新；全部即时生效并复用已有持久化键（`ui.sidebarCollapsed`、`ui.terminalFontSize`、`autoRefresh`）。
+- 工作区信息卡：工作区名称、数据目录（或预览说明）与主机/在线数量；页脚说明偏好只保存在本地工作区。
+
 ### 模块页（AI）
 
 - 统一的模块预览页：eyebrow、标题、摘要、当前节点上下文、返回按钮；离线时显示锁定横幅并淡出内容。
@@ -189,8 +203,10 @@
 - 主机页：`node-search`、`quick-connect`、`new-node`、`filter-all`、`filter-group-{n}`、`edit-node`、`delete-node`。
 - 主机视图与快捷指令：`host-view-list`、`host-view-grid`、`snippets-scroll`、`snippet-name-input`、`snippet-command-input`、`snippet-save`、`snippet-cancel`、`snippet-run-{id}`、`snippet-copy-{id}`、`snippet-edit-{id}`、`snippet-delete-{id}`。
 - 会话日志：`nav-logs`、`session-log-tabs`、`session-log-tab-{id}`、`session-log-scroll`、`session-log-copy`、`session-log-export`、`session-log-clear`、`logs-open-terminal`。
+- 已知主机：`nav-known-hosts`、`known-hosts-scroll`、`known-host-probe-{id}`、`known-host-reset-{id}`、`known-host-reset-confirm-{id}`、`known-host-reset-cancel-{id}`。
+- 设置：`open-settings`、`settings-dialog`、`settings-close`、`settings-done`、`settings-sidebar`、`settings-host-view-list`、`settings-host-view-grid`、`settings-font-dec`、`settings-font-inc`、`settings-auto-refresh`。
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`、`terminal-search-open`、`terminal-search-input`、`terminal-search-prev`、`terminal-search-next`、`terminal-search-close`。
-- 终端字号：`terminal-font-dec`、`terminal-font-inc`。
+- 终端字号与屏幕复制：`terminal-font-dec`、`terminal-font-inc`、`terminal-copy-screen`。
 - 文件工作台：`file-up`、`files-refresh`、`files-sort`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`files-bookmark-toggle`、`file-bookmark-{index}`、`file-recent-{index}`、`file-download-dir-{name}`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。
 - 文本编辑器：`file-editor`、`editor-dirty`、`editor-find-replace`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
 - 系统中心：`system-refresh`、`system-auto-refresh`、`start-system-inventory`、`system-dashboard`、`system-retry`、`system-preview`。
@@ -214,10 +230,12 @@ open -n --env ORBITDESK_PREVIEW_SECTION=terminal "build/OrbitDesk Native Preview
 open -n --env ORBITDESK_PREVIEW_SECTION=files "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=system "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=logs "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_SECTION=known-hosts "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=ai "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SECTION=snippets "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_SIDEBAR=collapsed "build/OrbitDesk Native Preview.app"
 open -n --env ORBITDESK_PREVIEW_HOST_VIEW=grid "build/OrbitDesk Native Preview.app"
+open -n --env ORBITDESK_PREVIEW_SETTINGS=1 "build/OrbitDesk Native Preview.app"
 
 # 选中节点 / 打开弹层
 open -n --env ORBITDESK_PREVIEW_NODE=2 "build/OrbitDesk Native Preview.app"
@@ -232,7 +250,7 @@ open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace --env ORBITDESK_PREVI
 open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace --env ORBITDESK_PREVIEW_SECTION=terminal --env ORBITDESK_PREVIEW_TERMINAL=start "build/OrbitDesk Native Preview.app"
 ```
 
-`ORBITDESK_PREVIEW_SECTION`、`ORBITDESK_PREVIEW_NODE`、`ORBITDESK_PREVIEW_DIALOG`、`ORBITDESK_PREVIEW_TERMINAL`、`ORBITDESK_PREVIEW_SIDEBAR` 与 `ORBITDESK_PREVIEW_HOST_VIEW` 仅用于预览截图，不影响真实工作区。
+`ORBITDESK_PREVIEW_SECTION`、`ORBITDESK_PREVIEW_NODE`、`ORBITDESK_PREVIEW_DIALOG`、`ORBITDESK_PREVIEW_TERMINAL`、`ORBITDESK_PREVIEW_SIDEBAR`、`ORBITDESK_PREVIEW_HOST_VIEW` 与 `ORBITDESK_PREVIEW_SETTINGS` 仅用于预览截图，不影响真实工作区。
 
 ## 9. 截图
 
@@ -241,6 +259,8 @@ open -n --env ORBITDESK_NATIVE_DATA_DIR=/path/to/workspace --env ORBITDESK_PREVI
 - 侧栏折叠：`docs/screenshots/native-sidebar-collapsed.png`
 - 快捷指令：`docs/screenshots/native-snippets.png`
 - 会话日志：`docs/screenshots/native-session-logs.png`
+- 已知主机：`docs/screenshots/native-known-hosts.png`
+- 设置对话框：`docs/screenshots/native-settings.png`
 - 离线节点与门控：`docs/screenshots/native-offline.png`
 - 原生终端（预览）：`docs/screenshots/native-terminal.png`
 - 终端就绪页：`docs/screenshots/native-terminal-ready.png`

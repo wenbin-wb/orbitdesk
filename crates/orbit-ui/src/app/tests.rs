@@ -303,6 +303,7 @@ fn terminal_font_zoom_buttons_update_preview_terminal(cx: &mut TestAppContext) {
         window.render_frame(app);
         assert!(window.try_find("terminal-font-inc").is_some());
         assert!(window.try_find("terminal-font-dec").is_some());
+        assert!(window.try_find("terminal-copy-screen").is_some());
 
         window.click("terminal-font-inc", app);
         window.render_frame(app);
@@ -342,6 +343,80 @@ fn terminal_font_zoom_persists_in_workspace_settings(cx: &mut TestAppContext) {
             .and_then(|value| value.as_f64()),
         Some(13.5)
     );
+}
+
+#[gpui_kit::test]
+fn known_hosts_page_lists_fingerprints_and_confirms_reset(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("nav-known-hosts", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).model.active_section, AppSection::KnownHosts);
+        assert!(window.try_find("known-hosts-scroll").is_some());
+        assert!(window.try_find("known-host-probe-gpu-lab-03").is_some());
+
+        window.click("known-host-reset-gpu-lab-03", app);
+        window.render_frame(app);
+        assert_eq!(
+            view.read(app).known_host_reset_confirm.as_deref(),
+            Some("gpu-lab-03")
+        );
+        assert!(
+            window
+                .try_find("known-host-reset-confirm-gpu-lab-03")
+                .is_some()
+        );
+
+        window.click("known-host-reset-cancel-gpu-lab-03", app);
+        window.render_frame(app);
+        assert!(view.read(app).known_host_reset_confirm.is_none());
+
+        window.click("known-host-reset-gpu-lab-03", app);
+        window.render_frame(app);
+        window.click("known-host-reset-confirm-gpu-lab-03", app);
+        window.render_frame(app);
+        assert!(view.read(app).model.activity.contains("预览工作区"));
+        assert!(view.read(app).known_host_reset_confirm.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn settings_dialog_toggles_preferences_and_closes(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("open-settings", app);
+        window.render_frame(app);
+        assert!(view.read(app).settings_open);
+        assert!(window.try_find("settings-dialog").is_some());
+
+        window.click("settings-sidebar", app);
+        window.render_frame(app);
+        assert!(view.read(app).sidebar_collapsed);
+
+        window.click("settings-host-view-grid", app);
+        window.render_frame(app);
+        assert_eq!(view.read(app).host_view, super::HostViewMode::Grid);
+
+        window.click("settings-font-inc", app);
+        window.render_frame(app);
+        assert!((view.read(app).terminal_font_size - 13.5).abs() < 0.01);
+
+        window.click("settings-auto-refresh", app);
+        window.render_frame(app);
+        assert!(!view.read(app).system_auto_refresh);
+
+        window.click("settings-done", app);
+        window.render_frame(app);
+        assert!(!view.read(app).settings_open);
+        assert!(window.try_find("settings-dialog").is_none());
+        assert!(window.try_find("expand-sidebar").is_some());
+    });
 }
 
 #[gpui_kit::test]

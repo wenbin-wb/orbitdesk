@@ -41,8 +41,10 @@ mod dialogs;
 mod files;
 mod fleet;
 mod forwards;
+mod known_hosts;
 mod logs;
 mod palette;
+mod settings;
 mod shell;
 mod snippets;
 mod system;
@@ -109,6 +111,8 @@ pub struct OrbitShell {
     system_refresh_generation: u64,
     terminal_font_size: f32,
     log_status: Option<String>,
+    known_host_reset_confirm: Option<String>,
+    settings_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +153,7 @@ enum PaletteAction {
     RestoreBackup,
     PortForwards,
     ToggleSidebar,
+    OpenSettings,
 }
 
 struct SystemState {
@@ -477,6 +482,8 @@ impl OrbitShell {
             system_refresh_generation: 0,
             terminal_font_size: 12.5,
             log_status: None,
+            known_host_reset_confirm: None,
+            settings_open: false,
         };
         if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
             && let Some(section) = preview_section(&section)
@@ -493,6 +500,9 @@ impl OrbitShell {
         }
         if env::var("ORBITDESK_PREVIEW_HOST_VIEW").is_ok_and(|value| value == "grid") {
             shell.host_view = HostViewMode::Grid;
+        }
+        if env::var("ORBITDESK_PREVIEW_SETTINGS").is_ok_and(|value| value == "1") {
+            shell.settings_open = true;
         }
         shell
     }
@@ -547,6 +557,8 @@ impl OrbitShell {
                     system_refresh_generation: 0,
                     terminal_font_size: 12.5,
                     log_status: None,
+                    known_host_reset_confirm: None,
+                    settings_open: false,
                 }
             }
             Ok(_) => {
@@ -609,6 +621,8 @@ impl OrbitShell {
                     system_refresh_generation: 0,
                     terminal_font_size,
                     log_status: None,
+                    known_host_reset_confirm: None,
+                    settings_open: false,
                 };
                 if shell.system_auto_refresh {
                     shell.start_system_auto_refresh(cx);
@@ -659,6 +673,8 @@ impl OrbitShell {
             system_refresh_generation: 0,
             terminal_font_size: 12.5,
             log_status: None,
+            known_host_reset_confirm: None,
+            settings_open: false,
         }
     }
 
@@ -771,7 +787,11 @@ impl OrbitShell {
             AppSection::Terminal => self.open_terminal_for_selected(window, cx),
             AppSection::Files => self.open_files_for_selected(cx),
             AppSection::System => self.open_system_for_selected(cx),
-            AppSection::Fleet | AppSection::Ai | AppSection::Snippets | AppSection::Logs => {}
+            AppSection::Fleet
+            | AppSection::Ai
+            | AppSection::Snippets
+            | AppSection::Logs
+            | AppSection::KnownHosts => {}
         }
         cx.notify();
     }
@@ -783,6 +803,7 @@ impl OrbitShell {
             AppSection::Files => self.files_view(cx),
             AppSection::System => self.system_view(cx),
             AppSection::Logs => self.logs_view(cx),
+            AppSection::KnownHosts => self.known_hosts_view(cx),
             AppSection::Ai => self.module_page(AppSection::Ai, cx),
             AppSection::Snippets => self.snippets_view(cx),
         }
@@ -901,6 +922,8 @@ impl Render for OrbitShell {
                     root = root.child(self.node_editor_overlay(editor, cx));
                 } else if let Some(confirm) = self.delete_confirm.as_ref() {
                     root = root.child(self.delete_confirm_overlay(confirm, cx));
+                } else if self.settings_open {
+                    root = root.child(self.settings_overlay(cx));
                 }
                 root.into_any_element()
             }
@@ -1015,6 +1038,7 @@ fn preview_section(value: &str) -> Option<AppSection> {
         "files" => Some(AppSection::Files),
         "system" => Some(AppSection::System),
         "logs" => Some(AppSection::Logs),
+        "known-hosts" => Some(AppSection::KnownHosts),
         "ai" => Some(AppSection::Ai),
         "snippets" => Some(AppSection::Snippets),
         _ => None,

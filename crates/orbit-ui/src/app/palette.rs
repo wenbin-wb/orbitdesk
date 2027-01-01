@@ -115,6 +115,7 @@ impl OrbitShell {
                 self.persist_sidebar_collapsed();
                 cx.notify();
             }
+            PaletteAction::OpenSettings => self.open_settings(cx),
         }
     }
 
@@ -187,6 +188,12 @@ impl OrbitShell {
             label: "切换侧栏折叠".to_owned(),
             detail: "折叠或展开左侧导航".to_owned(),
             action: PaletteAction::ToggleSidebar,
+        });
+        commands.push(PaletteCommand {
+            id: "action-open-settings".to_owned(),
+            label: "打开设置".to_owned(),
+            detail: "界面、终端与监控偏好".to_owned(),
+            action: PaletteAction::OpenSettings,
         });
         if self.is_runtime_open() {
             commands.push(PaletteCommand {

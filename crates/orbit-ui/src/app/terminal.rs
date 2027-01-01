@@ -1066,6 +1066,7 @@ impl OrbitShell {
         let font_size = self.terminal_font_size;
         let row_height = terminal_row_height_for_font(font_size);
         let lines = terminal_lines(snapshot, &mono, font_size, row_height);
+        let screen_text = snapshot_plain_text(snapshot);
         let cols = usize::from(snapshot.size.cols);
         let rows = usize::from(snapshot.size.rows);
         let cell_width = mono_cell_width(mono.as_ref(), font_size);
@@ -1269,6 +1270,29 @@ impl OrbitShell {
                                 .test_support(),
                         )
                     })
+                    .child(
+                        div()
+                            .id("terminal-copy-screen")
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::surface_raised()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    screen_text.clone(),
+                                ));
+                                this.model.activity = format!(
+                                    "已复制终端屏幕（{} 字符）",
+                                    screen_text.chars().count()
+                                );
+                                cx.notify();
+                            }))
+                            .child(theme::icon(IconName::Copy, 13., theme::text_muted()))
+                            .test_support(),
+                    )
                     .child(
                         h_flex()
                             .flex_shrink_0()
