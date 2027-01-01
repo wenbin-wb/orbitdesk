@@ -116,13 +116,19 @@
 
 - 打开方式：顶栏「命令」按钮，或快捷键 macOS `⌘K`、Windows/Linux `Ctrl+K`（终端输入焦点下改用 `Ctrl+Shift+P`，避免与 readline `Ctrl+K` 冲突）；面板打开时再次按快捷键切换关闭。
 - 浮层（`command-palette`）：560px 居中的搜索输入（`palette-input`）与结果列表（`palette-command-{id}`），空结果显示「没有匹配的命令」；输入变化实时过滤并重置选中项。
-- 命令范围：页面导航（机群/终端/文件/系统/AI）、按名称或地址切换节点、新建/编辑/删除当前节点、为在线节点打开终端、打开服务器内网、探测主机密钥、刷新工作区/文件目录/系统信息，以及已解锁工作区的「导出加密备份」「恢复加密备份」。
+- 命令范围：页面导航（机群/终端/文件/系统/AI）、按名称或地址切换节点、新建/编辑/删除当前节点、为在线节点打开终端、打开服务器内网、探测主机密钥、刷新工作区/文件目录/系统信息，以及已解锁工作区的「导出加密备份」「恢复加密备份」「管理本地端口转发」。
 
 ### 加密备份对话框
 
 - 命令面板的「导出加密备份」/「恢复加密备份」打开 `backup-dialog`；导出选择保存位置，恢复选择已有备份文件。路径可通过 `backup-path` 手输或 `backup-pick-path` 调用系统路径选择器。
 - `backup-password` 为 8–128 字符的独立备份口令；导出还需 `backup-confirm` 二次确认。提交显示 `backup-status`，失败显示 `backup-error` 且保留输入以修正。
 - 恢复成功后关闭终端与工作台缓存并重新读取工作区；恢复前快照路径显示在状态栏。若备份中的工作区受密码保护，则切回锁屏并要求原工作区密码。
+
+### 端口转发对话框
+
+- 终端工具条 `open-port-forwards` 或命令面板打开 `forward-dialog`。对话框按当前选中节点展示活动转发，`forward-list` 每项显示 `127.0.0.1:本地端口 → 远端主机:远端端口` 与所属节点，并通过 `forward-stop-{id}` 显式停止。
+- 新建表单包含 `forward-local-port`、`forward-remote-host`、`forward-remote-port` 与 `forward-submit`；仅当前节点在线时可启动，端口限定 1–65535。`forward-status` 展示启动/停止结果，`forward-error` 展示校验或 SSH 错误。
+- 传输层只绑定回环地址，最大 64 个并发连接、20 秒连接超时；停止转发、锁定或恢复工作区会关闭监听与对应 SSH 连接。
 - 键盘：↑↓（或 Ctrl+P/Ctrl+N）循环选择、Enter 执行、Esc 关闭并把焦点恢复到打开前的控件；点击结果同样执行并关闭。
 - 预览：`ORBITDESK_PREVIEW_PALETTE=1` 在启动时直接展开命令面板。
 
@@ -154,6 +160,7 @@
 - 命令面板：`open-command-palette`、`command-palette`、`palette-input`、`palette-command-{id}`。
 - 节点编辑器：`node-form-name/host/port/user/password/group/remark/proxy/key-path`、`auth-password` / `auth-key`、`node-form-submit`、`node-modal-cancel/close`、`node-form-error`、`node-reset-host-key`、`node-reset-host-key-confirm/cancel`、`delete-confirm/cancel`、`delete-error`。
 - 加密备份：`backup-dialog`、`backup-path`、`backup-pick-path`、`backup-password`、`backup-confirm`、`backup-submit`、`backup-cancel`、`backup-close`、`backup-status`、`backup-error`。
+- 端口转发：`open-port-forwards`、`forward-dialog`、`forward-list`、`forward-local-port`、`forward-remote-host`、`forward-remote-port`、`forward-submit`、`forward-stop-{id}`、`forward-status`、`forward-error`、`forward-close`、`forward-cancel`。
 
 ## 8. 预览与验收
 

@@ -533,6 +533,109 @@ fn workspace_backup_dialog_exports_and_restores_workspace(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn port_forward_dialog_validates_and_surfaces_host_key_gate(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let runtime = NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+    let node = runtime
+        .create_node_blocking(MachineInput {
+            name: Some("Forward Node".to_owned()),
+            host: Some("127.0.0.1".to_owned()),
+            port: Some(22),
+            user: Some("ops".to_owned()),
+            auth_method: Some("password".to_owned()),
+            auth_value: Some(SecretString::from("secret")),
+            ..MachineInput::default()
+        })
+        .expect("create node");
+    runtime
+        .record_status_blocking(
+            node.id.as_str(),
+            MachineStatusReport {
+                status: MachineStatus::Online,
+                checked_at: Some(1),
+                latency_ms: Some(8),
+                refresh_error: None,
+            },
+        )
+        .expect("record online");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+
+    cx.update(|window, app| {
+        view.update(app, |shell, cx| {
+            shell.open_port_forward_dialog(window, cx);
+        });
+        window.render_frame(app);
+        assert!(window.try_find("forward-dialog").is_some());
+        let (local_port, remote_host, remote_port) = {
+            let dialog = view
+                .read(app)
+                .forward_dialog
+                .as_ref()
+                .expect("forward dialog");
+            (
+                dialog.local_port.clone(),
+                dialog.remote_host.clone(),
+                dialog.remote_port.clone(),
+            )
+        };
+        local_port.update(app, |state, cx| state.set_value("0", window, cx));
+        window.render_frame(app);
+        window.click("forward-submit", app);
+        window.render_frame(app);
+        assert!(
+            view.read(app)
+                .forward_dialog
+                .as_ref()
+                .and_then(|dialog| dialog.error.as_deref())
+                .unwrap_or_default()
+                .contains("本地端口")
+        );
+
+        local_port.update(app, |state, cx| state.set_value("8080", window, cx));
+        remote_host.update(app, |state, cx| state.set_value("127.0.0.1", window, cx));
+        remote_port.update(app, |state, cx| state.set_value("80", window, cx));
+        window.render_frame(app);
+        window.click("forward-submit", app);
+        window.render_frame(app);
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        let failed = cx.update(|_, app| {
+            view.read(app)
+                .forward_dialog
+                .as_ref()
+                .is_some_and(|dialog| {
+                    !dialog.busy
+                        && dialog
+                            .error
+                            .as_deref()
+                            .unwrap_or_default()
+                            .contains("SSH_HOST_KEY_UNKNOWN")
+                })
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "port forward error timed out"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        assert!(window.try_find("forward-error").is_some());
+        window.click("forward-cancel", app);
+        window.render_frame(app);
+        assert!(view.read(app).forward_dialog.is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn preview_mode_node_editor_explains_that_changes_are_not_persisted(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());

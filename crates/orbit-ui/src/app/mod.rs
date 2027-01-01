@@ -40,6 +40,7 @@ mod common;
 mod dialogs;
 mod files;
 mod fleet;
+mod forwards;
 mod palette;
 mod shell;
 mod system;
@@ -50,6 +51,7 @@ mod tests;
 use self::backup::BackupDialog;
 use self::common::*;
 use self::files::*;
+use self::forwards::PortForwardDialog;
 use self::palette::*;
 use self::terminal::*;
 
@@ -84,6 +86,7 @@ pub struct OrbitShell {
     file_editor: Option<FileEditor>,
     hex_viewer: Option<HexViewer>,
     backup_dialog: Option<BackupDialog>,
+    forward_dialog: Option<PortForwardDialog>,
     system_state: Option<SystemState>,
     command_palette: Option<CommandPalette>,
     shell_focus: Option<FocusHandle>,
@@ -119,6 +122,7 @@ enum PaletteAction {
     RefreshSystem,
     ExportBackup,
     RestoreBackup,
+    PortForwards,
 }
 
 struct SystemState {
@@ -418,6 +422,7 @@ impl OrbitShell {
             file_editor: None,
             hex_viewer: None,
             backup_dialog: None,
+            forward_dialog: None,
             system_state: None,
             command_palette: None,
             shell_focus: None,
@@ -467,6 +472,7 @@ impl OrbitShell {
                     file_editor: None,
                     hex_viewer: None,
                     backup_dialog: None,
+                    forward_dialog: None,
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
@@ -494,6 +500,7 @@ impl OrbitShell {
                     file_editor: None,
                     hex_viewer: None,
                     backup_dialog: None,
+                    forward_dialog: None,
                     system_state: None,
                     command_palette: None,
                     shell_focus: None,
@@ -525,6 +532,7 @@ impl OrbitShell {
             file_editor: None,
             hex_viewer: None,
             backup_dialog: None,
+            forward_dialog: None,
             system_state: None,
             command_palette: None,
             shell_focus: None,
@@ -743,6 +751,8 @@ impl Render for OrbitShell {
                     root = root.child(self.command_palette_overlay(palette, cx));
                 } else if let Some(dialog) = self.backup_dialog.as_ref() {
                     root = root.child(self.backup_dialog_overlay(dialog, window, cx));
+                } else if let Some(dialog) = self.forward_dialog.as_ref() {
+                    root = root.child(self.forward_dialog_overlay(dialog, cx));
                 } else if let Some(editor) = self.node_editor.as_ref() {
                     root = root.child(self.node_editor_overlay(editor, cx));
                 } else if let Some(confirm) = self.delete_confirm.as_ref() {

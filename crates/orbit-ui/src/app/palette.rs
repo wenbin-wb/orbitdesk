@@ -109,6 +109,7 @@ impl OrbitShell {
             PaletteAction::RefreshSystem => self.refresh_system(cx),
             PaletteAction::ExportBackup => self.open_backup_export(window, cx),
             PaletteAction::RestoreBackup => self.open_backup_restore(window, cx),
+            PaletteAction::PortForwards => self.open_port_forward_dialog(window, cx),
         }
     }
 
@@ -188,6 +189,12 @@ impl OrbitShell {
                 label: "恢复加密备份".to_owned(),
                 detail: "恢复前自动保存工作区快照并支持失败回滚".to_owned(),
                 action: PaletteAction::RestoreBackup,
+            });
+            commands.push(PaletteCommand {
+                id: "action-port-forwards".to_owned(),
+                label: "管理本地端口转发".to_owned(),
+                detail: "仅监听 127.0.0.1，经 SSH direct-tcpip 访问远端服务".to_owned(),
+                action: PaletteAction::PortForwards,
             });
         }
         if self.file_browser.is_some() {

@@ -13,12 +13,12 @@
 - `orbit-storage`：SQLite schema v1、旧 `orbit-data.json` 无损导入、事务回滚、一致性备份/恢复、旧金库/密码 hash/字段加密兼容，以及 SQLite+金库端口适配已实现并通过 27 项测试。
 - `orbit-platform`：服务器内网 URL 规范化、Chromium 候选探测、隔离 Profile、SOCKS 启动参数与异步进程管理器已实现并通过 15 项测试。
 - `orbit-runtime`：节点/SQLite/主机信任、SSH 终端、SFTP 浏览/上传下载/编辑器/权限/复制粘贴/文件夹递归上传/目录导航持久化、只读系统盘点、原生加密备份导出/恢复与失败回滚均已完成，并通过 26 项测试（功能明细见第 12 节）。
-- `orbit-transport`：纯 Rust SSH、主机密钥探测、known_hosts、PTY/Shell、SFTP 子系统客户端（目录、流式下载、流式上传、取消清理、stat/读写与期望版本校验）、direct-tcpip、本地 SOCKS5 与 BrowserManager TunnelProvider 已完成，20 项测试通过。
+- `orbit-transport`：纯 Rust SSH、主机密钥探测、known_hosts、PTY/Shell、SFTP 子系统客户端（目录、流式下载、流式上传、取消清理、stat/读写与期望版本校验）、direct-tcpip、本地 SOCKS5、固定目标本地端口转发服务器与 BrowserManager TunnelProvider 已完成，23 项测试通过。
 - `orbit-terminal`：Alacritty 终端状态机、ANSI/颜色/CJK、备用屏幕、回滚与事件快照、PageUp/PageDown/Top/Bottom 回滚控制、全历史大小写不敏感搜索与定位已完成并通过 4 项测试。
 - `orbit-sync`：旧备份与云同步加密信封 Node 逐字节兼容、原生 SQLite 工作区加密备份信封（AES-256-GCM + scrypt）已完成并通过 6 项测试。
-- `orbit-ui` / `orbit-desktop`：原创中性深色工作台设计系统、主机页、终端多标签/回看/选区复制/搜索、文件工作台（排序/收藏/上传/文件夹递归上传/复制剪切粘贴/权限/编辑器/查找替换/十六进制预览）、系统中心、命令面板（含加密备份导出/恢复对话框）、节点编辑器、锁定与浏览器入口均已完成，并通过 26 项 UI/模型测试；macOS 预览 `.app` 可生成并直接打开。
+- `orbit-ui` / `orbit-desktop`：原创中性深色工作台设计系统、主机页、终端多标签/回看/选区复制/搜索、文件工作台（排序/收藏/上传/文件夹递归上传/复制剪切粘贴/权限/编辑器/查找替换/十六进制预览）、系统中心、命令面板（含加密备份与端口转发对话框）、节点编辑器、锁定与浏览器入口均已完成，并通过 27 项 UI/模型测试；macOS 预览 `.app` 可生成并直接打开。
 - 文件权限：SFTP 列表显示八进制权限，支持 `0000-7777` 八进制输入、显式确认、非法模式与根目录保护，并在修改时保留文件类型位。
-- 当前共 141 项 Rust 测试与旧线 693 项 Node 测试全部通过。
+- 当前共 145 项 Rust 测试与旧线 693 项 Node 测试全部通过。
 - 尚未完成：跳板机/agent/FIDO、文件传输断点续传/限速/双栏/归档/书签、编辑器增强、备份与云同步客户端、终端分屏/选择/复制/搜索、三平台视觉与 IME 验证。
 
 ## 1. 机群与节点
@@ -122,7 +122,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 本机 Chromium 系浏览器 + 节点 SOCKS | P0 | 3/4C | orbit-tunnel + orbit-platform | 内网域名、节点 loopback、隔离 Profile | 实现中 |
 | 浏览器卸载/节点变化/退出清理 | P0 | 4C | 子进程与隧道生命周期 | 无残留进程/端口/Profile | 待开始 |
-| 本地端口转发与 SOCKS 隧道 | P0 | 3/4C | russh direct-tcpip + Tokio listener | 占用检测、失败清理、并发 | 实现中 |
+| 本地端口转发与 SOCKS 隧道 | P0 | 3/4C | russh direct-tcpip + Tokio listener | 固定目标本地转发（仅 `127.0.0.1`、最大 64 连接、20 秒连接超时、停止/锁定/恢复即释放监听与 SSH）及管理对话框已实现；远程转发与用户可管理的 SOCKS 入口待补 | 实现中 |
 | Firefox 专用 Profile 适配 | P1 | 4C | 独立浏览器适配器 | 代理生效、隔离、退出清理 | 待开始 |
 | Safari/系统全局代理 | P2 | 不实现 | 不修改全局网络设置 | 明确提示不支持 | 延后 |
 
@@ -213,7 +213,8 @@
 
 ### 转发与网络
 
-- [ ] 本地/远程端口转发、SOCKS5、HTTP CONNECT、远程 SOCKS5，仅监听回环地址，显式启停并随所属会话回收。
+- [x] 本地端口转发：仅监听 `127.0.0.1`，经 SSH direct-tcpip 访问远端主机/端口，支持显式启停、连接并发上限、超时与锁定/恢复时自动回收。
+- [ ] 远程端口转发、用户管理的 SOCKS5/HTTP CONNECT 与远程 SOCKS5 入口。
 - [ ] 全局出站代理、按主机代理策略、`ProxyCommand`、多跳跳板链逐跳主机密钥与认证。
 - [ ] X11 转发、端口占用检测与失败清理。
 

@@ -50,6 +50,7 @@ impl OrbitShell {
         self.command_palette = None;
         self.node_editor = None;
         self.delete_confirm = None;
+        self.forward_dialog = None;
         let path = cx.new(|cx| {
             InputState::new(window, cx).placeholder(match mode {
                 BackupDialogMode::Export => "备份文件保存路径，例如 ~/orbitdesk-backup.orbitbackup",
@@ -268,6 +269,7 @@ impl OrbitShell {
                 self.command_palette = None;
                 self.node_editor = None;
                 self.delete_confirm = None;
+                self.forward_dialog = None;
                 let runtime = self.runtime_for_restore();
                 let message = format!(
                     "已恢复加密备份 · 恢复前快照：{}",

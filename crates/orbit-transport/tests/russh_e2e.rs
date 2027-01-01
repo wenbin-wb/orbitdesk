@@ -10,8 +10,9 @@ use orbit_platform::browser_manager::{
     BrowserManagerDependencies, BrowserManagerError, MachineResolver, ProcessLauncher,
 };
 use orbit_transport::{
-    DirectTcpIpConnector, FixedSshConnectorFactory, HostKeyPolicy, SocksConfig, SshAuth, SshConfig,
-    SshConnection, SshEndpoint, SshSocksSession, SshTimeouts, SshTunnelProvider, TransportError,
+    DirectTcpIpConnector, FixedSshConnectorFactory, HostKeyPolicy, LocalForwardConfig,
+    LocalForwardServer, SocksConfig, SshAuth, SshConfig, SshConnection, SshEndpoint,
+    SshSocksSession, SshTimeouts, SshTunnelProvider, TcpTarget, TransportError,
     host_key_fingerprint,
 };
 use rand::rngs::ThreadRng;
@@ -363,6 +364,38 @@ async fn password_ssh_direct_tcpip_roundtrips_through_local_socks5() {
 
     proxy.close().await.expect("close proxy");
     assert!(connection.is_closed().await);
+    assert!(connection.close().await.is_ok());
+}
+
+#[tokio::test]
+async fn local_port_forward_roundtrips_through_real_ssh_direct_tcpip() {
+    let server = EmbeddedSshServer::start("correct-password", None, rand::rng()).await;
+    let echo = EchoServer::start().await;
+    let config = password_config(&server, "correct-password");
+    let connection = Arc::new(
+        SshConnection::connect(&config, CancellationToken::new())
+            .await
+            .expect("connect ssh"),
+    );
+    let connector: Arc<dyn DirectTcpIpConnector> = connection.clone();
+    let forward = LocalForwardServer::start(
+        connector,
+        LocalForwardConfig {
+            bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            target: TcpTarget::new("127.0.0.1", echo.address.port()).expect("target"),
+            max_connections: 8,
+            connect_timeout: SSH_TIMEOUT,
+        },
+    )
+    .await
+    .expect("start local forward");
+
+    let mut stream = TcpStream::connect(forward.local_addr())
+        .await
+        .expect("connect local forward");
+    assert_echo(&mut stream, b"direct-tcpip-forward").await;
+    drop(stream);
+    forward.close().await;
     assert!(connection.close().await.is_ok());
 }
 

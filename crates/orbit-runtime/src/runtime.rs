@@ -37,6 +37,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::browser::{browser_runtime, build_browser_manager, build_ssh_config};
 use crate::error::RuntimeError;
+use crate::forward::{PortForwardInfo, PortForwardManager};
 use crate::inspect::{Inspection, inspect_workspace, security_is_empty};
 use crate::sftp::{
     DownloadedFile, FileRevision, HexPreview, LineEnding, SftpDirectory, TextEncoding, TextFile,
@@ -150,6 +151,7 @@ struct OpenState {
     service: Arc<NodeService>,
     repository: Arc<SqliteWorkspace>,
     browser: Arc<OnceCell<BrowserManager>>,
+    port_forwards: Arc<PortForwardManager>,
     status: RuntimeStatus,
 }
 
@@ -216,11 +218,24 @@ impl NativeRuntime {
             RuntimeState::Open(open) => open.browser.get().cloned(),
             RuntimeState::Locked(_) => None,
         };
+        let forwards = match &*state {
+            RuntimeState::Open(open) => Some(Arc::clone(&open.port_forwards)),
+            RuntimeState::Locked(_) => None,
+        };
         if let Some(manager) = browser
             && tokio::runtime::Handle::try_current().is_err()
             && let Ok(runtime) = browser_runtime()
         {
             let _ = runtime.block_on(manager.close_all());
+        }
+        if let Some(manager) = forwards {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    manager.close_all().await;
+                });
+            } else if let Ok(runtime) = browser_runtime() {
+                runtime.block_on(manager.close_all());
+            }
         }
         let inspection = inspect_workspace(&self.paths)?;
         let status = RuntimeStatus::from_security(&inspection.security);
@@ -482,6 +497,9 @@ impl NativeRuntime {
         if let Some(manager) = self.initialized_browser_manager()? {
             let _ = manager.close_all().await;
         }
+        if let Some(manager) = self.initialized_port_forwards()? {
+            manager.close_all().await;
+        }
         let repository = self.repository()?;
         let recovery_directory = self.paths.data_dir.join("backup-recovery");
         ensure_private_directory(&recovery_directory)?;
@@ -624,6 +642,83 @@ impl NativeRuntime {
 
     pub fn close_browsers_blocking(&self) -> Result<bool, RuntimeError> {
         browser_runtime()?.block_on(self.close_browsers())
+    }
+
+    pub async fn start_local_forward(
+        &self,
+        machine_id: &str,
+        local_port: u16,
+        remote_host: &str,
+        remote_port: u16,
+    ) -> Result<PortForwardInfo, RuntimeError> {
+        let machine = self.machine_for(machine_id).await?;
+        if machine.status == MachineStatus::Offline {
+            return Err(RuntimeError::InvalidArgument(
+                "节点离线，无法启动端口转发".to_owned(),
+            ));
+        }
+        let config = build_ssh_config(&machine, &self.paths.data_dir.join("known-hosts"))?;
+        let node_name = if machine.name.trim().is_empty() {
+            machine.host.clone()
+        } else {
+            machine.name.clone()
+        };
+        self.port_forwards()?
+            .start(
+                machine.id.as_str(),
+                &node_name,
+                config,
+                local_port,
+                remote_host,
+                remote_port,
+            )
+            .await
+    }
+
+    pub fn start_local_forward_blocking(
+        &self,
+        machine_id: &str,
+        local_port: u16,
+        remote_host: &str,
+        remote_port: u16,
+    ) -> Result<PortForwardInfo, RuntimeError> {
+        browser_runtime()?.block_on(self.start_local_forward(
+            machine_id,
+            local_port,
+            remote_host,
+            remote_port,
+        ))
+    }
+
+    pub async fn list_local_forwards(&self) -> Result<Vec<PortForwardInfo>, RuntimeError> {
+        Ok(self.port_forwards()?.list().await)
+    }
+
+    pub fn list_local_forwards_blocking(&self) -> Result<Vec<PortForwardInfo>, RuntimeError> {
+        browser_runtime()?.block_on(self.list_local_forwards())
+    }
+
+    pub async fn stop_local_forward(&self, id: u64) -> Result<bool, RuntimeError> {
+        if let Some(manager) = self.initialized_port_forwards()? {
+            manager.stop(id).await
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub fn stop_local_forward_blocking(&self, id: u64) -> Result<bool, RuntimeError> {
+        browser_runtime()?.block_on(self.stop_local_forward(id))
+    }
+
+    pub async fn close_all_local_forwards(&self) -> Result<(), RuntimeError> {
+        if let Some(manager) = self.initialized_port_forwards()? {
+            manager.close_all().await;
+        }
+        Ok(())
+    }
+
+    pub fn close_all_local_forwards_blocking(&self) -> Result<(), RuntimeError> {
+        browser_runtime()?.block_on(self.close_all_local_forwards())
     }
 
     pub async fn probe_host_key(&self, machine_id: &str) -> Result<HostKeyProbe, RuntimeError> {
@@ -1114,6 +1209,20 @@ impl NativeRuntime {
         }
     }
 
+    fn port_forwards(&self) -> Result<Arc<PortForwardManager>, RuntimeError> {
+        match &*self.state()? {
+            RuntimeState::Open(open) => Ok(Arc::clone(&open.port_forwards)),
+            RuntimeState::Locked(_) => Err(RuntimeError::Locked),
+        }
+    }
+
+    fn initialized_port_forwards(&self) -> Result<Option<Arc<PortForwardManager>>, RuntimeError> {
+        match &*self.state()? {
+            RuntimeState::Open(open) => Ok(Some(Arc::clone(&open.port_forwards))),
+            RuntimeState::Locked(_) => Ok(None),
+        }
+    }
+
     fn browser_parts(&self) -> Result<BrowserParts, RuntimeError> {
         let state = self.state()?;
         match &*state {
@@ -1188,6 +1297,7 @@ fn open_unprotected(
         repository: opened.workspace,
         service: opened.service,
         browser: Arc::new(OnceCell::new()),
+        port_forwards: Arc::new(PortForwardManager::new()),
         status: RuntimeStatus::Open {
             has_password: false,
         },
@@ -1244,6 +1354,7 @@ fn unlock_protected(
         repository: opened.workspace,
         service: opened.service,
         browser: Arc::new(OnceCell::new()),
+        port_forwards: Arc::new(PortForwardManager::new()),
         status: RuntimeStatus::Open { has_password: true },
     })
 }

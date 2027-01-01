@@ -870,6 +870,30 @@ impl OrbitShell {
             );
         }
         bar = bar.child(div().flex_1());
+        if self.is_runtime_open() {
+            bar = bar.child(
+                Button::new("open-port-forwards")
+                    .ghost()
+                    .h(px(28.))
+                    .px(px(8.))
+                    .rounded(px(7.))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_port_forward_dialog(window, cx);
+                    }))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(theme::icon(IconName::Network, 12., theme::text_muted()))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_body())
+                                    .child("端口转发"),
+                            ),
+                    ),
+            );
+        }
         if self.active_terminal.is_some() {
             bar = bar.child(
                 Button::new("close-terminal-session")
