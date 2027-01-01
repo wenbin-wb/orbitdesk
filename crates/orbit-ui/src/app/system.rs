@@ -91,6 +91,61 @@ impl OrbitShell {
         self.load_system_inventory(node_id, cx);
     }
 
+    pub(super) fn start_system_auto_refresh(&mut self, cx: &mut Context<Self>) {
+        self.system_refresh_generation = self.system_refresh_generation.wrapping_add(1);
+        let generation = self.system_refresh_generation;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(5)).await;
+                let keep_going = this.update(cx, |this, cx| {
+                    if this.system_refresh_generation != generation || !this.system_auto_refresh {
+                        return false;
+                    }
+                    if this.model.active_section == AppSection::System
+                        && this.is_runtime_open()
+                        && this
+                            .system_state
+                            .as_ref()
+                            .is_some_and(|state| !state.loading && state.inventory.is_some())
+                    {
+                        this.refresh_system(cx);
+                    }
+                    true
+                });
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn toggle_system_auto_refresh(&mut self, cx: &mut Context<Self>) {
+        self.system_auto_refresh = !self.system_auto_refresh;
+        if self.system_auto_refresh {
+            self.start_system_auto_refresh(cx);
+        } else {
+            self.system_refresh_generation = self.system_refresh_generation.wrapping_add(1);
+        }
+        self.persist_system_auto_refresh();
+        self.model.activity = if self.system_auto_refresh {
+            "已开启系统监控自动刷新（每 5 秒）".to_owned()
+        } else {
+            "已关闭系统监控自动刷新".to_owned()
+        };
+        cx.notify();
+    }
+
+    fn persist_system_auto_refresh(&self) {
+        if let Some(runtime) = self.open_runtime()
+            && let Ok(mut settings) = runtime.settings_blocking()
+        {
+            settings.auto_refresh = self.system_auto_refresh;
+            settings.auto_refresh_configured = true;
+            let _ = runtime.save_settings_blocking(settings);
+        }
+    }
+
     pub(super) fn system_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.model.selected().cloned();
         let online = selected.as_ref().is_some_and(NodeSummary::is_online);
@@ -525,6 +580,46 @@ impl OrbitShell {
             .child(div().flex_1())
             .when(node_id.is_some(), |this| {
                 this.child(
+                    Button::new("system-auto-refresh")
+                        .ghost()
+                        .h(px(28.))
+                        .px(px(8.))
+                        .rounded(px(6.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_system_auto_refresh(cx);
+                        }))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .child(theme::icon(
+                                    IconName::RefreshCw,
+                                    12.,
+                                    if self.system_auto_refresh {
+                                        theme::success()
+                                    } else {
+                                        theme::text_muted()
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(if self.system_auto_refresh {
+                                            theme::text_body()
+                                        } else {
+                                            theme::text_faint()
+                                        })
+                                        .child(if self.system_auto_refresh {
+                                            "自动 · 5s"
+                                        } else {
+                                            "自动刷新"
+                                        }),
+                                ),
+                        ),
+                )
+            })
+            .when(node_id.is_some(), |this| {
+                this.child(
                     Button::new("system-refresh")
                         .ghost()
                         .size(px(28.))
@@ -833,7 +928,15 @@ impl OrbitShell {
                         div()
                             .text_size(px(10.5))
                             .text_color(theme::text_faint())
-                            .child("自动刷新 · 只读盘点 · 刚刚同步"),
+                            .child(if node_id.is_some() {
+                                if self.system_auto_refresh {
+                                    "自动刷新 · 每 5 秒 · 只读盘点"
+                                } else {
+                                    "手动刷新 · 只读盘点"
+                                }
+                            } else {
+                                "预览数据 · 只读盘点"
+                            }),
                     ),
             );
 

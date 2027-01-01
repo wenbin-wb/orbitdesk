@@ -262,6 +262,31 @@ fn session_logs_page_shows_preview_and_clears_live_tab_output(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn system_auto_refresh_toggle_persists_in_workspace_settings(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let runtime = NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+    cx.update(|_, app| {
+        assert!(view.read(app).system_auto_refresh);
+        view.update(app, |shell, cx| shell.toggle_system_auto_refresh(cx));
+        assert!(!view.read(app).system_auto_refresh);
+    });
+
+    let reopened = NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("reopen");
+    let settings = reopened.settings_blocking().expect("settings");
+    assert!(!settings.auto_refresh);
+    assert!(!settings.auto_refresh_enabled());
+
+    cx.update(|_, app| {
+        view.update(app, |shell, cx| shell.toggle_system_auto_refresh(cx));
+        assert!(view.read(app).system_auto_refresh);
+    });
+    let settings = reopened.settings_blocking().expect("settings");
+    assert!(settings.auto_refresh);
+}
+
+#[gpui_kit::test]
 fn sidebar_state_and_snippets_persist_in_runtime_settings(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let temp = tempfile::tempdir().expect("tempdir");

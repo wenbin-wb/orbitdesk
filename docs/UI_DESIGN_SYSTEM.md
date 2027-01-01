@@ -121,7 +121,7 @@
 
 ### 系统中心（只读盘点）
 
-- 页头与两栏工作区：48px 页头横跨整个工作区，包含「系统中心」、主机名、只读盘点徽标与 OS/内核/架构/运行时间标签，最右为刷新按钮（`system-refresh`）。其下左侧为「主机详情」（网络/DNS/路由、Swap 与时间、systemd 与 Docker、进程与日志），右侧 340px 为「监控」停靠面板（`system-monitor`）。两栏标题 22px 行高、顶部对齐、各自独立滚动；离线或无选中节点时显示锁定/空状态。
+- 页头与两栏工作区：48px 页头横跨整个工作区，包含「系统中心」、主机名、只读盘点徽标与 OS/内核/架构/运行时间标签，最右为自动刷新开关（`system-auto-refresh`，真实工作区显示「自动 · 5s / 自动刷新」，对应工作区设置 `autoRefresh`）与刷新按钮（`system-refresh`）。自动刷新开启时每 5 秒在系统页且已有盘点结果时重新采集。其下左侧为「主机详情」（网络/DNS/路由、Swap 与时间、systemd 与 Docker、进程与日志），右侧 340px 为「监控」停靠面板（`system-monitor`）。两栏标题 22px 行高、顶部对齐、各自独立滚动；离线或无选中节点时显示锁定/空状态。
 - 真实工作区：进入系统页时通过 SSH exec 执行只读盘点脚本，读取主机名、OS、内核、架构、CPU 核数、1/5/15 分钟负载、内存、根分区、Swap、运行时间、DNS、路由、时区与 NTP 同步状态；`start-system-inventory` 就绪页、加载态、失败态（`system-retry`）与刷新时保留旧数据的错误横幅齐全。
 - 仪表盘（`system-dashboard`）：左侧为详情区；右侧监控面板顶部为 2×2 彩色指标卡——CPU（蓝）、内存（绿）、系统盘（琥珀）、网络（紫，地址数与监听端口数），显示主数值、说明与用量条；其下为 28px 行高的键值卡（主机名、系统、内核、架构、运行时间、负载、时区）与「自动刷新 · 只读盘点 · 刚刚同步」说明。
 - 只读细节面板：两列卡片展示 IP 地址与监听端口（chips，端口最多 12 个）、DNS 服务器与路由表（目标/网关/接口）、Swap 用量、时区/NTP/UTC 时间、失败的 systemd 单元（红色告警文本）与运行中的 Docker 容器（名称/镜像/状态）；下方整行卡片列出按 CPU 排序的 Top 8 进程（PID、命令、CPU%、MEM%）与最近 10 行系统日志。日志自动脱敏密码、令牌、Authorization、URL 凭据和私钥标记。缺失或未安装对应工具时显示空态文案，不影响其余指标。
@@ -191,7 +191,7 @@
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`、`terminal-search-open`、`terminal-search-input`、`terminal-search-prev`、`terminal-search-next`、`terminal-search-close`。
 - 文件工作台：`file-up`、`files-refresh`、`files-sort`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`files-bookmark-toggle`、`file-bookmark-{index}`、`file-recent-{index}`、`file-download-dir-{name}`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。
 - 文本编辑器：`file-editor`、`editor-dirty`、`editor-find-replace`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
-- 系统中心：`system-refresh`、`start-system-inventory`、`system-dashboard`、`system-retry`、`system-preview`。
+- 系统中心：`system-refresh`、`system-auto-refresh`、`start-system-inventory`、`system-dashboard`、`system-retry`、`system-preview`。
 - 系统操作确认：`system-restart-{unit}`、`system-container-start/restart/stop-{name}`、`system-action-dialog`、`system-action-confirm`、`system-action-cancel`、`system-action-error`。
 - 命令面板：`open-command-palette`、`command-palette`、`palette-input`、`palette-command-{id}`。
 - 节点编辑器：`node-form-name/host/port/user/password/group/remark/proxy/key-path`、`auth-password` / `auth-key`、`node-form-submit`、`node-modal-cancel/close`、`node-form-error`、`node-reset-host-key`、`node-reset-host-key-confirm/cancel`、`delete-confirm/cancel`、`delete-error`。

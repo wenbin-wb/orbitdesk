@@ -105,6 +105,8 @@ pub struct OrbitShell {
     snippet_error: Option<String>,
     host_view: HostViewMode,
     log_tab: Option<u64>,
+    system_auto_refresh: bool,
+    system_refresh_generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,6 +471,8 @@ impl OrbitShell {
             snippet_error: None,
             host_view: HostViewMode::List,
             log_tab: None,
+            system_auto_refresh: true,
+            system_refresh_generation: 0,
         };
         if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
             && let Some(section) = preview_section(&section)
@@ -535,6 +539,8 @@ impl OrbitShell {
                     snippet_error: None,
                     host_view: HostViewMode::List,
                     log_tab: None,
+                    system_auto_refresh: false,
+                    system_refresh_generation: 0,
                 }
             }
             Ok(_) => {
@@ -542,7 +548,12 @@ impl OrbitShell {
                 let snippets = load_snippets(&runtime);
                 let next_snippet_id = next_snippet_id(&snippets);
                 let sidebar_collapsed = load_sidebar_collapsed(&runtime);
-                Self {
+                let system_auto_refresh = runtime
+                    .settings_blocking()
+                    .ok()
+                    .map(|settings| settings.auto_refresh_enabled())
+                    .unwrap_or(true);
+                let mut shell = Self {
                     model,
                     binding: RuntimeBinding::Open { runtime },
                     password_input: None,
@@ -576,7 +587,13 @@ impl OrbitShell {
                     snippet_error: None,
                     host_view: HostViewMode::List,
                     log_tab: None,
+                    system_auto_refresh,
+                    system_refresh_generation: 0,
+                };
+                if shell.system_auto_refresh {
+                    shell.start_system_auto_refresh(cx);
                 }
+                shell
             }
             Err(error) => Self::from_startup_error(error.to_string()),
         }
@@ -618,6 +635,8 @@ impl OrbitShell {
             snippet_error: None,
             host_view: HostViewMode::List,
             log_tab: None,
+            system_auto_refresh: false,
+            system_refresh_generation: 0,
         }
     }
 
