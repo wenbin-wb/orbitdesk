@@ -107,6 +107,7 @@ pub struct OrbitShell {
     log_tab: Option<u64>,
     system_auto_refresh: bool,
     system_refresh_generation: u64,
+    terminal_font_size: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -473,6 +474,7 @@ impl OrbitShell {
             log_tab: None,
             system_auto_refresh: true,
             system_refresh_generation: 0,
+            terminal_font_size: 12.5,
         };
         if let Ok(section) = env::var("ORBITDESK_PREVIEW_SECTION")
             && let Some(section) = preview_section(&section)
@@ -541,6 +543,7 @@ impl OrbitShell {
                     log_tab: None,
                     system_auto_refresh: false,
                     system_refresh_generation: 0,
+                    terminal_font_size: 12.5,
                 }
             }
             Ok(_) => {
@@ -553,6 +556,18 @@ impl OrbitShell {
                     .ok()
                     .map(|settings| settings.auto_refresh_enabled())
                     .unwrap_or(true);
+                let terminal_font_size = runtime
+                    .settings_blocking()
+                    .ok()
+                    .and_then(|settings| {
+                        settings
+                            .extra
+                            .get("ui.terminalFontSize")
+                            .and_then(serde_json::Value::as_f64)
+                    })
+                    .map(|size| size as f32)
+                    .filter(|size| (9.0..=20.0).contains(size))
+                    .unwrap_or(12.5);
                 let mut shell = Self {
                     model,
                     binding: RuntimeBinding::Open { runtime },
@@ -589,6 +604,7 @@ impl OrbitShell {
                     log_tab: None,
                     system_auto_refresh,
                     system_refresh_generation: 0,
+                    terminal_font_size,
                 };
                 if shell.system_auto_refresh {
                     shell.start_system_auto_refresh(cx);
@@ -637,6 +653,7 @@ impl OrbitShell {
             log_tab: None,
             system_auto_refresh: false,
             system_refresh_generation: 0,
+            terminal_font_size: 12.5,
         }
     }
 

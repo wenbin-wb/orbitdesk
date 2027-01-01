@@ -3,6 +3,35 @@
 use super::*;
 
 impl OrbitShell {
+    pub(super) fn zoom_terminal_font(
+        &mut self,
+        delta: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = (self.terminal_font_size + delta).clamp(9.0, 20.0);
+        if (next - self.terminal_font_size).abs() < f32::EPSILON {
+            return;
+        }
+        self.terminal_font_size = next;
+        self.sync_terminal_sizes(window, cx);
+        self.persist_terminal_font_size();
+        self.model.activity = format!("终端字号 {next:.0}px");
+        cx.notify();
+    }
+
+    fn persist_terminal_font_size(&self) {
+        if let Some(runtime) = self.open_runtime()
+            && let Ok(mut settings) = runtime.settings_blocking()
+        {
+            settings.extra.insert(
+                "ui.terminalFontSize".to_owned(),
+                serde_json::json!(f64::from(self.terminal_font_size)),
+            );
+            let _ = runtime.save_settings_blocking(settings);
+        }
+    }
+
     pub(super) fn open_terminal_for_selected(
         &mut self,
         window: &mut Window,
@@ -40,7 +69,8 @@ impl OrbitShell {
             return;
         }
 
-        let (cols, rows) = terminal_size_for_window(window, self.sidebar_width());
+        let (cols, rows) =
+            terminal_size_for_window(window, self.sidebar_width(), self.terminal_font_size);
         let Some((emulator, snapshot)) = new_terminal_emulator(cols, rows) else {
             return;
         };
@@ -81,7 +111,8 @@ impl OrbitShell {
         let Some(runtime) = self.open_runtime() else {
             return;
         };
-        let (cols, rows) = terminal_size_for_window(window, self.sidebar_width());
+        let (cols, rows) =
+            terminal_size_for_window(window, self.sidebar_width(), self.terminal_font_size);
         let Some((emulator, snapshot)) = new_terminal_emulator(cols, rows) else {
             return;
         };
@@ -399,15 +430,17 @@ impl OrbitShell {
         };
         let cell_width = {
             let mono = cx.theme().mono_font_family.clone();
-            mono_cell_width(mono.as_ref(), 12.5)
+            mono_cell_width(mono.as_ref(), self.terminal_font_size)
         };
+        let row_height = terminal_row_height_for_font(self.terminal_font_size);
         let Some(live) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
             return;
         };
         let Some(bounds) = live.grid_bounds.get() else {
             return;
         };
-        let Some(point) = terminal_point_in_bounds(bounds, position, &live.snapshot, cell_width)
+        let Some(point) =
+            terminal_point_in_bounds(bounds, position, &live.snapshot, cell_width, row_height)
         else {
             return;
         };
@@ -428,8 +461,9 @@ impl OrbitShell {
         };
         let cell_width = {
             let mono = cx.theme().mono_font_family.clone();
-            mono_cell_width(mono.as_ref(), 12.5)
+            mono_cell_width(mono.as_ref(), self.terminal_font_size)
         };
+        let row_height = terminal_row_height_for_font(self.terminal_font_size);
         let Some(live) = self.terminal_tabs.iter_mut().find(|tab| tab.id == tab_id) else {
             return;
         };
@@ -439,7 +473,8 @@ impl OrbitShell {
         let Some(bounds) = live.grid_bounds.get() else {
             return;
         };
-        let Some(point) = terminal_point_in_bounds(bounds, position, &live.snapshot, cell_width)
+        let Some(point) =
+            terminal_point_in_bounds(bounds, position, &live.snapshot, cell_width, row_height)
         else {
             return;
         };
@@ -615,6 +650,7 @@ impl OrbitShell {
     }
 
     pub(super) fn handle_terminal_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let row_height = terminal_row_height_for_font(self.terminal_font_size);
         let Some(tab_id) = self.active_terminal else {
             return;
         };
@@ -631,7 +667,7 @@ impl OrbitShell {
         }
         let pixels = match event.delta {
             ScrollDelta::Pixels(delta) => delta.y.as_f32(),
-            ScrollDelta::Lines(delta) => delta.y * TERMINAL_ROW_HEIGHT,
+            ScrollDelta::Lines(delta) => delta.y * row_height,
         };
         if pixels == 0. {
             return;
@@ -641,13 +677,13 @@ impl OrbitShell {
             return;
         }
         let total = live.scroll_remainder + pixels;
-        let lines = (total / TERMINAL_ROW_HEIGHT).trunc();
+        let lines = (total / row_height).trunc();
         if lines == 0. {
             live.scroll_remainder = total;
             return;
         }
         let lines = lines as i32;
-        live.scroll_remainder = total - lines as f32 * TERMINAL_ROW_HEIGHT;
+        live.scroll_remainder = total - lines as f32 * row_height;
         let before = live.snapshot.display_offset;
         live.emulator.scroll_display(lines);
         live.snapshot = live.emulator.snapshot();
@@ -672,7 +708,8 @@ impl OrbitShell {
     }
 
     pub(super) fn sync_terminal_sizes(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (cols, rows) = terminal_size_for_window(window, self.sidebar_width());
+        let (cols, rows) =
+            terminal_size_for_window(window, self.sidebar_width(), self.terminal_font_size);
         let mut changed = false;
         for tab in &mut self.terminal_tabs {
             if tab.snapshot.size.cols == cols && tab.snapshot.size.rows == rows {
@@ -1026,10 +1063,12 @@ impl OrbitShell {
         let grid_bounds = live.map(|tab| tab.grid_bounds.clone());
         let selection = live.and_then(|tab| tab.selection);
         let search_state = live.and_then(|tab| tab.search.as_ref());
-        let lines = terminal_lines(snapshot, &mono);
+        let font_size = self.terminal_font_size;
+        let row_height = terminal_row_height_for_font(font_size);
+        let lines = terminal_lines(snapshot, &mono, font_size, row_height);
         let cols = usize::from(snapshot.size.cols);
         let rows = usize::from(snapshot.size.rows);
-        let cell_width = mono_cell_width(mono.as_ref(), 12.5);
+        let cell_width = mono_cell_width(mono.as_ref(), font_size);
         let cursor_row = snapshot.cursor.line + i32::try_from(snapshot.display_offset).unwrap_or(0);
         let show_cursor = snapshot.cursor.visible
             && cursor_row >= 0
@@ -1231,6 +1270,52 @@ impl OrbitShell {
                         )
                     })
                     .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .id("terminal-font-dec")
+                                    .size(px(22.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.))
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(theme::surface_raised()))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.zoom_terminal_font(-1.0, window, cx);
+                                    }))
+                                    .child(theme::icon(IconName::Minus, 12., theme::text_muted()))
+                                    .test_support(),
+                            )
+                            .child(
+                                div()
+                                    .w(px(38.))
+                                    .text_center()
+                                    .text_size(px(10.5))
+                                    .text_color(theme::text_faint())
+                                    .child(format!("{font_size:.0}px")),
+                            )
+                            .child(
+                                div()
+                                    .id("terminal-font-inc")
+                                    .size(px(22.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.))
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(theme::surface_raised()))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.zoom_terminal_font(1.0, window, cx);
+                                    }))
+                                    .child(theme::icon(IconName::Plus, 12., theme::text_muted()))
+                                    .test_support(),
+                            ),
+                    )
+                    .child(
                         div()
                             .text_size(px(10.5))
                             .text_color(theme::text_faint())
@@ -1269,6 +1354,7 @@ impl OrbitShell {
                                     selection,
                                     snapshot,
                                     cell_width,
+                                    row_height,
                                 ))
                             })
                             .when_some(search_state, |this, search| {
@@ -1277,6 +1363,7 @@ impl OrbitShell {
                                     search.active,
                                     snapshot,
                                     cell_width,
+                                    row_height,
                                 ))
                             })
                             .when(show_cursor, |this| {
@@ -1284,9 +1371,9 @@ impl OrbitShell {
                                     div()
                                         .absolute()
                                         .left(px(snapshot.cursor.column as f32 * cell_width))
-                                        .top(px(cursor_row as f32 * TERMINAL_ROW_HEIGHT))
+                                        .top(px(cursor_row as f32 * row_height))
                                         .w(px(cell_width))
-                                        .h(px(20.))
+                                        .h(px(row_height - 1.))
                                         .rounded(px(2.))
                                         .bg(theme::accent().opacity(0.22))
                                         .border_1()
@@ -1565,16 +1652,24 @@ pub(super) fn snapshot_plain_text(snapshot: &TerminalSnapshot) -> String {
     lines.join("\n")
 }
 
-pub(super) fn terminal_size_for_window(window: &Window, sidebar_width: f32) -> (u16, u16) {
+pub(super) fn terminal_size_for_window(
+    window: &Window,
+    sidebar_width: f32,
+    font_size: f32,
+) -> (u16, u16) {
     let bounds = window.bounds();
     let available_width = f32::from(bounds.size.width) - sidebar_width - 8.0 - 44.0 - 32.0;
     let available_height = f32::from(bounds.size.height) - 40.0 - 8.0 - 34.0 - 26.0 - 32.0;
-    let cols = ((available_width / 7.6).floor() as i64).clamp(60, 200) as u16;
-    let rows = ((available_height / TERMINAL_ROW_HEIGHT).floor() as i64).clamp(8, 60) as u16;
+    let cell_width = font_size * 0.608;
+    let row_height = terminal_row_height_for_font(font_size);
+    let cols = ((available_width / cell_width).floor() as i64).clamp(40, 240) as u16;
+    let rows = ((available_height / row_height).floor() as i64).clamp(6, 80) as u16;
     (cols, rows)
 }
 
-pub(super) const TERMINAL_ROW_HEIGHT: f32 = 21.0;
+pub(super) fn terminal_row_height_for_font(font_size: f32) -> f32 {
+    (font_size * 1.68).round().max(14.0)
+}
 
 pub(super) fn new_terminal_emulator(
     cols: u16,
@@ -1673,6 +1768,7 @@ fn terminal_point_in_bounds(
     position: Point<Pixels>,
     snapshot: &TerminalSnapshot,
     cell_width: f32,
+    row_height: f32,
 ) -> Option<(usize, usize)> {
     let columns = usize::from(snapshot.size.cols);
     let rows = usize::from(snapshot.size.rows);
@@ -1684,7 +1780,7 @@ fn terminal_point_in_bounds(
     if x < 0. || y < 0. || x >= bounds.size.width.as_f32() || y >= bounds.size.height.as_f32() {
         return None;
     }
-    let row = ((y / TERMINAL_ROW_HEIGHT).floor() as usize).min(rows - 1);
+    let row = ((y / row_height).floor() as usize).min(rows - 1);
     let column = ((x / cell_width).floor() as usize).min(columns - 1);
     Some((row, column))
 }
@@ -1693,6 +1789,7 @@ fn terminal_selection_overlays(
     selection: TerminalSelection,
     snapshot: &TerminalSnapshot,
     cell_width: f32,
+    row_height: f32,
 ) -> Vec<AnyElement> {
     let rows = usize::from(snapshot.size.rows);
     let columns = usize::from(snapshot.size.cols);
@@ -1718,9 +1815,9 @@ fn terminal_selection_overlays(
             div()
                 .absolute()
                 .left(px(first as f32 * cell_width))
-                .top(px(row as f32 * TERMINAL_ROW_HEIGHT))
+                .top(px(row as f32 * row_height))
                 .w(px(width))
-                .h(px(20.))
+                .h(px(row_height - 1.))
                 .rounded(px(2.))
                 .bg(theme::accent().opacity(0.18))
                 .into_any_element()
@@ -1733,6 +1830,7 @@ fn terminal_search_overlays(
     active: Option<usize>,
     snapshot: &TerminalSnapshot,
     cell_width: f32,
+    row_height: f32,
 ) -> Vec<AnyElement> {
     let rows = i32::from(snapshot.size.rows);
     let columns = usize::from(snapshot.size.cols);
@@ -1755,9 +1853,9 @@ fn terminal_search_overlays(
                 div()
                     .absolute()
                     .left(px(search_match.column as f32 * cell_width))
-                    .top(px(row as f32 * TERMINAL_ROW_HEIGHT))
+                    .top(px(row as f32 * row_height))
                     .w(px(width as f32 * cell_width))
-                    .h(px(20.))
+                    .h(px(row_height - 1.))
                     .rounded(px(2.))
                     .bg(tone.opacity(if active == Some(index) { 0.35 } else { 0.20 }))
                     .into_any_element(),
@@ -1766,10 +1864,15 @@ fn terminal_search_overlays(
         .collect()
 }
 
-pub(super) fn terminal_lines(snapshot: &TerminalSnapshot, mono: &SharedString) -> Vec<AnyElement> {
+pub(super) fn terminal_lines(
+    snapshot: &TerminalSnapshot,
+    mono: &SharedString,
+    font_size: f32,
+    row_height: f32,
+) -> Vec<AnyElement> {
     let rows = usize::from(snapshot.size.rows);
     let cols = usize::from(snapshot.size.cols);
-    let cell_width = mono_cell_width(mono.as_ref(), 12.5);
+    let cell_width = mono_cell_width(mono.as_ref(), font_size);
     let mut lines = Vec::with_capacity(rows);
     for row in 0..rows {
         let mut runs: Vec<(usize, usize, Hsla, String)> = Vec::new();
@@ -1818,7 +1921,7 @@ pub(super) fn terminal_lines(snapshot: &TerminalSnapshot, mono: &SharedString) -
             children.push(
                 div()
                     .font_family(mono.clone())
-                    .text_size(px(12.5))
+                    .text_size(px(font_size))
                     .text_color(color)
                     .whitespace_nowrap()
                     .child(text)
@@ -1828,7 +1931,7 @@ pub(super) fn terminal_lines(snapshot: &TerminalSnapshot, mono: &SharedString) -
         }
         lines.push(
             h_flex()
-                .h(px(20.))
+                .h(px(row_height))
                 .flex_shrink_0()
                 .items_center()
                 .children(children)

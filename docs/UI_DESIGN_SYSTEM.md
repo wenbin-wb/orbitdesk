@@ -96,6 +96,7 @@
 - 会话标签位于窗口标题栏；当同时存在多个节点会话时，终端内容顶部显示 34px 紧凑标签条（`terminal-tab-{node_id}` 可切换、内嵌关闭 `terminal-tab-close-{node_id}`、`+` 新建 `new-terminal-tab`）。
 - 同一节点只保留一个标签：再次连接会聚焦已有会话；已结束/失败的标签在原位重连。
 - 终端面板铺满圆角工作区：34px 头部（状态点、节点名、等宽 endpoint、SSH 徽标；右侧 `terminal-search-open` 查找、`close-terminal-session` 关闭与行列数）+ 终端表面（`terminal-surface`）+ 26px 状态条（endpoint、状态点、状态文本、回看提示）。
+- 字号缩放：头部右侧 `terminal-font-dec` / `terminal-font-inc` 以 1px 步进在 9–20px 间调整终端字号（默认 12.5px），渲染、光标、选区、搜索高亮与滚动步长随之更新，并重新同步 emulator / PTY 行列数；字号保存到工作区设置 `ui.terminalFontSize`。
 - 状态覆盖层：`Connecting`（琥珀）、`Closed`（灰）、`Failed`（红）在终端内居中显示图标、标题、详情与 `重新连接`（`reconnect-terminal`）；`Connected` 时仅显示终端内容与光标。
 - 渲染：ANSI 颜色 + 按列重建等宽网格（`mono_cell_width`），可打印字符、Enter/Backspace/Tab/Shift-Tab/Esc/Delete/Insert、方向键（application cursor）、Home/End/PgUp/PgDn、Ctrl 组合键、Alt 元键、`Cmd+V` / `Ctrl+Shift+V` 粘贴与 bracketed paste。
 - 滚动回看：鼠标滚轮或 Shift+PageUp / Shift+PageDown / Shift+Home / Shift+End 在 10k 回滚缓冲中浏览（备用屏幕内不滚动历史）；回看时底部显示「回看 · 距最新 N 行」与 `terminal-scroll-bottom`「回到最新」，输入或粘贴自动回到底部。
@@ -189,6 +190,7 @@
 - 主机视图与快捷指令：`host-view-list`、`host-view-grid`、`snippets-scroll`、`snippet-name-input`、`snippet-command-input`、`snippet-save`、`snippet-cancel`、`snippet-run-{id}`、`snippet-copy-{id}`、`snippet-edit-{id}`、`snippet-delete-{id}`。
 - 会话日志：`nav-logs`、`session-log-tabs`、`session-log-tab-{id}`、`session-log-scroll`、`session-log-copy`、`session-log-clear`、`logs-open-terminal`。
 - 终端：`terminal-tab-{node_id}`、`terminal-tab-close-{node_id}`、`new-terminal-tab`、`terminal-surface`、`start-terminal-session`、`close-terminal-session`、`reconnect-terminal`、`terminal-scroll-bottom`、`terminal-search-open`、`terminal-search-input`、`terminal-search-prev`、`terminal-search-next`、`terminal-search-close`。
+- 终端字号：`terminal-font-dec`、`terminal-font-inc`。
 - 文件工作台：`file-up`、`files-refresh`、`files-sort`、`files-upload`、`files-upload-folder`、`upload-queue`、`upload-task-{id}`、`upload-cancel-{id}`、`upload-retry-{id}`、`upload-dismiss-{id}`、`files-new-folder`、`file-new-folder-input`、`file-new-folder-confirm`、`file-new-folder-cancel`、`files-bookmark-toggle`、`file-bookmark-{index}`、`file-recent-{index}`、`file-download-dir-{name}`、`file-rename-{name}`、`file-rename-input`、`file-rename-confirm`、`file-rename-cancel`、`file-permissions-{name}`、`file-permissions-input`、`file-permissions-confirm`、`file-permissions-cancel`、`file-delete-{name}`、`file-delete-confirm`、`file-delete-cancel`、`file-action-error`、`file-list`、`file-entry-{name}`、`start-files-browser`、`files-retry`、`hex-viewer`、`hex-dump`、`hex-download`、`hex-retry`、`hex-close`。
 - 文本编辑器：`file-editor`、`editor-dirty`、`editor-find-replace`、`editor-save`、`editor-save-as`、`editor-save-as-input`、`editor-save-as-confirm`、`editor-save-as-cancel`、`editor-save-as-error`、`editor-close`、`editor-reload`、`editor-retry`、`editor-error`、`editor-close-confirm`、`editor-keep-editing`、`editor-discard`。
 - 系统中心：`system-refresh`、`system-auto-refresh`、`start-system-inventory`、`system-dashboard`、`system-retry`、`system-preview`。

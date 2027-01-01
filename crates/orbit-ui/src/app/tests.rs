@@ -287,6 +287,58 @@ fn system_auto_refresh_toggle_persists_in_workspace_settings(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn terminal_font_zoom_buttons_update_preview_terminal(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (view, cx) = cx.add_window_view(|_, _| OrbitShell::new());
+
+    cx.update(|window, app| {
+        window.render_frame(app);
+        window.click("nav-terminal", app);
+        window.render_frame(app);
+        assert!(window.try_find("terminal-font-inc").is_some());
+        assert!(window.try_find("terminal-font-dec").is_some());
+
+        window.click("terminal-font-inc", app);
+        window.render_frame(app);
+        assert!((view.read(app).terminal_font_size - 13.5).abs() < 0.01);
+
+        window.click("terminal-font-dec", app);
+        window.render_frame(app);
+        assert!((view.read(app).terminal_font_size - 12.5).abs() < 0.01);
+
+        for _ in 0..20 {
+            window.click("terminal-font-dec", app);
+            window.render_frame(app);
+        }
+        assert!((view.read(app).terminal_font_size - 9.0).abs() < 0.01);
+    });
+}
+
+#[gpui_kit::test]
+fn terminal_font_zoom_persists_in_workspace_settings(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let runtime = NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("runtime");
+    let (view, cx) = cx.add_window_view(|window, cx| OrbitShell::from_runtime(runtime, window, cx));
+    cx.update(|window, app| {
+        window.render_frame(app);
+        view.update(app, |shell, cx| {
+            shell.zoom_terminal_font(1.0, window, cx);
+        });
+        assert!((view.read(app).terminal_font_size - 13.5).abs() < 0.01);
+    });
+    let reopened = NativeRuntime::open(RuntimePaths::for_data_dir(temp.path())).expect("reopen");
+    let settings = reopened.settings_blocking().expect("settings");
+    assert_eq!(
+        settings
+            .extra
+            .get("ui.terminalFontSize")
+            .and_then(|value| value.as_f64()),
+        Some(13.5)
+    );
+}
+
+#[gpui_kit::test]
 fn sidebar_state_and_snippets_persist_in_runtime_settings(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let temp = tempfile::tempdir().expect("tempdir");
@@ -1204,7 +1256,7 @@ fn terminal_scrollback_handles_wheel_shortcuts_and_return_to_latest(cx: &mut Tes
     vcx.update(|window, app| {
         assert!(window.try_find("terminal-surface").is_some());
         assert!(window.try_find("terminal-scroll-bottom").is_none());
-        let expected_size = super::terminal_size_for_window(window, 208.0);
+        let expected_size = super::terminal_size_for_window(window, 208.0, 12.5);
         let resized = &view.read(app).terminal_tabs[0].snapshot.size;
         assert_eq!((resized.cols, resized.rows), expected_size);
 
