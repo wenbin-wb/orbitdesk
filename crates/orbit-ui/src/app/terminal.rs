@@ -1458,7 +1458,7 @@ pub(super) fn demo_terminal_snapshot() -> TerminalSnapshot {
 
 pub(super) fn terminal_size_for_window(window: &Window) -> (u16, u16) {
     let bounds = window.bounds();
-    let available_width = f32::from(bounds.size.width) - 196.0 - 8.0 - 44.0 - 32.0;
+    let available_width = f32::from(bounds.size.width) - 208.0 - 8.0 - 44.0 - 32.0;
     let available_height = f32::from(bounds.size.height) - 40.0 - 8.0 - 34.0 - 26.0 - 32.0;
     let cols = ((available_width / 7.6).floor() as i64).clamp(60, 200) as u16;
     let rows = ((available_height / TERMINAL_ROW_HEIGHT).floor() as i64).clamp(8, 60) as u16;

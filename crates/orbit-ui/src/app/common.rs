@@ -107,21 +107,6 @@ pub(super) fn section_icon(section: AppSection) -> IconName {
     }
 }
 
-pub(super) fn eyebrow(label: impl Into<SharedString>) -> AnyElement {
-    h_flex()
-        .items_center()
-        .gap(px(6.))
-        .child(div().size(px(5.)).rounded(px(999.)).bg(theme::accent()))
-        .child(
-            div()
-                .text_size(px(10.))
-                .font_semibold()
-                .text_color(theme::accent())
-                .child(label.into()),
-        )
-        .into_any_element()
-}
-
 pub(super) fn node_context_chip(node: &NodeSummary) -> AnyElement {
     h_flex()
         .items_center()

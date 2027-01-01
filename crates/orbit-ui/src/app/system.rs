@@ -453,102 +453,86 @@ impl OrbitShell {
             .disk_used
             .map(format_size)
             .unwrap_or_else(|| "—".to_owned());
-        let disk_suffix = inventory
-            .disk_total
-            .map(|total| format!("/ {}", format_size(total)));
         let disk_detail = match (inventory.disk_used, inventory.disk_total) {
-            (Some(used), Some(total)) => {
-                format!("剩余 {}", format_size(total.saturating_sub(used)))
-            }
+            (Some(used), Some(total)) => format!(
+                "共 {} · 剩余 {}",
+                format_size(total),
+                format_size(total.saturating_sub(used))
+            ),
             _ => "未采集到根分区信息".to_owned(),
         };
 
-        let identity = h_flex()
+        let header = h_flex()
             .w_full()
+            .h(px(48.))
             .flex_shrink_0()
+            .px(px(24.))
             .items_center()
-            .gap(px(12.))
-            .px(px(14.))
-            .py(px(12.))
-            .rounded(px(12.))
-            .border_1()
-            .border_color(theme::hairline())
-            .bg(theme::surface())
+            .gap(px(10.))
+            .border_b_1()
+            .border_color(theme::hairline_soft())
+            .child(theme::icon(IconName::Server, 16., theme::text_muted()))
             .child(
                 div()
-                    .size(px(42.))
-                    .flex_shrink_0()
-                    .rounded(px(11.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme::accent().opacity(0.10))
-                    .border_1()
-                    .border_color(theme::accent().opacity(0.22))
-                    .child(theme::icon(IconName::Server, 19., theme::accent())),
+                    .text_size(px(15.))
+                    .font_semibold()
+                    .text_color(theme::text_strong())
+                    .child("系统中心"),
             )
             .child(
-                v_flex()
+                div()
                     .min_w(px(0.))
-                    .flex_1()
-                    .gap(px(7.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(12.5))
+                    .text_color(theme::text_muted())
+                    .child(hostname.clone()),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .h(px(22.))
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .bg(theme::surface())
+                    .border_1()
+                    .border_color(theme::hairline_soft())
+                    .child(theme::icon(IconName::ShieldCheck, 11., theme::success()))
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .min_w(px(0.))
-                                    .text_size(px(16.))
-                                    .font_semibold()
-                                    .text_color(theme::text_strong())
-                                    .child(hostname.clone()),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .h(px(20.))
-                                    .px(px(7.))
-                                    .rounded(px(5.))
-                                    .bg(theme::success().opacity(0.10))
-                                    .border_1()
-                                    .border_color(theme::success().opacity(0.22))
-                                    .child(theme::icon(
-                                        IconName::ShieldCheck,
-                                        10.,
-                                        theme::success(),
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_size(px(10.))
-                                            .font_medium()
-                                            .text_color(theme::success())
-                                            .child("只读盘点"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(system_tag(IconName::MonitorCog, &os, theme::accent()))
-                            .child(system_tag(
-                                IconName::CircuitBoard,
-                                &kernel,
-                                theme::text_muted(),
-                            ))
-                            .child(system_tag(IconName::Cpu, &arch, theme::text_muted()))
-                            .when_some(uptime.clone(), |this, uptime| {
-                                this.child(system_tag(
-                                    IconName::Clock,
-                                    &format!("已运行 {uptime}"),
-                                    theme::text_muted(),
-                                ))
-                            }),
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme::text_muted())
+                            .child("只读盘点"),
                     ),
-            );
+            )
+            .child(div().w(px(1.)).h(px(14.)).bg(theme::hairline()))
+            .child(system_tag(IconName::MonitorCog, &os, theme::text_muted()))
+            .child(system_tag(
+                IconName::CircuitBoard,
+                &kernel,
+                theme::text_muted(),
+            ))
+            .child(system_tag(IconName::Cpu, &arch, theme::text_muted()))
+            .when_some(uptime.clone(), |this, uptime| {
+                this.child(system_tag(
+                    IconName::Clock,
+                    &format!("已运行 {uptime}"),
+                    theme::text_muted(),
+                ))
+            })
+            .child(div().flex_1())
+            .when(node_id.is_some(), |this| {
+                this.child(
+                    Button::new("system-refresh")
+                        .ghost()
+                        .size(px(28.))
+                        .rounded(px(6.))
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh_system(cx)))
+                        .child(theme::icon(IconName::RefreshCw, 14., theme::text_muted())),
+                )
+            });
 
         let network_ips = inventory.ip_addresses.len();
         let network_ports = inventory.listening_ports.len();
@@ -591,7 +575,7 @@ impl OrbitShell {
                         icon: IconName::HardDrive,
                         title: "系统盘",
                         value: disk_value,
-                        suffix: disk_suffix,
+                        suffix: None,
                         detail: disk_detail,
                         badge: disk_pct.map(|pct| format!("{pct:.0}%")),
                         meter: disk_pct,
@@ -783,6 +767,20 @@ impl OrbitShell {
             ),
         ]);
 
+        let detail_caption = h_flex()
+            .w_full()
+            .h(px(22.))
+            .items_center()
+            .gap(px(7.))
+            .child(theme::icon(IconName::Server, 13., theme::text_faint()))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_medium()
+                    .text_color(theme::text_muted())
+                    .child("主机详情"),
+            );
+
         let monitor = v_flex()
             .id("system-monitor")
             .w(px(340.))
@@ -790,7 +788,7 @@ impl OrbitShell {
             .flex_shrink_0()
             .overflow_y_scroll()
             .px(px(14.))
-            .pt(px(10.))
+            .pt(px(14.))
             .pb(px(14.))
             .gap(px(10.))
             .border_l_1()
@@ -799,28 +797,18 @@ impl OrbitShell {
             .child(
                 h_flex()
                     .w_full()
-                    .h(px(28.))
+                    .h(px(22.))
                     .items_center()
-                    .gap(px(8.))
-                    .child(theme::icon(IconName::Activity, 15., theme::text_muted()))
+                    .gap(px(7.))
+                    .child(theme::icon(IconName::Activity, 13., theme::text_faint()))
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .font_semibold()
-                            .text_color(theme::text_strong())
+                            .text_size(px(12.))
+                            .font_medium()
+                            .text_color(theme::text_muted())
                             .child("监控"),
                     )
                     .child(div().flex_1())
-                    .when(node_id.is_some(), |this| {
-                        this.child(
-                            Button::new("system-refresh")
-                                .ghost()
-                                .size(px(26.))
-                                .rounded(px(6.))
-                                .on_click(cx.listener(|this, _, _, cx| this.refresh_system(cx)))
-                                .child(theme::icon(IconName::RefreshCw, 13., theme::text_muted())),
-                        )
-                    })
                     .child(
                         div()
                             .text_size(px(11.))
@@ -849,34 +837,41 @@ impl OrbitShell {
                     ),
             );
 
-        h_flex()
+        v_flex()
             .flex_1()
             .min_h(px(0.))
             .w_full()
-            .h_full()
             .overflow_hidden()
+            .child(header)
             .child(
-                v_flex()
-                    .id("system-detail")
+                h_flex()
                     .flex_1()
-                    .min_w(px(0.))
                     .min_h(px(0.))
-                    .h_full()
-                    .overflow_y_scroll()
-                    .px(px(24.))
-                    .pt(px(16.))
-                    .pb(px(16.))
-                    .gap(px(10.))
-                    .child(identity)
-                    .child(network_row)
-                    .child(network_config_row)
-                    .child(system_state_row)
-                    .child(services_row)
-                    .child(process_panel)
-                    .child(log_panel)
-                    .child(footer),
+                    .w_full()
+                    .overflow_hidden()
+                    .child(
+                        v_flex()
+                            .id("system-detail")
+                            .flex_1()
+                            .min_w(px(0.))
+                            .min_h(px(0.))
+                            .h_full()
+                            .overflow_y_scroll()
+                            .px(px(24.))
+                            .pt(px(14.))
+                            .pb(px(16.))
+                            .gap(px(10.))
+                            .child(detail_caption)
+                            .child(network_row)
+                            .child(network_config_row)
+                            .child(system_state_row)
+                            .child(services_row)
+                            .child(process_panel)
+                            .child(log_panel)
+                            .child(footer),
+                    )
+                    .child(monitor),
             )
-            .child(monitor)
             .into_any_element()
     }
 
@@ -1494,18 +1489,17 @@ fn system_log_rows(logs: &[String]) -> AnyElement {
 pub(super) fn system_tag(icon: IconName, label: &str, icon_tone: Hsla) -> AnyElement {
     h_flex()
         .items_center()
-        .gap(px(4.))
-        .h(px(20.))
-        .px(px(6.))
-        .rounded(px(5.))
+        .gap(px(5.))
+        .h(px(22.))
+        .px(px(7.))
+        .rounded(px(6.))
         .bg(theme::surface_raised())
         .border_1()
         .border_color(theme::hairline_soft())
-        .child(theme::icon(icon, 10., icon_tone))
+        .child(theme::icon(icon, 11., icon_tone))
         .child(
             div()
-                .text_size(px(10.))
-                .font_medium()
+                .text_size(px(11.))
                 .text_color(theme::text_body())
                 .child(label.to_owned()),
         )

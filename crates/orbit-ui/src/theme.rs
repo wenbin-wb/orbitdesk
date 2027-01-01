@@ -44,6 +44,14 @@ pub fn surface_inset() -> Hsla {
     hex(0x0B0E13FF)
 }
 
+pub fn input_bg() -> Hsla {
+    hex(0x1C2026FF)
+}
+
+pub fn panel_stroke() -> Hsla {
+    hex(0x2F3743FF)
+}
+
 pub fn hairline() -> Hsla {
     hex(0x333C4AFF)
 }
@@ -140,6 +148,18 @@ pub fn tab_close_hot() -> Hsla {
     hex(0x475365FF)
 }
 
+pub fn mix(from: Hsla, to: Hsla, amount: f32) -> Hsla {
+    let from = from.to_rgb();
+    let to = to.to_rgb();
+    let amount = amount.clamp(0., 1.);
+    Hsla::from(Rgba {
+        r: from.r + (to.r - from.r) * amount,
+        g: from.g + (to.g - from.g) * amount,
+        b: from.b + (to.b - from.b) * amount,
+        a: from.a + (to.a - from.a) * amount,
+    })
+}
+
 pub fn group_color(index: usize) -> Hsla {
     const GROUP_COLORS: [u32; 6] = [
         0x5AA7E8FF, 0xA896FFFF, 0x62CE88FF, 0xE8C048FF, 0xE886C0FF, 0x5CD8E8FF,
@@ -207,7 +227,7 @@ pub fn install(cx: &mut App) {
         theme.status_bar = sidebar();
         theme.status_bar_border = hairline();
 
-        theme.input = surface();
+        theme.input = input_bg();
         theme.colors.list = surface();
         theme.list_hover = surface_raised();
         theme.list_active = surface_hover();

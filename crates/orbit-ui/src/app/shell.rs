@@ -4,8 +4,18 @@ use super::*;
 
 impl OrbitShell {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (workspace_label, workspace_dot) = match &self.binding {
+            RuntimeBinding::Demo => ("预览工作区", theme::success()),
+            RuntimeBinding::Open { .. } => ("本地工作区", theme::success()),
+            RuntimeBinding::Locked { .. } => ("工作区已锁定", theme::warning()),
+            RuntimeBinding::Failed { .. } => ("工作区异常", theme::danger()),
+        };
+        let workspace_icon = match &self.binding {
+            RuntimeBinding::Demo | RuntimeBinding::Open { .. } => IconName::ShieldCheck,
+            RuntimeBinding::Locked { .. } | RuntimeBinding::Failed { .. } => IconName::Lock,
+        };
         v_flex()
-            .w(px(196.))
+            .w(px(208.))
             .h_full()
             .flex_shrink_0()
             .bg(theme::shell())
@@ -15,7 +25,7 @@ impl OrbitShell {
                     .gap(px(10.))
                     .px(px(20.))
                     .pt(px(14.))
-                    .pb(px(20.))
+                    .pb(px(14.))
                     .child(theme::brand_tile(28.))
                     .child(
                         div()
@@ -31,18 +41,13 @@ impl OrbitShell {
                     .min_h_0()
                     .px(px(12.))
                     .gap(px(2.))
+                    .child(sidebar_caption("工作台"))
                     .children(
                         AppSection::ALL
                             .into_iter()
                             .map(|section| self.nav_item(section, cx)),
                     )
-                    .child(
-                        div()
-                            .mx(px(4.))
-                            .my(px(8.))
-                            .h(px(1.))
-                            .bg(theme::hairline_soft()),
-                    )
+                    .child(sidebar_caption("工具"))
                     .child(
                         div()
                             .id("sidebar-forwards")
@@ -61,12 +66,12 @@ impl OrbitShell {
                             }))
                             .child(theme::icon(
                                 IconName::ArrowLeftRight,
-                                16.,
+                                18.,
                                 theme::text_muted(),
                             ))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(px(13.5))
                                     .text_color(theme::text_muted())
                                     .child("端口转发"),
                             )
@@ -88,10 +93,10 @@ impl OrbitShell {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_backup_export(window, cx);
                             }))
-                            .child(theme::icon(IconName::Archive, 16., theme::text_muted()))
+                            .child(theme::icon(IconName::Archive, 18., theme::text_muted()))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(px(13.5))
                                     .text_color(theme::text_muted())
                                     .child("备份与恢复"),
                             )
@@ -100,29 +105,67 @@ impl OrbitShell {
             )
             .child(
                 v_flex()
+                    .mx(px(12.))
+                    .mb(px(10.))
+                    .px(px(12.))
+                    .py(px(10.))
+                    .gap(px(5.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(theme::hairline_soft())
+                    .bg(theme::surface().opacity(0.72))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .child(div().size(px(6.)).rounded(px(999.)).bg(workspace_dot))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_medium()
+                                    .text_color(theme::text_body())
+                                    .child(workspace_label),
+                            )
+                            .child(div().flex_1())
+                            .child(theme::icon(workspace_icon, 12., theme::text_faint())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme::text_faint())
+                            .child(format!(
+                                "{} 台主机 · {} 在线",
+                                self.model.nodes.len(),
+                                self.model.online_count()
+                            )),
+                    ),
+            )
+            .child(
+                h_flex()
                     .px(px(12.))
                     .pb(px(12.))
-                    .gap(px(2.))
+                    .gap(px(6.))
                     .child(
                         div()
                             .id("sidebar-command-palette")
-                            .w_full()
-                            .h(px(36.))
-                            .flex_shrink_0()
-                            .px(px(8.))
+                            .flex_1()
+                            .h(px(32.))
+                            .px(px(9.))
                             .flex()
                             .items_center()
-                            .gap(px(12.))
+                            .gap(px(8.))
                             .rounded(px(8.))
+                            .border_1()
+                            .border_color(theme::hairline_soft())
                             .cursor_pointer()
                             .hover(|style| style.bg(theme::surface_raised()))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_command_palette(window, cx);
                             }))
-                            .child(theme::icon(IconName::Search, 16., theme::text_muted()))
+                            .child(theme::icon(IconName::Search, 14., theme::text_muted()))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(px(12.))
                                     .text_color(theme::text_muted())
                                     .child("命令面板"),
                             )
@@ -131,26 +174,19 @@ impl OrbitShell {
                     .child(
                         div()
                             .id("sidebar-refresh")
-                            .w_full()
-                            .h(px(36.))
-                            .flex_shrink_0()
-                            .px(px(8.))
+                            .size(px(32.))
                             .flex()
                             .items_center()
-                            .gap(px(12.))
+                            .justify_center()
                             .rounded(px(8.))
+                            .border_1()
+                            .border_color(theme::hairline_soft())
                             .cursor_pointer()
                             .hover(|style| style.bg(theme::surface_raised()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.refresh_model(cx);
                             }))
-                            .child(theme::icon(IconName::RefreshCw, 16., theme::text_muted()))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(theme::text_muted())
-                                    .child("刷新工作区"),
-                            )
+                            .child(theme::icon(IconName::RefreshCw, 14., theme::text_muted()))
                             .test_support(),
                     ),
             )
@@ -181,7 +217,7 @@ impl OrbitShell {
             }))
             .child(theme::icon(
                 section_icon(section),
-                16.,
+                18.,
                 if active {
                     theme::text_strong()
                 } else {
@@ -192,7 +228,8 @@ impl OrbitShell {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.))
+                    .text_size(px(13.5))
+                    .font_medium()
                     .text_color(if active {
                         theme::text_strong()
                     } else {
@@ -200,6 +237,19 @@ impl OrbitShell {
                     })
                     .child(nav_label(section)),
             )
+            .when(section == AppSection::Fleet, |this| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.5))
+                        .text_color(if active {
+                            theme::text_body()
+                        } else {
+                            theme::text_faint()
+                        })
+                        .child(self.model.nodes.len().to_string()),
+                )
+            })
             .test_support()
             .into_any_element()
     }
@@ -443,7 +493,6 @@ impl OrbitShell {
                             .child(
                                 v_flex()
                                     .gap(px(4.))
-                                    .child(eyebrow(copy.eyebrow))
                                     .child(
                                         div()
                                             .text_size(px(18.))
@@ -464,35 +513,7 @@ impl OrbitShell {
                                     .gap(px(8.))
                                     .when_some(selected.clone(), |this, node| {
                                         this.child(node_context_chip(&node))
-                                    })
-                                    .child(
-                                        Button::new("back-to-fleet")
-                                            .outline()
-                                            .h(px(32.))
-                                            .px(px(12.))
-                                            .rounded(px(8.))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.model.select_section(AppSection::Fleet);
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                h_flex()
-                                                    .items_center()
-                                                    .gap(px(6.))
-                                                    .child(theme::icon(
-                                                        IconName::ArrowLeft,
-                                                        13.,
-                                                        theme::text_body(),
-                                                    ))
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(12.))
-                                                            .font_medium()
-                                                            .text_color(theme::text_body())
-                                                            .child("返回机群总览"),
-                                                    ),
-                                            ),
-                                    ),
+                                    }),
                             ),
                     )
                     .when(!online, |this| {
@@ -818,6 +839,18 @@ pub(super) fn nav_label(section: AppSection) -> &'static str {
     }
 }
 
+fn sidebar_caption(label: &'static str) -> AnyElement {
+    div()
+        .px(px(8.))
+        .pt(px(8.))
+        .pb(px(4.))
+        .text_size(px(10.5))
+        .font_medium()
+        .text_color(theme::text_faint())
+        .child(label)
+        .into_any_element()
+}
+
 pub(super) fn offline_module_banner(node: Option<&NodeSummary>) -> AnyElement {
     let name = node.map_or_else(|| "当前节点".to_owned(), |node| node.name.clone());
     h_flex()
@@ -849,7 +882,6 @@ pub(super) struct FeatureCopy {
 }
 
 pub(super) struct ModuleCopy {
-    eyebrow: &'static str,
     title: &'static str,
     hero: &'static str,
     summary: &'static str,
@@ -860,7 +892,6 @@ pub(super) struct ModuleCopy {
 pub(super) fn module_copy(section: AppSection) -> ModuleCopy {
     match section {
         AppSection::Files => ModuleCopy {
-            eyebrow: "FILES",
             title: "文件工作台",
             hero: "SFTP 文件通道",
             summary: "通过 SFTP 浏览节点文件系统；富预览首版统一改为下载后用本机应用打开。",
@@ -884,7 +915,6 @@ pub(super) fn module_copy(section: AppSection) -> ModuleCopy {
             ],
         },
         AppSection::System => ModuleCopy {
-            eyebrow: "SYSTEM",
             title: "系统中心",
             hero: "主机观测中心",
             summary: "只读盘点主机存储、网络、服务与容器状态，受控操作逐步开放。",
@@ -908,7 +938,6 @@ pub(super) fn module_copy(section: AppSection) -> ModuleCopy {
             ],
         },
         AppSection::Ai => ModuleCopy {
-            eyebrow: "AI",
             title: "AI 助手",
             hero: "受控智能助手",
             summary: "围绕当前节点上下文进行故障诊断与操作建议，执行前统一进入人工审批。",

@@ -769,7 +769,7 @@ impl Render for OrbitShell {
                                             .overflow_hidden()
                                             .rounded(px(10.))
                                             .border_1()
-                                            .border_color(theme::window_stroke())
+                                            .border_color(theme::panel_stroke())
                                             .bg(theme::canvas())
                                             .child(self.content(cx)),
                                     ),

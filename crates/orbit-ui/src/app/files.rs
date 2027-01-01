@@ -2081,25 +2081,40 @@ impl OrbitShell {
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .h_full()
-                .p(px(20.))
-                .gap(px(12.))
                 .overflow_hidden()
-                .child(notice_banner(
-                    theme::warning(),
-                    IconName::Info,
-                    "预览数据：连接真实工作区后，这里将通过 SFTP 加载远端目录，并支持上传、在线编辑文本文件与下载后用本机应用打开。",
-                ))
-                .child(self.files_workspace_hint(
-                    selected.as_ref(),
-                    browser.map(|browser| browser.path.as_str()),
-                ))
+                .child(files_pane_header(selected.as_ref(), "预览"))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .p(px(20.))
+                        .gap(px(12.))
+                        .overflow_hidden()
+                        .child(notice_banner(
+                            theme::warning(),
+                            IconName::Info,
+                            "预览数据：连接真实工作区后，这里将通过 SFTP 加载远端目录，并支持上传、在线编辑文本文件与下载后用本机应用打开。",
+                        ))
+                        .child(self.files_workspace_hint(
+                            selected.as_ref(),
+                            browser.map(|browser| browser.path.as_str()),
+                        )),
+                )
                 .into_any_element()
         } else if let Some(editor) = editor {
             self.file_editor_body(editor, cx)
         } else if let Some(viewer) = hex_viewer {
             self.hex_viewer_body(viewer, cx)
         } else if let Some(browser) = browser {
-            self.files_workspace_hint(selected.as_ref(), Some(browser.path.as_str()))
+            v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .h_full()
+                .overflow_hidden()
+                .child(files_pane_header(selected.as_ref(), "编辑与预览"))
+                .child(self.files_workspace_hint(selected.as_ref(), Some(browser.path.as_str())))
+                .into_any_element()
         } else if let Some(node) = selected.as_ref() {
             self.files_ready_panel(node, cx)
         } else {
@@ -2161,7 +2176,9 @@ impl OrbitShell {
     ) -> AnyElement {
         let mono = "monospace";
         v_flex()
-            .size_full()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
             .bg(theme::canvas())
             .items_center()
             .justify_center()
@@ -4517,4 +4534,43 @@ fn files_icon_button(id: &'static str, icon: IconName, enabled: bool) -> Statefu
     } else {
         base
     }
+}
+
+fn files_pane_header(node: Option<&NodeSummary>, mode: &'static str) -> AnyElement {
+    h_flex()
+        .h(px(40.))
+        .flex_shrink_0()
+        .px(px(16.))
+        .items_center()
+        .gap(px(8.))
+        .border_b_1()
+        .border_color(theme::hairline_soft())
+        .child(theme::icon(IconName::FileText, 15., theme::text_muted()))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_semibold()
+                .text_color(theme::text_body())
+                .child("编辑器"),
+        )
+        .when_some(node, |this, node| {
+            this.child(
+                div()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(11.5))
+                    .text_color(theme::text_faint())
+                    .child(node.name.clone()),
+            )
+        })
+        .child(div().flex_1())
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(theme::text_faint())
+                .child(mode),
+        )
+        .into_any_element()
 }
