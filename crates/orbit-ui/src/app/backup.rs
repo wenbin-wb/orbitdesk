@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use orbit_runtime::{NativeBackupExport, NativeBackupRestore};
+use orbit_runtime::{ManagedBackupFile, NativeBackupExport, NativeBackupRestore};
 
 use super::*;
 
@@ -10,10 +10,41 @@ use super::*;
 pub(super) enum BackupDialogMode {
     Export,
     Restore,
+    ManagedCreate,
+    ManagedRestore,
+}
+
+impl BackupDialogMode {
+    const fn is_managed(self) -> bool {
+        matches!(self, Self::ManagedCreate | Self::ManagedRestore)
+    }
+
+    const fn needs_confirmation(self) -> bool {
+        matches!(self, Self::Export | Self::ManagedCreate)
+    }
+
+    const fn id_prefix(self) -> &'static str {
+        if self.is_managed() {
+            "managed-backup"
+        } else {
+            "backup"
+        }
+    }
+
+    const fn submit_label(self) -> &'static str {
+        match self {
+            Self::Export => "导出加密备份",
+            Self::Restore => "恢复加密备份",
+            Self::ManagedCreate => "创建托管备份",
+            Self::ManagedRestore => "恢复托管备份",
+        }
+    }
 }
 
 pub(super) struct BackupDialog {
     pub(super) mode: BackupDialogMode,
+    pub(super) managed_name: Option<String>,
+    pub(super) preview: bool,
     pub(super) path: Entity<InputState>,
     pub(super) password: Entity<InputState>,
     pub(super) confirm: Entity<InputState>,
@@ -25,24 +56,45 @@ pub(super) struct BackupDialog {
 enum BackupTaskResult {
     Export(Result<NativeBackupExport, RuntimeError>),
     Restore(Result<NativeBackupRestore, RuntimeError>),
+    ManagedCreate(Result<ManagedBackupFile, RuntimeError>),
+    ManagedRestore(Result<NativeBackupRestore, RuntimeError>),
 }
 
 impl OrbitShell {
     pub(super) fn open_backup_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_backup_dialog(BackupDialogMode::Export, window, cx);
+        self.open_backup_dialog(BackupDialogMode::Export, None, window, cx);
     }
 
     pub(super) fn open_backup_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_backup_dialog(BackupDialogMode::Restore, window, cx);
+        self.open_backup_dialog(BackupDialogMode::Restore, None, window, cx);
+    }
+
+    pub(super) fn open_managed_backup_create(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_backup_dialog(BackupDialogMode::ManagedCreate, None, window, cx);
+    }
+
+    pub(super) fn open_managed_backup_restore(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_backup_dialog(BackupDialogMode::ManagedRestore, Some(name), window, cx);
     }
 
     fn open_backup_dialog(
         &mut self,
         mode: BackupDialogMode,
+        managed_name: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_runtime_open() {
+        let preview = self.sync_workbench.preview;
+        if !self.is_runtime_open() && !(mode.is_managed() && preview) {
             self.model.activity = "只有已解锁的本地工作区可以使用加密备份".to_owned();
             cx.notify();
             return;
@@ -51,10 +103,14 @@ impl OrbitShell {
         self.node_editor = None;
         self.delete_confirm = None;
         self.forward_dialog = None;
+        self.sync_workbench.editor = None;
         let path = cx.new(|cx| {
             InputState::new(window, cx).placeholder(match mode {
                 BackupDialogMode::Export => "备份文件保存路径，例如 ~/orbitdesk-backup.orbitbackup",
                 BackupDialogMode::Restore => "选择或输入已有加密备份文件路径",
+                BackupDialogMode::ManagedCreate | BackupDialogMode::ManagedRestore => {
+                    "托管备份由 OrbitDesk 自动管理"
+                }
             })
         });
         if mode == BackupDialogMode::Export {
@@ -78,6 +134,8 @@ impl OrbitShell {
         password.update(cx, |state, cx| state.focus(window, cx));
         self.backup_dialog = Some(BackupDialog {
             mode,
+            managed_name,
+            preview: mode.is_managed() && preview,
             path,
             password,
             confirm,
@@ -164,28 +222,33 @@ impl OrbitShell {
                 })
                 .detach();
             }
+            BackupDialogMode::ManagedCreate | BackupDialogMode::ManagedRestore => {}
         }
     }
 
     pub(super) fn submit_backup_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(runtime) = self.open_runtime() else {
-            return;
-        };
         let Some(dialog) = self.backup_dialog.as_ref() else {
             return;
         };
         if dialog.busy {
             return;
         }
+        let mode = dialog.mode;
+        let preview = dialog.preview;
+        let managed_name = dialog.managed_name.clone();
         let path = dialog.path.read(cx).value().trim().to_owned();
         let password = dialog.password.read(cx).value().to_string();
         let confirmation = dialog.confirm.read(cx).value().to_string();
-        let error = if path.is_empty() {
+        let error = if !mode.is_managed() && path.is_empty() {
             Some("请输入备份文件路径".to_owned())
         } else if !(8..=128).contains(&password.encode_utf16().count()) {
             Some("备份口令长度需为 8–128 个字符".to_owned())
-        } else if dialog.mode == BackupDialogMode::Export && password != confirmation {
+        } else if mode.needs_confirmation() && password != confirmation {
             Some("两次输入的备份口令不一致".to_owned())
+        } else if mode == BackupDialogMode::ManagedRestore
+            && managed_name.as_deref().is_none_or(str::is_empty)
+        {
+            Some("未选择要恢复的托管备份".to_owned())
         } else {
             None
         };
@@ -198,11 +261,49 @@ impl OrbitShell {
             return;
         }
 
-        let mode = dialog.mode;
+        if preview && mode.is_managed() {
+            match mode {
+                BackupDialogMode::ManagedCreate => {
+                    let backup = self.preview_create_managed_backup();
+                    let message = format!(
+                        "已创建托管加密备份 · 预览模式（仅内存） · {} · {}",
+                        backup.name,
+                        format_size(backup.size_bytes)
+                    );
+                    if let Some(dialog) = self.backup_dialog.as_mut() {
+                        dialog.busy = false;
+                        dialog.error = None;
+                        dialog.status = Some(message.clone());
+                    }
+                    self.sync_workbench.notice = Some(message.clone());
+                    self.model.activity = message;
+                }
+                BackupDialogMode::ManagedRestore => {
+                    let name = managed_name.unwrap_or_default();
+                    if self.preview_restore_managed_backup(&name) {
+                        self.backup_dialog = None;
+                    } else if let Some(dialog) = self.backup_dialog.as_mut() {
+                        dialog.error = self.sync_workbench.error.clone();
+                        dialog.status = None;
+                    }
+                }
+                BackupDialogMode::Export | BackupDialogMode::Restore => {}
+            }
+            cx.notify();
+            return;
+        }
+        let Some(runtime) = self.open_runtime() else {
+            return;
+        };
         let path = PathBuf::from(path);
         let activity = match mode {
             BackupDialogMode::Export => format!("正在导出加密备份到 {}…", path.display()),
             BackupDialogMode::Restore => format!("正在从 {} 恢复加密备份…", path.display()),
+            BackupDialogMode::ManagedCreate => "正在创建托管加密备份…".to_owned(),
+            BackupDialogMode::ManagedRestore => format!(
+                "正在从托管备份 {} 恢复工作区…",
+                managed_name.as_deref().unwrap_or("")
+            ),
         };
         if let Some(dialog) = self.backup_dialog.as_mut() {
             dialog.busy = true;
@@ -220,6 +321,15 @@ impl OrbitShell {
                 BackupDialogMode::Restore => BackupTaskResult::Restore(
                     runtime.restore_native_backup_blocking(&password, &path),
                 ),
+                BackupDialogMode::ManagedCreate => BackupTaskResult::ManagedCreate(
+                    runtime.create_managed_backup_blocking(&password),
+                ),
+                BackupDialogMode::ManagedRestore => {
+                    BackupTaskResult::ManagedRestore(runtime.restore_managed_backup_blocking(
+                        managed_name.as_deref().unwrap_or_default(),
+                        &password,
+                    ))
+                }
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -258,77 +368,131 @@ impl OrbitShell {
                 return;
             }
             BackupTaskResult::Restore(Ok(restored)) => {
-                self.backup_dialog = None;
-                self.close_all_terminal_tabs();
-                self.pending_host_key = None;
-                self.host_key_error = None;
-                self.file_browser = None;
-                self.file_editor = None;
-                self.hex_viewer = None;
-                self.system_state = None;
-                self.system_action = None;
-                self.command_palette = None;
-                self.node_editor = None;
-                self.delete_confirm = None;
-                self.forward_dialog = None;
-                self.log_tab = None;
-                self.log_status = None;
-                self.snippet_editing = None;
-                self.snippet_confirm_run = None;
-                self.snippet_confirm_delete = None;
-                self.known_host_reset_confirm = None;
-                let runtime = self.runtime_for_restore();
-                let message = format!(
-                    "已恢复加密备份 · 恢复前快照：{}",
-                    restored.recovery_path.display()
-                );
-                if restored.status.is_locked() {
-                    let Some(runtime) = runtime else {
-                        return;
-                    };
-                    let password_input = cx.new(|cx| {
-                        InputState::new(window, cx)
-                            .masked(true)
-                            .placeholder("输入工作区密码")
-                    });
-                    password_input.update(cx, |state, cx| state.focus(window, cx));
-                    self.model = empty_locked_model();
-                    self.binding = RuntimeBinding::Locked { runtime };
-                    self.password_input = Some(password_input);
-                    self.unlock_error = None;
-                    self.snippets = Vec::new();
-                    self.next_snippet_id = 1;
-                    self.model.activity = format!("{message} · 请使用原工作区密码解锁");
-                } else if let Some(runtime) = runtime {
-                    self.snippets = load_snippets(&runtime);
-                    self.next_snippet_id = next_snippet_id(&self.snippets);
-                    self.sidebar_collapsed = super::shell::load_sidebar_collapsed(&runtime);
-                    if let Ok(settings) = runtime.settings_blocking() {
-                        self.system_auto_refresh = settings.auto_refresh_enabled();
-                        if let Some(size) = settings
-                            .extra
-                            .get("ui.terminalFontSize")
-                            .and_then(serde_json::Value::as_f64)
-                        {
-                            self.terminal_font_size = (size as f32).clamp(9.0, 20.0);
-                        }
-                    }
-                    if self.system_auto_refresh {
-                        self.start_system_auto_refresh(cx);
-                    }
-                    self.model = model_from_runtime(&runtime);
-                    self.binding = RuntimeBinding::Open { runtime };
-                    self.password_input = None;
-                    self.unlock_error = None;
-                    self.model.activity = message;
-                }
+                self.finish_workspace_restore(restored, "已恢复加密备份".to_owned(), window, cx);
             }
             BackupTaskResult::Restore(Err(error)) => {
                 self.finish_backup_error("恢复加密备份失败", &error, cx);
                 return;
             }
+            BackupTaskResult::ManagedCreate(Ok(backup)) => {
+                let message = format!(
+                    "已创建托管加密备份 · {} · {}",
+                    backup.name,
+                    format_size(backup.size_bytes)
+                );
+                if let Some(runtime) = self.runtime_for_restore() {
+                    self.sync_workbench.reload_from_runtime(&runtime);
+                }
+                self.sync_workbench.error = None;
+                self.sync_workbench.notice = Some(message.clone());
+                if let Some(dialog) = self.backup_dialog.as_mut() {
+                    dialog.busy = false;
+                    dialog.error = None;
+                    dialog.status = Some(message.clone());
+                }
+                self.model.activity = message;
+            }
+            BackupTaskResult::ManagedCreate(Err(error)) => {
+                self.finish_backup_error("创建托管加密备份失败", &error, cx);
+                return;
+            }
+            BackupTaskResult::ManagedRestore(Ok(restored)) => {
+                let name = self
+                    .backup_dialog
+                    .as_ref()
+                    .and_then(|dialog| dialog.managed_name.clone())
+                    .unwrap_or_else(|| "托管备份".to_owned());
+                self.finish_workspace_restore(
+                    restored,
+                    format!("已恢复托管备份 {name}"),
+                    window,
+                    cx,
+                );
+            }
+            BackupTaskResult::ManagedRestore(Err(error)) => {
+                self.finish_backup_error("恢复托管备份失败", &error, cx);
+                return;
+            }
         }
         cx.notify();
+    }
+
+    fn finish_workspace_restore(
+        &mut self,
+        restored: NativeBackupRestore,
+        prefix: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.backup_dialog = None;
+        self.close_all_terminal_tabs();
+        self.cleanup_terminal_triggers();
+        self.pending_host_key = None;
+        self.host_key_error = None;
+        self.file_browser = None;
+        self.file_editor = None;
+        self.hex_viewer = None;
+        self.system_state = None;
+        self.system_action = None;
+        self.command_palette = None;
+        self.node_editor = None;
+        self.delete_confirm = None;
+        self.forward_dialog = None;
+        self.log_tab = None;
+        self.log_status = None;
+        self.snippet_editing = None;
+        self.snippet_confirm_run = None;
+        self.snippet_confirm_delete = None;
+        self.known_host_reset_confirm = None;
+        let runtime = self.runtime_for_restore();
+        let active_section = self.model.active_section;
+        let message = format!(
+            "{prefix} · 恢复前快照：{}",
+            restored.recovery_path.display()
+        );
+        if restored.status.is_locked() {
+            let Some(runtime) = runtime else {
+                return;
+            };
+            let password_input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder("输入工作区密码")
+            });
+            password_input.update(cx, |state, cx| state.focus(window, cx));
+            self.model = empty_locked_model();
+            self.binding = RuntimeBinding::Locked { runtime };
+            self.password_input = Some(password_input);
+            self.unlock_error = None;
+            self.snippets = Vec::new();
+            self.next_snippet_id = 1;
+            self.sync_workbench = SyncWorkbench::empty(false);
+            self.model.activity = format!("{message} · 请使用原工作区密码解锁");
+        } else if let Some(runtime) = runtime {
+            self.snippets = load_snippets(&runtime);
+            self.next_snippet_id = next_snippet_id(&self.snippets);
+            self.sidebar_collapsed = super::shell::load_sidebar_collapsed(&runtime);
+            if let Ok(settings) = runtime.settings_blocking() {
+                self.system_auto_refresh = settings.auto_refresh_enabled();
+                if let Some(size) = settings
+                    .extra
+                    .get("ui.terminalFontSize")
+                    .and_then(serde_json::Value::as_f64)
+                {
+                    self.terminal_font_size = (size as f32).clamp(9.0, 20.0);
+                }
+            }
+            if self.system_auto_refresh {
+                self.start_system_auto_refresh(cx);
+            }
+            self.model = model_from_runtime(&runtime);
+            self.model.active_section = active_section;
+            self.sync_workbench = SyncWorkbench::from_runtime(&runtime);
+            self.binding = RuntimeBinding::Open { runtime };
+            self.password_input = None;
+            self.unlock_error = None;
+            self.model.activity = message;
+        }
     }
 
     fn finish_backup_error(&mut self, action: &str, error: &RuntimeError, cx: &mut Context<Self>) {
@@ -352,11 +516,15 @@ impl OrbitShell {
     }
 
     fn close_all_terminal_tabs(&mut self) {
-        for tab in self.terminal_tabs.drain(..) {
-            if let Some(session) = tab.session.as_ref() {
-                session.close();
-            }
+        for mut tab in self.terminal_tabs.drain(..) {
+            tab.close_sessions();
         }
+        self.terminal_layout.split_tabs.clear();
+        self.terminal_layout.recordings.clear();
+        self.terminal_layout.ime = super::terminal::TerminalImeState::default();
+        self.terminal_layout.image_cache.borrow_mut().clear();
+        self.terminal_layout.replay = None;
+        self.terminal_layout.last_cast_path = None;
         self.active_terminal = None;
     }
 
@@ -366,25 +534,44 @@ impl OrbitShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let is_export = dialog.mode == BackupDialogMode::Export;
-        let title = if is_export {
-            "导出加密备份"
-        } else {
-            "恢复加密备份"
+        let mode = dialog.mode;
+        let is_managed = mode.is_managed();
+        let is_restore = matches!(
+            mode,
+            BackupDialogMode::Restore | BackupDialogMode::ManagedRestore
+        );
+        let id_prefix = mode.id_prefix();
+        let title = match mode {
+            BackupDialogMode::Export => "导出加密备份",
+            BackupDialogMode::Restore => "恢复加密备份",
+            BackupDialogMode::ManagedCreate => "创建托管加密备份",
+            BackupDialogMode::ManagedRestore => "恢复托管备份",
         };
-        let subtitle = if is_export {
-            "生成 SQLite 一致性快照，并用独立口令加密数据库、密钥文件与 known_hosts。"
-        } else {
-            "解密并验证备份后替换当前工作区；恢复前会自动保存快照，失败时回滚。"
+        let subtitle = match mode {
+            BackupDialogMode::Export => {
+                "生成 SQLite 一致性快照，并用独立口令加密数据库、密钥文件与 known_hosts。"
+            }
+            BackupDialogMode::Restore => {
+                "解密并验证备份后替换当前工作区；恢复前会自动保存快照，失败时回滚。"
+            }
+            BackupDialogMode::ManagedCreate => {
+                "生成工作区一致性快照并保存到托管备份目录，使用独立口令加密。"
+            }
+            BackupDialogMode::ManagedRestore => {
+                "解密并验证托管备份后替换当前工作区；恢复前自动保存快照，失败时回滚。"
+            }
         };
-        let warning = if is_export {
-            "备份口令用于 AES-256-GCM 与 scrypt 加密。忘记口令将无法恢复备份。"
-        } else {
-            "恢复会关闭当前终端和远程工作台，并替换本地工作区。受保护的工作区恢复后需要原工作区密码解锁。"
+        let warning = match mode {
+            BackupDialogMode::Export | BackupDialogMode::ManagedCreate => {
+                "备份口令用于 AES-256-GCM 与 scrypt 加密。忘记口令将无法恢复备份。"
+            }
+            BackupDialogMode::Restore | BackupDialogMode::ManagedRestore => {
+                "恢复会关闭当前终端和远程工作台，并替换本地工作区。受保护的工作区恢复后需要原工作区密码解锁。"
+            }
         };
 
         div()
-            .id("backup-dialog")
+            .id(format!("{id_prefix}-dialog"))
             .absolute()
             .inset_0()
             .flex()
@@ -408,7 +595,7 @@ impl OrbitShell {
                             .border_b_1()
                             .border_color(theme::hairline_soft())
                             .child(icon_tile(
-                                if is_export {
+                                if !is_restore {
                                     IconName::ShieldCheck
                                 } else {
                                     IconName::RefreshCw
@@ -435,7 +622,7 @@ impl OrbitShell {
                                     ),
                             )
                             .child(
-                                Button::new("backup-close")
+                                Button::new(format!("{id_prefix}-close"))
                                     .ghost()
                                     .h(px(28.))
                                     .px(px(8.))
@@ -456,7 +643,21 @@ impl OrbitShell {
                                 IconName::CircleAlert,
                                 warning,
                             ))
-                            .child(
+                            .when(dialog.preview, |this| {
+                                this.child(
+                                    div()
+                                        .id("managed-backup-preview")
+                                        .w_full()
+                                        .child(notice_banner(
+                                            theme::warning(),
+                                            IconName::Info,
+                                            "预览模式：仅验证口令并模拟托管备份操作，不会写入磁盘或替换工作区。",
+                                        ))
+                                        .test_support(),
+                                )
+                            })
+                            .when(!is_managed, |this| {
+                                this.child(
                                 v_flex()
                                     .gap(px(6.))
                                     .child(
@@ -471,10 +672,12 @@ impl OrbitShell {
                                             .gap(px(8.))
                                             .items_center()
                                             .child(
-                                                Input::new(&dialog.path).id("backup-path").w_full(),
+                                                Input::new(&dialog.path)
+                                                    .id(format!("{id_prefix}-path"))
+                                                    .w_full(),
                                             )
                                             .child(
-                                                Button::new("backup-pick-path")
+                                                Button::new(format!("{id_prefix}-pick-path"))
                                                     .outline()
                                                     .h(px(30.))
                                                     .px(px(10.))
@@ -486,7 +689,57 @@ impl OrbitShell {
                                                     .child("选择"),
                                             ),
                                     ),
-                            )
+                                )
+                            })
+                            .when(is_managed && is_restore, |this| {
+                                this.child(
+                                    v_flex()
+                                        .gap(px(6.))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .font_medium()
+                                                .text_color(theme::text_muted())
+                                                .child("将恢复的托管备份"),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .p(px(9.))
+                                                .rounded(px(8.))
+                                                .border_1()
+                                                .border_color(theme::hairline_soft())
+                                                .bg(theme::surface_inset())
+                                                .child(theme::icon(
+                                                    IconName::Archive,
+                                                    14.,
+                                                    theme::violet(),
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .id("managed-backup-selected-name")
+                                                        .flex_1()
+                                                        .min_w(px(0.))
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .font_family(
+                                                            cx.theme().mono_font_family.clone(),
+                                                        )
+                                                        .text_size(px(10.5))
+                                                        .text_color(theme::text_body())
+                                                        .child(
+                                                            dialog
+                                                                .managed_name
+                                                                .clone()
+                                                                .unwrap_or_default(),
+                                                        )
+                                                        .test_support(),
+                                                ),
+                                        ),
+                                )
+                            })
                             .child(
                                 v_flex()
                                     .gap(px(6.))
@@ -498,10 +751,12 @@ impl OrbitShell {
                                             .child("备份口令"),
                                     )
                                     .child(
-                                        Input::new(&dialog.password).id("backup-password").w_full(),
+                                        Input::new(&dialog.password)
+                                            .id(format!("{id_prefix}-password"))
+                                            .w_full(),
                                     ),
                             )
-                            .when(is_export, |this| {
+                            .when(mode.needs_confirmation(), |this| {
                                 this.child(
                                     v_flex()
                                         .gap(px(6.))
@@ -514,7 +769,7 @@ impl OrbitShell {
                                         )
                                         .child(
                                             Input::new(&dialog.confirm)
-                                                .id("backup-confirm")
+                                                .id(format!("{id_prefix}-confirm"))
                                                 .w_full(),
                                         ),
                                 )
@@ -522,7 +777,7 @@ impl OrbitShell {
                             .when_some(dialog.status.clone(), |this, status| {
                                 this.child(
                                     div()
-                                        .id("backup-status")
+                                        .id(format!("{id_prefix}-status"))
                                         .w_full()
                                         .child(notice_banner(
                                             theme::success(),
@@ -535,7 +790,7 @@ impl OrbitShell {
                             .when_some(dialog.error.clone(), |this, error| {
                                 this.child(
                                     div()
-                                        .id("backup-error")
+                                        .id(format!("{id_prefix}-error"))
                                         .w_full()
                                         .child(notice_banner(
                                             theme::danger(),
@@ -555,7 +810,7 @@ impl OrbitShell {
                             .border_t_1()
                             .border_color(theme::hairline_soft())
                             .child(
-                                Button::new("backup-cancel")
+                                Button::new(format!("{id_prefix}-cancel"))
                                     .ghost()
                                     .h(px(32.))
                                     .px(px(12.))
@@ -567,7 +822,7 @@ impl OrbitShell {
                                     .label("取消"),
                             )
                             .child(
-                                Button::new("backup-submit")
+                                Button::new(format!("{id_prefix}-submit"))
                                     .primary()
                                     .h(px(32.))
                                     .px(px(14.))
@@ -583,10 +838,8 @@ impl OrbitShell {
                                             .text_color(theme::accent_ink())
                                             .child(if dialog.busy {
                                                 "处理中…"
-                                            } else if is_export {
-                                                "导出加密备份"
                                             } else {
-                                                "恢复加密备份"
+                                                mode.submit_label()
                                             }),
                                     ),
                             ),

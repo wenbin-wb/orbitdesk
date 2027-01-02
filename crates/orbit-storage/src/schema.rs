@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::error::StorageError;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 4;
 
 const MIGRATION_ONE: &str = r#"
 CREATE TABLE schema_migrations (
@@ -74,6 +74,92 @@ CREATE INDEX idx_machines_order ON machines(is_top DESC, position ASC, id ASC);
 CREATE INDEX idx_import_audits_document ON import_audits(document_sha256, imported_at_ms DESC);
 "#;
 
+const MIGRATION_TWO_NOTES: &str = r#"
+CREATE TABLE note_folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    parent_id TEXT REFERENCES note_folders(id) ON DELETE SET NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE notes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    body_encrypted TEXT NOT NULL,
+    folder_id TEXT REFERENCES note_folders(id) ON DELETE SET NULL,
+    host_id TEXT NOT NULL DEFAULT '',
+    local_path TEXT NOT NULL DEFAULT '',
+    is_pinned INTEGER NOT NULL CHECK (is_pinned IN (0, 1)),
+    is_favorite INTEGER NOT NULL CHECK (is_favorite IN (0, 1)),
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    last_viewed_at_ms INTEGER
+);
+
+CREATE UNIQUE INDEX idx_note_folders_unique_name
+    ON note_folders(COALESCE(parent_id, ''), name COLLATE NOCASE);
+CREATE INDEX idx_note_folders_parent
+    ON note_folders(parent_id, position ASC, id ASC);
+CREATE INDEX idx_notes_folder
+    ON notes(folder_id, is_pinned DESC, updated_at_ms DESC, id ASC);
+CREATE INDEX idx_notes_host
+    ON notes(host_id, updated_at_ms DESC, id ASC);
+CREATE INDEX idx_notes_recent
+    ON notes(is_pinned DESC, updated_at_ms DESC, id ASC);
+"#;
+
+const MIGRATION_THREE_NOTE_TAGS: &str = r#"
+CREATE TABLE note_tags (
+    note_id TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (note_id, tag)
+);
+
+CREATE INDEX idx_note_tags_tag
+    ON note_tags(tag COLLATE NOCASE, note_id);
+"#;
+
+const MIGRATION_FOUR_TRASH: &str = r#"
+CREATE TABLE trash_entries (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('file', 'directory', 'note', 'link', 'other')),
+    original_path TEXT NOT NULL,
+    stored_relative_path TEXT NOT NULL UNIQUE,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+    deleted_at_ms INTEGER NOT NULL CHECK (deleted_at_ms > 0),
+    expires_at_ms INTEGER,
+    source_node_id TEXT,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    remark TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE trash_policies (
+    scope TEXT PRIMARY KEY CHECK (scope = 'default'),
+    retention_days INTEGER NOT NULL CHECK (retention_days BETWEEN 1 AND 3650),
+    max_total_bytes INTEGER CHECK (max_total_bytes IS NULL OR max_total_bytes >= 0),
+    max_entries INTEGER CHECK (max_entries IS NULL OR max_entries > 0),
+    auto_purge_expired INTEGER NOT NULL CHECK (auto_purge_expired IN (0, 1)),
+    updated_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX idx_trash_deleted
+    ON trash_entries(deleted_at_ms DESC, id ASC);
+CREATE INDEX idx_trash_expiry
+    ON trash_entries(expires_at_ms ASC, id ASC);
+CREATE INDEX idx_trash_source
+    ON trash_entries(source_node_id, deleted_at_ms DESC, id ASC);
+CREATE INDEX idx_trash_kind
+    ON trash_entries(kind, deleted_at_ms DESC, id ASC);
+
+INSERT OR IGNORE INTO trash_policies(
+    scope, retention_days, max_total_bytes, max_entries, auto_purge_expired, updated_at_ms
+) VALUES ('default', 30, 5368709120, 5000, 1, 0);
+"#;
+
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -113,12 +199,23 @@ pub fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
     }
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute_batch(MIGRATION_ONE)?;
     let now = now_ms();
-    tx.execute(
-        "INSERT OR IGNORE INTO schema_migrations(version, applied_at_ms) VALUES (?1, ?2)",
-        rusqlite::params![SCHEMA_VERSION, now],
-    )?;
+    if current < 1 {
+        tx.execute_batch(MIGRATION_ONE)?;
+        record_migration(&tx, 1, now)?;
+    }
+    if current < 2 {
+        tx.execute_batch(MIGRATION_TWO_NOTES)?;
+        record_migration(&tx, 2, now)?;
+    }
+    if current < 3 {
+        tx.execute_batch(MIGRATION_THREE_NOTE_TAGS)?;
+        record_migration(&tx, 3, now)?;
+    }
+    if current < 4 {
+        tx.execute_batch(MIGRATION_FOUR_TRASH)?;
+        record_migration(&tx, 4, now)?;
+    }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.execute(
         "INSERT OR IGNORE INTO workspaces(
@@ -126,7 +223,25 @@ pub fn migrate(conn: &mut Connection) -> Result<(), StorageError> {
          ) VALUES ('default', ?1, NULL, ?2, ?2)",
         rusqlite::params![SCHEMA_VERSION, now],
     )?;
+    tx.execute(
+        "UPDATE workspaces
+         SET schema_version = ?1, updated_at_ms = ?2
+         WHERE id = 'default'",
+        rusqlite::params![SCHEMA_VERSION, now],
+    )?;
     tx.commit()?;
+    Ok(())
+}
+
+fn record_migration(
+    connection: &Connection,
+    version: i64,
+    applied_at_ms: i64,
+) -> Result<(), StorageError> {
+    connection.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at_ms) VALUES (?1, ?2)",
+        rusqlite::params![version, applied_at_ms],
+    )?;
     Ok(())
 }
 

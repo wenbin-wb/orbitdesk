@@ -102,11 +102,16 @@ pub(super) fn section_icon(section: AppSection) -> IconName {
         AppSection::Fleet => IconName::Server,
         AppSection::Terminal => IconName::SquareTerminal,
         AppSection::Files => IconName::Folder,
+        AppSection::Notes => IconName::FileText,
         AppSection::System => IconName::Activity,
         AppSection::Logs => IconName::ScrollText,
         AppSection::KnownHosts => IconName::BookLock,
         AppSection::Ai => IconName::Sparkles,
         AppSection::Snippets => IconName::Zap,
+        AppSection::Trash => IconName::Trash,
+        AppSection::Sync => IconName::CloudSync,
+        AppSection::RemoteDesktop => IconName::MonitorPlay,
+        AppSection::Apps => IconName::Package,
     }
 }
 

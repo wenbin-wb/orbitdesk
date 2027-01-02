@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use zeroize::Zeroize as _;
 
 use crate::backup::{
-    BackupCipher, BackupEnvelope, BackupKdf, BackupMetadata, EncryptedBackup, MAX_BACKUP_BYTES,
-    MAX_PAYLOAD_BYTES,
+    BackupCipher, BackupKdf, BackupMetadata, EncryptedBackup, MAX_BACKUP_BYTES, MAX_PAYLOAD_BYTES,
 };
 use crate::envelope::{
     EnvelopeError, IV_LENGTH, KEY_LENGTH, SALT_LENGTH, SCRYPT_N, SCRYPT_P, SCRYPT_R, TAG_LENGTH,
@@ -17,12 +17,44 @@ pub const NATIVE_PAYLOAD_FORMAT: &str = "orbitdesk-native-workspace-payload";
 pub const NATIVE_PAYLOAD_VERSION: u32 = 1;
 pub const MAX_NATIVE_DATABASE_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_NATIVE_KNOWN_HOSTS_BYTES: usize = 4 * 1024 * 1024;
+const INTEGRITY_ALGORITHM: &str = "sha256";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeBackupData {
     pub database: Vec<u8>,
     pub key_file: Option<Vec<u8>>,
     pub known_hosts: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeBackupInspection {
+    pub size_bytes: usize,
+    pub payload_bytes: usize,
+    pub created_at: String,
+    pub app_version: String,
+    pub sha256: String,
+    pub integrity_verified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeBackupEnvelope {
+    format: String,
+    version: u32,
+    created_at: String,
+    app_version: String,
+    kdf: BackupKdf,
+    cipher: BackupCipher,
+    payload: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    integrity: Option<NativeBackupIntegrity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeBackupIntegrity {
+    algorithm: String,
+    sha256: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -139,7 +171,7 @@ fn encrypt_with_material(
         .ok_or(EnvelopeError::BackupAuthFailed)?;
     let (ciphertext, tag) = combined.split_at(split_at);
 
-    let envelope = BackupEnvelope {
+    let mut envelope = NativeBackupEnvelope {
         format: NATIVE_BACKUP_FORMAT.to_owned(),
         version: NATIVE_BACKUP_VERSION,
         created_at: metadata.created_at.clone(),
@@ -157,7 +189,13 @@ fn encrypt_with_material(
             tag: encode_base64(tag),
         },
         payload: encode_base64(ciphertext),
+        integrity: None,
     };
+    let sha256 = backup_envelope_digest(&envelope)?;
+    envelope.integrity = Some(NativeBackupIntegrity {
+        algorithm: INTEGRITY_ALGORITHM.to_owned(),
+        sha256,
+    });
     let mut bytes =
         serde_json::to_vec(&envelope).map_err(|_| EnvelopeError::InvalidBackupFormat)?;
     bytes.push(b'\n');
@@ -175,63 +213,13 @@ pub fn decrypt_native_backup(
     password: &str,
 ) -> Result<NativeBackupData, EnvelopeError> {
     validate_backup_password(password)?;
-    if bytes.is_empty() {
-        return Err(EnvelopeError::EmptyBackup);
-    }
-    if bytes.len() > MAX_BACKUP_BYTES {
-        return Err(EnvelopeError::BackupTooLarge);
-    }
-    let envelope: BackupEnvelope =
-        serde_json::from_slice(bytes).map_err(|_| EnvelopeError::InvalidBackupFormat)?;
-    if envelope.format != NATIVE_BACKUP_FORMAT || envelope.version != NATIVE_BACKUP_VERSION {
-        return Err(EnvelopeError::UnsupportedBackupFormat);
-    }
-    if !validate_timestamp(&envelope.created_at) {
-        return Err(EnvelopeError::InvalidBackupCreatedAt);
-    }
-    if envelope.app_version.encode_utf16().count() > 64 {
-        return Err(EnvelopeError::InvalidBackupAppVersion);
-    }
-    if envelope.kdf.algorithm != "scrypt"
-        || envelope.kdf.n != SCRYPT_N
-        || envelope.kdf.r != SCRYPT_R
-        || envelope.kdf.p != SCRYPT_P
-    {
-        return Err(EnvelopeError::InvalidBackupKdf);
-    }
-    if envelope.cipher.algorithm != "aes-256-gcm" {
-        return Err(EnvelopeError::InvalidBackupCipher);
-    }
-    let salt = decode_strict_base64(&envelope.kdf.salt, false, Some(SALT_LENGTH), None)?;
-    let iv = decode_strict_base64(&envelope.cipher.iv, false, Some(IV_LENGTH), None)?;
-    let tag = decode_strict_base64(&envelope.cipher.tag, false, Some(TAG_LENGTH), None)?;
-    let encrypted = decode_strict_base64(&envelope.payload, false, None, Some(MAX_PAYLOAD_BYTES))?;
-    let salt: [u8; SALT_LENGTH] = fixed(&salt)?;
-    let iv: [u8; IV_LENGTH] = fixed(&iv)?;
-    let tag: [u8; TAG_LENGTH] = fixed(&tag)?;
-
-    let salt_text = encode_base64(&salt);
-    let iv_text = encode_base64(&iv);
-    let header = AuthenticatedHeader {
-        format: NATIVE_BACKUP_FORMAT,
-        version: NATIVE_BACKUP_VERSION,
-        created_at: &envelope.created_at,
-        app_version: &envelope.app_version,
-        kdf: AuthenticatedKdf {
-            algorithm: "scrypt",
-            n: SCRYPT_N,
-            r: SCRYPT_R,
-            p: SCRYPT_P,
-            salt: &salt_text,
-        },
-        cipher: AuthenticatedCipher {
-            algorithm: "aes-256-gcm",
-            iv: &iv_text,
-        },
-    };
-    let aad = serde_json::to_vec(&header).map_err(|_| EnvelopeError::InvalidBackupFormat)?;
-    let mut key = derive_key(password, &salt)?;
-    let plaintext = decrypt_payload(&key, &iv, &tag, &encrypted, &aad);
+    let validated = validate_native_envelope(bytes)?;
+    let envelope = &validated.envelope;
+    let iv = validated.iv;
+    let tag = validated.tag;
+    let encrypted = validated.encrypted;
+    let mut key = derive_key(password, &validated.salt)?;
+    let plaintext = decrypt_payload(&key, &iv, &tag, &encrypted, &validated.aad);
     key.zeroize();
     let mut plaintext = plaintext?;
     if plaintext.len() > MAX_PAYLOAD_BYTES {
@@ -279,6 +267,139 @@ pub fn decrypt_native_backup(
     };
     validate_native_data(&data)?;
     Ok(data)
+}
+
+pub fn validate_native_backup(bytes: &[u8]) -> Result<NativeBackupInspection, EnvelopeError> {
+    let validated = validate_native_envelope(bytes)?;
+    Ok(NativeBackupInspection {
+        size_bytes: bytes.len(),
+        payload_bytes: validated.encrypted.len(),
+        created_at: validated.envelope.created_at,
+        app_version: validated.envelope.app_version,
+        sha256: validated.sha256,
+        integrity_verified: validated.integrity_verified,
+    })
+}
+
+struct ValidatedNativeEnvelope {
+    envelope: NativeBackupEnvelope,
+    salt: [u8; SALT_LENGTH],
+    iv: [u8; IV_LENGTH],
+    tag: [u8; TAG_LENGTH],
+    encrypted: Vec<u8>,
+    aad: Vec<u8>,
+    sha256: String,
+    integrity_verified: bool,
+}
+
+fn validate_native_envelope(bytes: &[u8]) -> Result<ValidatedNativeEnvelope, EnvelopeError> {
+    if bytes.is_empty() {
+        return Err(EnvelopeError::EmptyBackup);
+    }
+    if bytes.len() > MAX_BACKUP_BYTES {
+        return Err(EnvelopeError::BackupTooLarge);
+    }
+    let envelope: NativeBackupEnvelope =
+        serde_json::from_slice(bytes).map_err(|_| EnvelopeError::InvalidBackupFormat)?;
+    if envelope.format != NATIVE_BACKUP_FORMAT || envelope.version != NATIVE_BACKUP_VERSION {
+        return Err(EnvelopeError::UnsupportedBackupFormat);
+    }
+    if !validate_timestamp(&envelope.created_at) {
+        return Err(EnvelopeError::InvalidBackupCreatedAt);
+    }
+    if envelope.app_version.encode_utf16().count() > 64 {
+        return Err(EnvelopeError::InvalidBackupAppVersion);
+    }
+    if envelope.kdf.algorithm != "scrypt"
+        || envelope.kdf.n != SCRYPT_N
+        || envelope.kdf.r != SCRYPT_R
+        || envelope.kdf.p != SCRYPT_P
+    {
+        return Err(EnvelopeError::InvalidBackupKdf);
+    }
+    if envelope.cipher.algorithm != "aes-256-gcm" {
+        return Err(EnvelopeError::InvalidBackupCipher);
+    }
+    let salt = decode_strict_base64(&envelope.kdf.salt, false, Some(SALT_LENGTH), None)?;
+    let iv = decode_strict_base64(&envelope.cipher.iv, false, Some(IV_LENGTH), None)?;
+    let tag = decode_strict_base64(&envelope.cipher.tag, false, Some(TAG_LENGTH), None)?;
+    let encrypted = decode_strict_base64(&envelope.payload, false, None, Some(MAX_PAYLOAD_BYTES))?;
+    if encrypted.is_empty() {
+        return Err(EnvelopeError::BackupInvalidPayload);
+    }
+    let salt: [u8; SALT_LENGTH] = fixed(&salt)?;
+    let iv: [u8; IV_LENGTH] = fixed(&iv)?;
+    let tag: [u8; TAG_LENGTH] = fixed(&tag)?;
+    let sha256 = backup_envelope_digest(&envelope)?;
+    let integrity_verified = match envelope.integrity.as_ref() {
+        Some(integrity) => {
+            if integrity.algorithm != INTEGRITY_ALGORITHM
+                || integrity.sha256.len() != 64
+                || !integrity
+                    .sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(EnvelopeError::InvalidBackupIntegrity);
+            }
+            if integrity.sha256 != sha256 {
+                return Err(EnvelopeError::BackupIntegrityFailed);
+            }
+            true
+        }
+        None => false,
+    };
+
+    let salt_text = encode_base64(&salt);
+    let iv_text = encode_base64(&iv);
+    let header = AuthenticatedHeader {
+        format: NATIVE_BACKUP_FORMAT,
+        version: NATIVE_BACKUP_VERSION,
+        created_at: &envelope.created_at,
+        app_version: &envelope.app_version,
+        kdf: AuthenticatedKdf {
+            algorithm: "scrypt",
+            n: SCRYPT_N,
+            r: SCRYPT_R,
+            p: SCRYPT_P,
+            salt: &salt_text,
+        },
+        cipher: AuthenticatedCipher {
+            algorithm: "aes-256-gcm",
+            iv: &iv_text,
+        },
+    };
+    let aad = serde_json::to_vec(&header).map_err(|_| EnvelopeError::InvalidBackupFormat)?;
+    Ok(ValidatedNativeEnvelope {
+        envelope,
+        salt,
+        iv,
+        tag,
+        encrypted,
+        aad,
+        sha256,
+        integrity_verified,
+    })
+}
+
+fn backup_envelope_digest(envelope: &NativeBackupEnvelope) -> Result<String, EnvelopeError> {
+    let unsigned = NativeBackupEnvelope {
+        integrity: None,
+        ..envelope.clone()
+    };
+    let canonical =
+        serde_json::to_vec(&unsigned).map_err(|_| EnvelopeError::InvalidBackupFormat)?;
+    Ok(hex_lower(&Sha256::digest(&canonical)))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(char::from(HEX[usize::from(byte >> 4)]));
+        output.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    output
 }
 
 fn validate_native_data(data: &NativeBackupData) -> Result<(), EnvelopeError> {
@@ -340,12 +461,13 @@ mod tests {
     fn native_backup_roundtrips_and_rejects_wrong_password_or_tampering() {
         let data = sample();
         let encrypted = encrypt_native_backup(&data, "correct-horse", None).expect("encrypt");
-        assert_eq!(
-            serde_json::from_slice::<BackupEnvelope>(&encrypted.bytes)
-                .expect("envelope")
-                .format,
-            NATIVE_BACKUP_FORMAT
-        );
+        let envelope: NativeBackupEnvelope =
+            serde_json::from_slice(&encrypted.bytes).expect("envelope");
+        assert_eq!(envelope.format, NATIVE_BACKUP_FORMAT);
+        assert!(envelope.integrity.is_some());
+        let inspected = validate_native_backup(&encrypted.bytes).expect("validate structure");
+        assert!(inspected.integrity_verified);
+        assert_eq!(inspected.sha256.len(), 64);
         assert_eq!(
             decrypt_native_backup(&encrypted.bytes, "correct-horse").expect("decrypt"),
             data
@@ -358,6 +480,37 @@ mod tests {
         let index = tampered.len() / 2;
         tampered[index] ^= 1;
         assert!(decrypt_native_backup(&tampered, "correct-horse").is_err());
+        let mut tampered_json: NativeBackupEnvelope =
+            serde_json::from_slice(&encrypted.bytes).expect("envelope");
+        tampered_json.app_version.push_str("-tampered");
+        let tampered_json = serde_json::to_vec(&tampered_json).expect("tampered json");
+        assert_eq!(
+            validate_native_backup(&tampered_json).expect_err("tampered digest"),
+            EnvelopeError::BackupIntegrityFailed
+        );
+    }
+
+    #[test]
+    fn native_backup_validation_accepts_legacy_envelopes_without_integrity() {
+        let data = sample();
+        let encrypted = encrypt_native_backup(&data, "correct-horse", None).expect("encrypt");
+        let mut envelope: NativeBackupEnvelope =
+            serde_json::from_slice(&encrypted.bytes).expect("envelope");
+        envelope.integrity = None;
+        let legacy = serde_json::to_vec(&envelope).expect("legacy bytes");
+
+        let inspected = validate_native_backup(&legacy).expect("legacy remains structurally valid");
+        assert!(!inspected.integrity_verified);
+        assert_eq!(
+            decrypt_native_backup(&legacy, "correct-horse").expect("legacy decrypt"),
+            data
+        );
+        assert_eq!(
+            validate_native_backup(b"not-json")
+                .expect_err("invalid json")
+                .code(),
+            "INVALID_BACKUP_FORMAT"
+        );
     }
 
     #[test]

@@ -10,6 +10,26 @@ pub(super) struct SnippetEntry {
     pub id: u64,
     pub name: String,
     pub command: String,
+    pub group: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SnippetVariable {
+    pub name: String,
+    pub default: String,
+}
+
+pub(super) struct SnippetVariableDialog {
+    pub(super) command: String,
+    pub(super) execute: bool,
+    pub(super) inputs: Vec<SnippetVariableInput>,
+    pub(super) danger_armed: bool,
+    pub(super) error: Option<String>,
+}
+
+pub(super) struct SnippetVariableInput {
+    pub(super) name: String,
+    pub(super) input: Entity<InputState>,
 }
 
 pub(super) fn demo_snippets() -> Vec<SnippetEntry> {
@@ -18,16 +38,19 @@ pub(super) fn demo_snippets() -> Vec<SnippetEntry> {
             id: 1,
             name: "磁盘占用".to_owned(),
             command: "df -h".to_owned(),
+            group: "系统".to_owned(),
         },
         SnippetEntry {
             id: 2,
             name: "失败的服务".to_owned(),
             command: "systemctl --failed".to_owned(),
+            group: "系统".to_owned(),
         },
         SnippetEntry {
             id: 3,
             name: "容器状态".to_owned(),
             command: "docker ps --format 'table {{.Names}}\\t{{.Status}}'".to_owned(),
+            group: "容器".to_owned(),
         },
     ]
 }
@@ -53,8 +76,19 @@ pub(super) fn load_snippets(runtime: &NativeRuntime) -> Vec<SnippetEntry> {
                         .filter(|name| !name.is_empty())
                         .unwrap_or("未命名指令")
                         .to_owned();
+                    let group = item
+                        .get("group")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or_default()
+                        .to_owned();
                     let id = item.get("id").and_then(Value::as_u64).unwrap_or(0);
-                    Some(SnippetEntry { id, name, command })
+                    Some(SnippetEntry {
+                        id,
+                        name,
+                        command,
+                        group,
+                    })
                 })
                 .collect()
         })
@@ -69,6 +103,7 @@ fn save_snippets(runtime: &NativeRuntime, snippets: &[SnippetEntry]) -> bool {
                 "id": snippet.id,
                 "name": snippet.name,
                 "command": snippet.command,
+                "group": snippet.group,
             }))
             .collect::<Vec<_>>()
     );
@@ -127,6 +162,12 @@ impl OrbitShell {
                         self.snippet_command_input.as_ref(),
                         |this, input| {
                             this.child(Input::new(input).id("snippet-command-input").w_full())
+                        },
+                    ))
+                    .child(div().w(px(130.)).flex_shrink_0().when_some(
+                        self.snippet_group_input.as_ref(),
+                        |this, input| {
+                            this.child(Input::new(input).id("snippet-group-input").w_full())
                         },
                     ))
                     .child(
@@ -260,6 +301,14 @@ impl OrbitShell {
                                                 )
                                             }),
                                     )
+                                    .when(!snippet.group.is_empty(), |this| {
+                                        this.child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(theme::text_faint())
+                                                .child(format!("分组 · {}", snippet.group)),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .overflow_hidden()
@@ -613,6 +662,11 @@ impl OrbitShell {
             .as_ref()
             .map(|input| input.read(cx).value().trim().to_owned())
             .unwrap_or_default();
+        let group = self
+            .snippet_group_input
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_owned())
+            .unwrap_or_default();
         if command.is_empty() {
             self.snippet_error = Some("请填写要执行的命令。".to_owned());
             cx.notify();
@@ -627,6 +681,7 @@ impl OrbitShell {
             if let Some(entry) = self.snippets.iter_mut().find(|entry| entry.id == editing) {
                 entry.name = display_name;
                 entry.command = command;
+                entry.group = group;
             }
             self.model.activity = "已更新快捷指令".to_owned();
         } else {
@@ -636,6 +691,7 @@ impl OrbitShell {
                 id,
                 name: display_name,
                 command,
+                group,
             });
             self.model.activity = "已添加快捷指令".to_owned();
         }
@@ -655,6 +711,9 @@ impl OrbitShell {
         if let Some(input) = &self.snippet_command_input {
             input.update(cx, |state, cx| state.set_value("", window, cx));
         }
+        if let Some(input) = &self.snippet_group_input {
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
     }
 
     pub(super) fn begin_edit_snippet(
@@ -671,6 +730,11 @@ impl OrbitShell {
         if let Some(input) = &self.snippet_command_input {
             input.update(cx, |state, cx| {
                 state.set_value(snippet.command.clone(), window, cx)
+            });
+        }
+        if let Some(input) = &self.snippet_group_input {
+            input.update(cx, |state, cx| {
+                state.set_value(snippet.group.clone(), window, cx)
             });
         }
         self.snippet_editing = Some(snippet.id);
@@ -717,7 +781,7 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.send_snippet_command(command, true, window, cx);
+        self.prepare_snippet_command(command, true, window, cx);
     }
 
     pub(super) fn fill_snippet_command(
@@ -726,7 +790,243 @@ impl OrbitShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.send_snippet_command(command, false, window, cx);
+        self.prepare_snippet_command(command, false, window, cx);
+    }
+
+    fn prepare_snippet_command(
+        &mut self,
+        command: String,
+        execute: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let variables = parse_snippet_variables(&command);
+        if variables.is_empty() {
+            self.send_snippet_command(command, execute, window, cx);
+            return;
+        }
+        let inputs = variables
+            .into_iter()
+            .map(|variable| {
+                let placeholder = if variable.default.is_empty() {
+                    format!("变量 {}", variable.name)
+                } else {
+                    format!("变量 {}，默认 {}", variable.name, variable.default)
+                };
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+                if !variable.default.is_empty() {
+                    input.update(cx, |state, cx| {
+                        state.set_value(&variable.default, window, cx);
+                    });
+                }
+                SnippetVariableInput {
+                    name: variable.name,
+                    input,
+                }
+            })
+            .collect::<Vec<_>>();
+        if let Some(first) = inputs.first() {
+            first.input.update(cx, |state, cx| state.focus(window, cx));
+        }
+        let count = inputs.len();
+        self.command_palette = None;
+        self.intranet_dialog = None;
+        self.backup_dialog = None;
+        self.forward_dialog = None;
+        self.node_editor = None;
+        self.delete_confirm = None;
+        self.snippet_confirm_run = None;
+        self.snippet_confirm_delete = None;
+        self.snippet_variable_dialog = Some(SnippetVariableDialog {
+            command,
+            execute,
+            inputs,
+            danger_armed: false,
+            error: None,
+        });
+        self.model.activity = format!("请填写 {count} 个快捷指令变量");
+        cx.notify();
+    }
+
+    pub(super) fn close_snippet_variable_dialog(&mut self, cx: &mut Context<Self>) {
+        self.snippet_variable_dialog = None;
+        self.model.activity = "已取消填写快捷指令变量".to_owned();
+        cx.notify();
+    }
+
+    pub(super) fn submit_snippet_variable_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = self.snippet_variable_dialog.as_ref() else {
+            return;
+        };
+        let values = dialog
+            .inputs
+            .iter()
+            .map(|variable| {
+                (
+                    variable.name.clone(),
+                    variable.input.read(cx).value().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let command = expand_snippet_command(&dialog.command, &values);
+        let execute = dialog.execute;
+        if execute && is_dangerous_command(&command) && !dialog.danger_armed {
+            if let Some(dialog) = self.snippet_variable_dialog.as_mut() {
+                dialog.danger_armed = true;
+                dialog.error =
+                    Some("变量展开后的命令包含高风险操作，请确认后再次点击发送".to_owned());
+            }
+            cx.notify();
+            return;
+        }
+        self.snippet_variable_dialog = None;
+        self.send_snippet_command(command, execute, window, cx);
+    }
+
+    pub(super) fn snippet_variable_dialog_overlay(
+        &self,
+        dialog: &SnippetVariableDialog,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id("snippet-variable-dialog")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::hex(0x05080CD8))
+            .child(
+                v_flex()
+                    .w(px(500.))
+                    .overflow_hidden()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(theme::window_stroke())
+                    .bg(theme::surface())
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(11.))
+                            .px(px(18.))
+                            .py(px(16.))
+                            .border_b_1()
+                            .border_color(theme::hairline_soft())
+                            .child(icon_tile(IconName::Zap, theme::accent(), 36.))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(15.))
+                                            .font_semibold()
+                                            .text_color(theme::text_strong())
+                                            .child("填写快捷指令变量"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(theme::text_muted())
+                                            .child(if dialog.execute {
+                                                "变量会替换后发送到当前 SSH 终端"
+                                            } else {
+                                                "变量会替换后仅填充到当前 SSH 终端"
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                Button::new("snippet-variable-close")
+                                    .ghost()
+                                    .h(px(28.))
+                                    .px(px(8.))
+                                    .rounded(px(7.))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_snippet_variable_dialog(cx);
+                                    }))
+                                    .child(theme::icon(IconName::X, 14., theme::text_muted())),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .p(px(18.))
+                            .gap(px(10.))
+                            .children(dialog.inputs.iter().map(|variable| {
+                                v_flex()
+                                    .w_full()
+                                    .gap(px(5.))
+                                    .child(
+                                        div()
+                                            .font_family("monospace")
+                                            .text_size(px(11.))
+                                            .text_color(theme::text_body())
+                                            .child(format!("{{{{{}}}}}", variable.name)),
+                                    )
+                                    .child(
+                                        div().w_full().child(
+                                            Input::new(&variable.input)
+                                                .id(format!("snippet-variable-{}", variable.name))
+                                                .w_full(),
+                                        ),
+                                    )
+                                    .into_any_element()
+                            }))
+                            .when_some(dialog.error.clone(), |this, error| {
+                                this.child(
+                                    div()
+                                        .id("snippet-variable-error")
+                                        .w_full()
+                                        .child(notice_banner(
+                                            theme::danger(),
+                                            IconName::CircleAlert,
+                                            error,
+                                        ))
+                                        .test_support(),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .px(px(18.))
+                            .py(px(14.))
+                            .border_t_1()
+                            .border_color(theme::hairline_soft())
+                            .child(
+                                Button::new("snippet-variable-cancel")
+                                    .ghost()
+                                    .h(px(32.))
+                                    .px(px(12.))
+                                    .rounded(px(8.))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_snippet_variable_dialog(cx);
+                                    }))
+                                    .label("取消"),
+                            )
+                            .child(
+                                Button::new("snippet-variable-submit")
+                                    .primary()
+                                    .h(px(32.))
+                                    .px(px(13.))
+                                    .rounded(px(8.))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_snippet_variable_dialog(window, cx);
+                                    }))
+                                    .label(if dialog.execute {
+                                        "替换并发送"
+                                    } else {
+                                        "替换并填充"
+                                    }),
+                            ),
+                    ),
+            )
+            .test_support()
+            .into_any_element()
     }
 
     fn send_snippet_command(
@@ -802,11 +1102,78 @@ impl OrbitShell {
     }
 }
 
+pub(super) fn parse_snippet_variables(command: &str) -> Vec<SnippetVariable> {
+    let mut variables = Vec::new();
+    let mut rest = command;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        if let Some(variable) = parse_snippet_variable(&after[..end])
+            && !variables
+                .iter()
+                .any(|existing: &SnippetVariable| existing.name == variable.name)
+        {
+            variables.push(variable);
+        }
+        rest = &after[end + 2..];
+    }
+    variables
+}
+
+pub(super) fn expand_snippet_command(command: &str, values: &[(String, String)]) -> String {
+    let mut expanded = String::with_capacity(command.len());
+    let mut rest = command;
+    while let Some(start) = rest.find("{{") {
+        expanded.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            expanded.push_str(&rest[start..]);
+            return expanded;
+        };
+        let token_len = 2 + end + 2;
+        if let Some(variable) = parse_snippet_variable(&after[..end])
+            && let Some((_, value)) = values.iter().find(|(name, _)| name == &variable.name)
+        {
+            expanded.push_str(value);
+        } else {
+            expanded.push_str(&rest[start..start + token_len]);
+        }
+        rest = &after[end + 2..];
+    }
+    expanded.push_str(rest);
+    expanded
+}
+
+fn parse_snippet_variable(inner: &str) -> Option<SnippetVariable> {
+    let inner = inner.trim();
+    let (name, default) = match inner.split_once(':') {
+        Some((name, default)) => (name.trim(), default.trim()),
+        None => (inner, ""),
+    };
+    let mut characters = name.chars();
+    let first = characters.next()?;
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || !characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+        || name.len() > 64
+        || default.len() > 4096
+    {
+        return None;
+    }
+    Some(SnippetVariable {
+        name: name.to_owned(),
+        default: default.to_owned(),
+    })
+}
+
 pub(super) fn snippet_matches_query(snippet: &SnippetEntry, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
-    snippet.name.to_lowercase().contains(query) || snippet.command.to_lowercase().contains(query)
+    snippet.name.to_lowercase().contains(query)
+        || snippet.command.to_lowercase().contains(query)
+        || snippet.group.to_lowercase().contains(query)
 }
 
 pub(super) fn is_dangerous_command(command: &str) -> bool {

@@ -1,0 +1,24 @@
+[package]
+name = "orbit-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "orbit_mcp"
+path = "src/lib.rs"
+
+[dependencies]
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util", "net"] }
+tokio-util.workspace = true
+
+[lints]
+workspace = true

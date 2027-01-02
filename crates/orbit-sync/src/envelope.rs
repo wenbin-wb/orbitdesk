@@ -45,6 +45,10 @@ pub enum EnvelopeError {
     InvalidBackupKdf,
     #[error("备份加密参数无效")]
     InvalidBackupCipher,
+    #[error("备份完整性字段无效")]
+    InvalidBackupIntegrity,
+    #[error("备份完整性校验失败，文件可能已损坏或被篡改")]
+    BackupIntegrityFailed,
     #[error("备份字段编码无效")]
     InvalidBackupBase64,
     #[error("备份字段长度无效")]
@@ -99,6 +103,7 @@ impl EnvelopeError {
             | Self::InvalidBackupAppVersion
             | Self::InvalidBackupKdf
             | Self::InvalidBackupCipher
+            | Self::InvalidBackupIntegrity
             | Self::InvalidBackupBase64
             | Self::InvalidBackupFieldLength
             | Self::BackupMetadataMismatch
@@ -108,6 +113,7 @@ impl EnvelopeError {
             | Self::WorkspaceTooLarge
             | Self::SyncFileTooLarge => "BACKUP_TOO_LARGE",
             Self::BackupAuthFailed => "BACKUP_AUTH_FAILED",
+            Self::BackupIntegrityFailed => "BACKUP_INTEGRITY_FAILED",
             Self::BackupInvalidJson | Self::BackupInvalidPayload => "BACKUP_INVALID_CONTENT",
             Self::BackupForbiddenFile | Self::BackupDuplicateFile | Self::BackupInvalidFile => {
                 "BACKUP_INVALID_CONTENT"

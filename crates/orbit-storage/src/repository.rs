@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 use orbit_core::ports::{NodeRepository, WorkspaceStore};
 use orbit_domain::{
-    AuthMethod, Credentials, ErrorCode, HostKeyState, Machine, MachineId, MachineStatus,
-    OrbitError, ProxyJump, SecretString, WorkspaceLock, WorkspaceSettings, normalize_host,
-    normalize_port, normalize_user,
+    AuthMethod, Credentials, ErrorCode, HostKeyState, Machine, MachineId, MachineProtocol,
+    MachineStatus, OrbitError, ProxyJump, SecretString, SshOutboundProxyMode, WorkspaceLock,
+    WorkspaceSettings, normalize_host, normalize_port, normalize_server_alive_count_max,
+    normalize_server_alive_interval, normalize_tags, normalize_user,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde_json::{Map, Value};
@@ -15,7 +16,7 @@ use crate::schema::now_ms;
 use crate::vault::{SecretCodec, VaultEnvelope, VaultError};
 use crate::{BackupInfo, ImportOptions, ImportReport, Storage, StorageError, WorkspaceSecurity};
 
-const MACHINE_DOCUMENT_VERSION: i64 = 2;
+const MACHINE_DOCUMENT_VERSION: i64 = 5;
 const MAX_STATUS_ERROR_CHARS: usize = 300;
 
 const MACHINE_COLUMNS: &str = "
@@ -149,6 +150,25 @@ impl SqliteWorkspace {
             .storage
             .lock()
             .map_err(|_| internal_error("STORAGE_LOCK_POISONED", "storage mutex poisoned"))
+    }
+
+    pub(crate) fn note_storage(&self) -> Result<MutexGuard<'_, Storage>, OrbitError> {
+        self.storage()
+    }
+
+    pub(crate) fn note_codec(&self) -> SecretCodec {
+        self.inner.codec.clone()
+    }
+
+    pub(crate) fn require_workspace_access(&self) -> Result<(), OrbitError> {
+        if self.current_lock_state()?.is_locked() {
+            return Err(OrbitError::workspace_locked());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_note_access(&self) -> Result<(), OrbitError> {
+        self.require_workspace_access()
     }
 
     fn list_sync(&self) -> Result<Vec<Machine>, OrbitError> {
@@ -452,12 +472,18 @@ fn encode_machine_document_json(
     document.insert("name".to_owned(), Value::String(machine.name.clone()));
     document.insert("host".to_owned(), Value::String(machine.host.clone()));
     document.insert("port".to_owned(), Value::from(machine.port));
+    document.insert(
+        "protocol".to_owned(),
+        Value::String(machine.protocol.as_str().to_owned()),
+    );
     document.insert("user".to_owned(), Value::String(machine.user.clone()));
     document.insert(
         "authType".to_owned(),
         Value::String(machine.auth_method.as_str().to_owned()),
     );
-    if !machine.credentials.auth_value.is_empty() {
+    if !matches!(machine.auth_method, AuthMethod::Agent)
+        && !machine.credentials.auth_value.is_empty()
+    {
         document.insert(
             "authValueEnc".to_owned(),
             Value::String(
@@ -467,18 +493,40 @@ fn encode_machine_document_json(
             ),
         );
     }
-    if !machine.credentials.key_path.is_empty() {
+    if machine.auth_method == AuthMethod::Key && !machine.credentials.key_path.is_empty() {
         document.insert(
             "keyPath".to_owned(),
             Value::String(machine.credentials.key_path.clone()),
         );
     }
-    if !machine.credentials.key_pass.is_empty() {
+    if machine.auth_method == AuthMethod::Key && !machine.credentials.key_pass.is_empty() {
         document.insert(
             "keyPassEnc".to_owned(),
             Value::String(
                 codec
                     .encrypt(machine.credentials.key_pass.expose())
+                    .map_err(map_vault_error)?,
+            ),
+        );
+    }
+    if machine.auth_method == AuthMethod::Key && !machine.credentials.key_certificate.is_empty() {
+        document.insert(
+            "keyCertificateEnc".to_owned(),
+            Value::String(
+                codec
+                    .encrypt(machine.credentials.key_certificate.expose())
+                    .map_err(map_vault_error)?,
+            ),
+        );
+    }
+    if machine.auth_method == AuthMethod::KeyboardInteractive
+        && !machine.credentials.totp_secret.is_empty()
+    {
+        document.insert(
+            "totpSecretEnc".to_owned(),
+            Value::String(
+                codec
+                    .encrypt(machine.credentials.totp_secret.expose())
                     .map_err(map_vault_error)?,
             ),
         );
@@ -497,18 +545,27 @@ fn encode_machine_document_json(
         "proxyJump".to_owned(),
         Value::String(machine.proxy_jump.as_str().to_owned()),
     );
-    document.insert(
-        "hostKeyFingerprint".to_owned(),
-        Value::String(machine.host_key.fingerprint.clone()),
-    );
-    document.insert(
-        "hostKeyAlgorithm".to_owned(),
-        Value::String(machine.host_key.algorithm.clone()),
-    );
-    document.insert(
-        "hostKeyVerifiedAt".to_owned(),
-        Value::from(machine.host_key.verified_at),
-    );
+    if machine.protocol == MachineProtocol::Ssh {
+        document.insert(
+            "hostKeyFingerprint".to_owned(),
+            Value::String(machine.host_key.fingerprint.clone()),
+        );
+        document.insert(
+            "hostKeyAlgorithm".to_owned(),
+            Value::String(machine.host_key.algorithm.clone()),
+        );
+        document.insert(
+            "hostKeyVerifiedAt".to_owned(),
+            Value::from(machine.host_key.verified_at),
+        );
+    } else {
+        document.insert(
+            "hostKeyFingerprint".to_owned(),
+            Value::String(String::new()),
+        );
+        document.insert("hostKeyAlgorithm".to_owned(), Value::String(String::new()));
+        document.insert("hostKeyVerifiedAt".to_owned(), Value::from(0));
+    }
     document.insert(
         "statusState".to_owned(),
         Value::String(status_wire_name(machine.status).to_owned()),
@@ -535,11 +592,65 @@ fn encode_machine_document_json(
     document.insert("remark".to_owned(), Value::String(machine.remark.clone()));
     document.insert("isTop".to_owned(), Value::Bool(machine.is_top));
     document.insert("position".to_owned(), Value::from(machine.position));
+    document.insert(
+        "tags".to_owned(),
+        Value::Array(machine.tags.iter().cloned().map(Value::String).collect()),
+    );
+    document.insert(
+        "serverAliveInterval".to_owned(),
+        Value::from(machine.server_alive_interval),
+    );
+    document.insert(
+        "serverAliveCountMax".to_owned(),
+        Value::from(machine.server_alive_count_max),
+    );
+    document.insert(
+        "identitiesOnly".to_owned(),
+        Value::Bool(machine.identities_only),
+    );
     document.insert("createdAt".to_owned(), Value::from(machine.created_at));
     document.insert("updatedAt".to_owned(), Value::from(machine.updated_at));
     document.insert(
         "loginShell".to_owned(),
         Value::String(machine.login_shell.clone()),
+    );
+    document.insert(
+        "outboundProxyMode".to_owned(),
+        Value::String(machine.outbound_proxy_mode.as_str().to_owned()),
+    );
+    document.insert(
+        "outboundProxyHost".to_owned(),
+        Value::String(machine.outbound_proxy_host.clone()),
+    );
+    document.insert(
+        "outboundProxyPort".to_owned(),
+        Value::from(machine.outbound_proxy_port),
+    );
+    document.insert(
+        "outboundProxyUsername".to_owned(),
+        Value::String(machine.outbound_proxy_username.clone()),
+    );
+    if !machine.credentials.proxy_password.is_empty() {
+        document.insert(
+            "outboundProxyPasswordEnc".to_owned(),
+            Value::String(
+                codec
+                    .encrypt(machine.credentials.proxy_password.expose())
+                    .map_err(map_vault_error)?,
+            ),
+        );
+    }
+    document.insert(
+        "outboundProxyCommand".to_owned(),
+        Value::String(machine.outbound_proxy_command.clone()),
+    );
+    document.insert(
+        "identityAgent".to_owned(),
+        Value::String(machine.identity_agent.clone()),
+    );
+    document.insert(
+        "forwardAgent".to_owned(),
+        Value::Bool(machine.forward_agent),
     );
     serde_json::to_string(&Value::Object(document)).map_err(|error| {
         internal_error(
@@ -641,26 +752,44 @@ fn decode_machine_row(row: MachineRow, codec: &SecretCodec) -> Result<Machine, O
     let user = normalize_user(user_input)
         .map_err(|error| corrupt_domain_error("MACHINE_USER_INVALID", error, &row.id))?;
 
+    let protocol_raw = scalar_string(object.get("protocol"))
+        .or_else(|| scalar_string(object.get("protocolType")))
+        .unwrap_or_else(|| "ssh".to_owned());
+    let protocol = MachineProtocol::parse(Some(&protocol_raw))
+        .map_err(|error| corrupt_domain_error("MACHINE_PROTOCOL_INVALID", error, &row.id))?;
+
     let auth_raw = scalar_string(object.get("authType"))
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| row.auth_type.clone());
     let auth_method = AuthMethod::parse(Some(&auth_raw))
         .map_err(|error| corrupt_domain_error("MACHINE_AUTH_INVALID", error, &row.id))?;
+    if protocol != MachineProtocol::Ssh && auth_method != AuthMethod::Password {
+        return Err(corrupt_domain_error(
+            "MACHINE_AUTH_INVALID",
+            OrbitError::invalid_argument("该主机协议仅支持密码认证"),
+            &row.id,
+        ));
+    }
 
-    let auth_value = decode_secret_field(
-        object,
-        "authValueEnc",
-        &["authValue", "password"],
-        codec,
-        &row.id,
-    )?;
+    let auth_value = match auth_method {
+        AuthMethod::Agent => SecretString::default(),
+        AuthMethod::Password | AuthMethod::Key | AuthMethod::KeyboardInteractive => {
+            decode_secret_field(
+                object,
+                "authValueEnc",
+                &["authValue", "password"],
+                codec,
+                &row.id,
+            )?
+        }
+    };
     let key_path = match auth_method {
         AuthMethod::Key => scalar_string(object.get("keyPath"))
             .or_else(|| scalar_string(object.get("identityFile")))
             .unwrap_or_default()
             .trim()
             .to_owned(),
-        AuthMethod::Password => String::new(),
+        AuthMethod::Password | AuthMethod::Agent | AuthMethod::KeyboardInteractive => String::new(),
     };
     let key_pass = match auth_method {
         AuthMethod::Key => decode_secret_field(
@@ -670,10 +799,37 @@ fn decode_machine_row(row: MachineRow, codec: &SecretCodec) -> Result<Machine, O
             codec,
             &row.id,
         )?,
-        AuthMethod::Password => SecretString::default(),
+        AuthMethod::Password | AuthMethod::Agent | AuthMethod::KeyboardInteractive => {
+            SecretString::default()
+        }
+    };
+    let key_certificate = match auth_method {
+        AuthMethod::Key => decode_secret_field(
+            object,
+            "keyCertificateEnc",
+            &["keyCertificate"],
+            codec,
+            &row.id,
+        )?,
+        AuthMethod::Password | AuthMethod::Agent | AuthMethod::KeyboardInteractive => {
+            SecretString::default()
+        }
+    };
+    let totp_secret = match auth_method {
+        AuthMethod::KeyboardInteractive => {
+            decode_secret_field(object, "totpSecretEnc", &["totpSecret"], codec, &row.id)?
+        }
+        AuthMethod::Password | AuthMethod::Agent | AuthMethod::Key => SecretString::default(),
     };
     let sudo_password =
         decode_secret_field(object, "sudoPasswordEnc", &["sudoPassword"], codec, &row.id)?;
+    let proxy_password = decode_secret_field(
+        object,
+        "outboundProxyPasswordEnc",
+        &["outboundProxyPassword"],
+        codec,
+        &row.id,
+    )?;
 
     let proxy_raw = scalar_string(object.get("proxyJump"))
         .or_else(|| scalar_string(object.get("jumpHost")))
@@ -682,20 +838,24 @@ fn decode_machine_row(row: MachineRow, codec: &SecretCodec) -> Result<Machine, O
         .map_err(|error| corrupt_domain_error("MACHINE_PROXY_INVALID", error, &row.id))?;
 
     let nested_host_key = object.get("hostKey").and_then(Value::as_object);
-    let host_key = HostKeyState {
-        fingerprint: scalar_string(object.get("hostKeyFingerprint"))
-            .or_else(|| nested_string(nested_host_key, "fingerprint"))
-            .unwrap_or_default()
-            .trim()
-            .to_owned(),
-        algorithm: scalar_string(object.get("hostKeyAlgorithm"))
-            .or_else(|| nested_string(nested_host_key, "algorithm"))
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase(),
-        verified_at: parse_i64(object.get("hostKeyVerifiedAt"))
-            .filter(|value| *value > 0)
-            .unwrap_or(0),
+    let host_key = if protocol == MachineProtocol::Ssh {
+        HostKeyState {
+            fingerprint: scalar_string(object.get("hostKeyFingerprint"))
+                .or_else(|| nested_string(nested_host_key, "fingerprint"))
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+            algorithm: scalar_string(object.get("hostKeyAlgorithm"))
+                .or_else(|| nested_string(nested_host_key, "algorithm"))
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase(),
+            verified_at: parse_i64(object.get("hostKeyVerifiedAt"))
+                .filter(|value| *value > 0)
+                .unwrap_or(0),
+        }
+    } else {
+        HostKeyState::default()
     };
 
     let last_checked_at = parse_i64(object.get("lastCheckedAt")).filter(|value| *value > 0);
@@ -743,6 +903,48 @@ fn decode_machine_row(row: MachineRow, codec: &SecretCodec) -> Result<Machine, O
     let position = parse_i64(object.get("position"))
         .or_else(|| parse_i64(object.get("sort")))
         .unwrap_or(row.position);
+    let tags_value = object
+        .get("tags")
+        .or_else(|| object.get("labels"))
+        .or_else(|| object.get("tag"));
+    let tags = parse_catalog_tags(tags_value, &row.id)?;
+    let server_alive_interval = match object
+        .get("serverAliveInterval")
+        .or_else(|| object.get("server_alive_interval"))
+    {
+        None | Some(Value::Null) => 0,
+        Some(value) => {
+            let seconds = parse_u32(value).ok_or_else(|| {
+                internal_error(
+                    "MACHINE_KEEPALIVE_INVALID",
+                    format!("machine '{}' has an invalid ServerAliveInterval", row.id),
+                )
+            })?;
+            normalize_server_alive_interval(seconds).map_err(|error| {
+                corrupt_domain_error("MACHINE_KEEPALIVE_INVALID", error, &row.id)
+            })?
+        }
+    };
+    let server_alive_count_max = match object
+        .get("serverAliveCountMax")
+        .or_else(|| object.get("server_alive_count_max"))
+    {
+        None | Some(Value::Null) => 3,
+        Some(value) => {
+            let count = parse_u32(value).ok_or_else(|| {
+                internal_error(
+                    "MACHINE_KEEPALIVE_INVALID",
+                    format!("machine '{}' has an invalid ServerAliveCountMax", row.id),
+                )
+            })?;
+            normalize_server_alive_count_max(count).map_err(|error| {
+                corrupt_domain_error("MACHINE_KEEPALIVE_INVALID", error, &row.id)
+            })?
+        }
+    };
+    let identities_only = parse_bool(object.get("identitiesOnly"))
+        .or_else(|| parse_bool(object.get("identities_only")))
+        .unwrap_or(false);
     let created_at = parse_i64(object.get("createdAt"))
         .filter(|value| *value > 0)
         .unwrap_or(row.updated_at_ms);
@@ -753,19 +955,61 @@ fn decode_machine_row(row: MachineRow, codec: &SecretCodec) -> Result<Machine, O
         .unwrap_or_default()
         .trim()
         .to_owned();
+    let outbound_proxy_mode =
+        SshOutboundProxyMode::parse(scalar_string(object.get("outboundProxyMode")).as_deref())
+            .map_err(|error| corrupt_domain_error("MACHINE_PROXY_INVALID", error, &row.id))?;
+    let outbound_proxy_host = scalar_string(object.get("outboundProxyHost"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let outbound_proxy_port = match object.get("outboundProxyPort") {
+        None | Some(Value::Null) => 0,
+        Some(value) => {
+            let port = parse_u32(value).ok_or_else(|| {
+                internal_error(
+                    "MACHINE_PROXY_INVALID",
+                    format!("machine '{}' has an invalid outbound proxy port", row.id),
+                )
+            })?;
+            if port > u32::from(u16::MAX) {
+                return Err(internal_error(
+                    "MACHINE_PROXY_INVALID",
+                    format!("machine '{}' outbound proxy port is out of range", row.id),
+                ));
+            }
+            port as u16
+        }
+    };
+    let outbound_proxy_username = scalar_string(object.get("outboundProxyUsername"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let outbound_proxy_command = scalar_string(object.get("outboundProxyCommand"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let identity_agent = scalar_string(object.get("identityAgent"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let forward_agent = parse_bool(object.get("forwardAgent")).unwrap_or(false);
 
     Ok(Machine {
         id,
         name,
         host,
         port,
+        protocol,
         user,
         auth_method,
         credentials: Credentials {
             auth_value,
             key_path,
             key_pass,
+            key_certificate,
+            totp_secret,
             sudo_password,
+            proxy_password,
         },
         proxy_jump,
         host_key,
@@ -777,10 +1021,50 @@ fn decode_machine_row(row: MachineRow, codec: &SecretCodec) -> Result<Machine, O
         remark,
         is_top,
         position,
+        tags,
+        server_alive_interval,
+        server_alive_count_max,
+        identities_only,
         created_at,
         updated_at,
         login_shell,
+        outbound_proxy_mode,
+        outbound_proxy_host,
+        outbound_proxy_port,
+        outbound_proxy_username,
+        outbound_proxy_command,
+        identity_agent,
+        forward_agent,
     })
+}
+
+fn parse_catalog_tags(value: Option<&Value>, machine_id: &str) -> Result<Vec<String>, OrbitError> {
+    let raw = match value {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_str().map(str::to_owned).ok_or_else(|| {
+                    internal_error(
+                        "MACHINE_TAGS_INVALID",
+                        format!("machine '{machine_id}' contains a non-string tag"),
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(Value::String(value)) => value
+            .split([',', ';'])
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
+        Some(_) => {
+            return Err(internal_error(
+                "MACHINE_TAGS_INVALID",
+                format!("machine '{machine_id}' tags must be an array or string"),
+            ));
+        }
+    };
+    normalize_tags(raw)
+        .map_err(|error| corrupt_domain_error("MACHINE_TAGS_INVALID", error, machine_id))
 }
 
 fn decode_secret_field(
@@ -998,4 +1282,192 @@ fn internal_error(code: &'static str, message: impl AsRef<str>) -> OrbitError {
         format!("{code}: {}", message.as_ref()),
         false,
     )
+}
+
+#[cfg(test)]
+mod catalog_metadata_tests {
+    use super::*;
+    use crate::DataKey;
+
+    #[test]
+    fn machine_tags_and_keepalive_survive_sqlite_roundtrip() {
+        let workspace =
+            SqliteWorkspace::open_in_memory(SecretCodec::new(DataKey::generate().expect("key")))
+                .expect("workspace");
+        let machine = Machine::create(
+            MachineId::parse("host-a").expect("id"),
+            orbit_domain::MachineInput {
+                name: Some("Web".to_owned()),
+                host: Some("web.example.com".to_owned()),
+                port: Some(22),
+                user: Some("deploy".to_owned()),
+                auth_method: Some("key".to_owned()),
+                key_path: Some("~/.ssh/id_ed25519".to_owned()),
+                tags: Some(vec!["prod".to_owned(), "web".to_owned(), "PROD".to_owned()]),
+                server_alive_interval: Some(45),
+                server_alive_count_max: Some(5),
+                identities_only: Some(true),
+                ..orbit_domain::MachineInput::default()
+            },
+            1,
+        )
+        .expect("machine");
+        workspace.insert_sync(&machine).expect("insert");
+        let stored = workspace
+            .get_sync(&machine.id)
+            .expect("query")
+            .expect("machine");
+        assert_eq!(stored.tags, vec!["prod".to_owned(), "web".to_owned()]);
+        assert_eq!(stored.server_alive_interval, 45);
+        assert_eq!(stored.server_alive_count_max, 5);
+        assert!(stored.identities_only);
+    }
+
+    #[test]
+    fn agent_and_keyboard_interactive_auth_survive_sqlite_roundtrip() {
+        let workspace =
+            SqliteWorkspace::open_in_memory(SecretCodec::new(DataKey::generate().expect("key")))
+                .expect("workspace");
+        let mut agent = Machine::create(
+            MachineId::parse("agent-host").expect("id"),
+            orbit_domain::MachineInput {
+                name: Some("Agent".to_owned()),
+                host: Some("agent.example.com".to_owned()),
+                auth_method: Some("publickey_agent".to_owned()),
+                auth_value: Some(SecretString::from("must-not-persist")),
+                identities_only: Some(true),
+                ..orbit_domain::MachineInput::default()
+            },
+            1,
+        )
+        .expect("agent machine");
+        agent.credentials.auth_value = SecretString::from("must-not-persist");
+        agent.credentials.key_path = "/tmp/ignored-agent-key".to_owned();
+        agent.credentials.key_pass = SecretString::from("must-not-persist-pass");
+        workspace.insert_sync(&agent).expect("insert agent");
+        let stored_agent = workspace
+            .get_sync(&agent.id)
+            .expect("query agent")
+            .expect("agent");
+        assert_eq!(stored_agent.auth_method, AuthMethod::Agent);
+        assert!(stored_agent.identities_only);
+        assert!(stored_agent.credentials.auth_value.is_empty());
+        assert!(stored_agent.credentials.key_path.is_empty());
+        assert!(!stored_agent.credentials.has_credential());
+
+        let interactive = Machine::create(
+            MachineId::parse("mfa-host").expect("id"),
+            orbit_domain::MachineInput {
+                name: Some("MFA".to_owned()),
+                host: Some("mfa.example.com".to_owned()),
+                auth_method: Some("mfa".to_owned()),
+                auth_value: Some(SecretString::from("fallback-password")),
+                key_path: Some("/tmp/ignored-key".to_owned()),
+                totp_secret: Some(SecretString::from("jbsw y3dp-ehpk 3pxp")),
+                ..orbit_domain::MachineInput::default()
+            },
+            2,
+        )
+        .expect("mfa machine");
+        workspace
+            .insert_sync(&interactive)
+            .expect("insert interactive");
+        let stored_interactive = workspace
+            .get_sync(&interactive.id)
+            .expect("query interactive")
+            .expect("interactive");
+        assert_eq!(
+            stored_interactive.auth_method,
+            AuthMethod::KeyboardInteractive
+        );
+        assert_eq!(
+            stored_interactive.credentials.auth_value.expose(),
+            "fallback-password"
+        );
+        assert!(stored_interactive.credentials.key_path.is_empty());
+        assert!(stored_interactive.credentials.key_pass.is_empty());
+        assert_eq!(
+            stored_interactive.credentials.totp_secret.expose(),
+            "JBSWY3DPEHPK3PXP"
+        );
+        assert!(stored_interactive.public_view().has_totp_secret);
+        assert!(stored_interactive.credentials.has_credential());
+        let document_json: String = workspace
+            .storage()
+            .expect("storage")
+            .conn
+            .query_row(
+                "SELECT document_json FROM machines WHERE id = ?1",
+                params![interactive.id.as_str()],
+                |row| row.get(0),
+            )
+            .expect("document");
+        assert!(document_json.contains("totpSecretEnc"));
+        assert!(!document_json.contains("JBSWY3DPEHPK3PXP"));
+        assert!(!document_json.contains("fallback-password"));
+    }
+
+    #[test]
+    fn legacy_tags_and_keepalive_defaults_decode_safely() {
+        assert_eq!(
+            parse_catalog_tags(Some(&Value::String("prod; web; PROD".to_owned())), "host-a")
+                .expect("tags"),
+            vec!["prod".to_owned(), "web".to_owned()]
+        );
+        assert_eq!(
+            parse_catalog_tags(None, "host-a").expect("missing tags"),
+            Vec::<String>::new()
+        );
+        assert!(parse_catalog_tags(Some(&Value::from(42)), "host-a").is_err());
+    }
+
+    #[test]
+    fn non_ssh_protocol_documents_do_not_persist_host_keys() {
+        let workspace =
+            SqliteWorkspace::open_in_memory(SecretCodec::new(DataKey::generate().expect("key")))
+                .expect("workspace");
+        let mut ftp = Machine::create(
+            MachineId::parse("ftp-host").expect("id"),
+            orbit_domain::MachineInput {
+                name: Some("FTP".to_owned()),
+                host: Some("ftp.example.com".to_owned()),
+                protocol: Some("ftp".to_owned()),
+                user: Some("alice".to_owned()),
+                auth_value: Some(SecretString::from("ftp-password")),
+                ..orbit_domain::MachineInput::default()
+            },
+            1,
+        )
+        .expect("ftp machine");
+        ftp.host_key = HostKeyState {
+            fingerprint: "SHA256:stale-ssh-key".to_owned(),
+            algorithm: "ssh-ed25519".to_owned(),
+            verified_at: 10,
+        };
+        workspace.insert_sync(&ftp).expect("insert");
+
+        let stored = workspace
+            .get_sync(&ftp.id)
+            .expect("query")
+            .expect("stored machine");
+        assert_eq!(stored.protocol, MachineProtocol::Ftp);
+        assert!(stored.host_key.fingerprint.is_empty());
+        assert!(stored.host_key.algorithm.is_empty());
+        assert_eq!(stored.host_key.verified_at, 0);
+
+        let document_json: String = workspace
+            .storage()
+            .expect("storage")
+            .conn
+            .query_row(
+                "SELECT document_json FROM machines WHERE id = ?1",
+                params![ftp.id.as_str()],
+                |row| row.get(0),
+            )
+            .expect("document");
+        let document: Value = serde_json::from_str(&document_json).expect("json");
+        assert_eq!(document["storageVersion"], MACHINE_DOCUMENT_VERSION);
+        assert_eq!(document["protocol"], "ftp");
+        assert_eq!(document["hostKeyFingerprint"], "");
+    }
 }

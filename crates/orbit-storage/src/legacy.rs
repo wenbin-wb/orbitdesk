@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use orbit_domain::MachineProtocol;
+
 use crate::error::StorageError;
 
 pub const DEFAULT_MAX_LEGACY_BYTES: usize = 24 * 1024 * 1024;
@@ -385,7 +387,16 @@ fn parse_machine(value: &Value, index: usize) -> Result<ParsedMachine, StorageEr
     } else {
         string_field(object.get("host"), "")
     };
-    let port = parse_port(object.get("port"))?;
+    let protocol_raw = string_field(
+        object
+            .get("protocol")
+            .or_else(|| object.get("protocolType")),
+        "ssh",
+    );
+    let protocol = MachineProtocol::parse(Some(&protocol_raw)).map_err(|error| {
+        StorageError::invalid_legacy("LEGACY_INVALID_MACHINE", error.message.as_str())
+    })?;
+    let port = parse_port(object.get("port"), protocol.default_port())?;
     let username = if object.contains_key("userName") {
         string_field(object.get("userName"), "root")
     } else {
@@ -433,16 +444,16 @@ fn string_field(value: Option<&Value>, fallback: &str) -> String {
     }
 }
 
-fn parse_port(value: Option<&Value>) -> Result<i64, StorageError> {
+fn parse_port(value: Option<&Value>, default_port: u16) -> Result<i64, StorageError> {
     let port = match value {
-        None | Some(Value::Null) => 22,
+        None | Some(Value::Null) => i64::from(default_port),
         Some(Value::Number(value)) => value.as_i64().ok_or_else(|| {
             StorageError::invalid_legacy(
                 "LEGACY_INVALID_MACHINE",
                 "machine port must be an integer",
             )
         })?,
-        Some(Value::String(value)) if value.trim().is_empty() => 22,
+        Some(Value::String(value)) if value.trim().is_empty() => i64::from(default_port),
         Some(Value::String(value)) => value.trim().parse::<i64>().map_err(|_| {
             StorageError::invalid_legacy(
                 "LEGACY_INVALID_MACHINE",

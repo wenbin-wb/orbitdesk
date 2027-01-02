@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use orbit_domain::Machine;
 use orbit_transport::{
-    DirectTcpIpConnector, SftpEntry, SftpFileStat, SshConnection, TransportError,
+    DirectTcpIpConnector, SftpEntry, SftpFileStat, SshConfig, SshConnection, TransportError,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -130,12 +130,20 @@ pub struct TextFile {
     pub line_ending: LineEnding,
 }
 
+#[allow(dead_code)]
 pub(crate) async fn list_directory(
     machine: &Machine,
     known_hosts_file: &Path,
     path: &str,
 ) -> Result<SftpDirectory, RuntimeError> {
     let config = build_ssh_config(machine, known_hosts_file)?;
+    list_directory_with_config(config, path).await
+}
+
+pub(crate) async fn list_directory_with_config(
+    config: SshConfig,
+    path: &str,
+) -> Result<SftpDirectory, RuntimeError> {
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
@@ -151,6 +159,7 @@ pub(crate) async fn list_directory(
     })
 }
 
+#[allow(dead_code)]
 pub(crate) async fn download_file(
     machine: &Machine,
     known_hosts_file: &Path,
@@ -158,6 +167,14 @@ pub(crate) async fn download_file(
     local_path: &Path,
 ) -> Result<u64, RuntimeError> {
     let config = build_ssh_config(machine, known_hosts_file)?;
+    download_file_with_config(config, remote_path, local_path).await
+}
+
+pub(crate) async fn download_file_with_config(
+    config: SshConfig,
+    remote_path: &str,
+    local_path: &Path,
+) -> Result<u64, RuntimeError> {
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
@@ -169,9 +186,19 @@ pub(crate) async fn download_file(
     Ok(written)
 }
 
+#[allow(dead_code)]
 pub(crate) async fn download_directory(
     machine: &Machine,
     known_hosts_file: &Path,
+    remote_path: &str,
+    local_parent: &Path,
+) -> Result<DownloadedDirectory, RuntimeError> {
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    download_directory_with_config(config, remote_path, local_parent).await
+}
+
+pub(crate) async fn download_directory_with_config(
+    config: SshConfig,
     remote_path: &str,
     local_parent: &Path,
 ) -> Result<DownloadedDirectory, RuntimeError> {
@@ -203,7 +230,6 @@ pub(crate) async fn download_directory(
             target.display()
         )));
     }
-    let config = build_ssh_config(machine, known_hosts_file)?;
     fs::create_dir(&target).map_err(|error| RuntimeError::io("创建下载目录", &target, error))?;
 
     let cancel = CancellationToken::new();
@@ -346,6 +372,7 @@ fn valid_local_component(name: &str) -> bool {
         && !name.contains('\\')
 }
 
+#[allow(dead_code)]
 pub(crate) async fn upload_file<F>(
     machine: &Machine,
     known_hosts_file: &Path,
@@ -357,8 +384,21 @@ pub(crate) async fn upload_file<F>(
 where
     F: FnMut(u64, Option<u64>) + Send,
 {
-    let remote_path = validate_remote_path(remote_path)?;
     let config = build_ssh_config(machine, known_hosts_file)?;
+    upload_file_with_config(config, local_path, remote_path, cancel, on_progress).await
+}
+
+pub(crate) async fn upload_file_with_config<F>(
+    config: SshConfig,
+    local_path: &Path,
+    remote_path: &str,
+    cancel: CancellationToken,
+    on_progress: F,
+) -> Result<u64, RuntimeError>
+where
+    F: FnMut(u64, Option<u64>) + Send,
+{
+    let remote_path = validate_remote_path(remote_path)?;
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
     let result = async {
@@ -493,12 +533,20 @@ fn scan_folder_children(
     Ok(())
 }
 
+#[allow(dead_code)]
 pub(crate) async fn read_text_file(
     machine: &Machine,
     known_hosts_file: &Path,
     remote_path: &str,
 ) -> Result<TextFile, RuntimeError> {
     let config = build_ssh_config(machine, known_hosts_file)?;
+    read_text_file_with_config(config, remote_path).await
+}
+
+pub(crate) async fn read_text_file_with_config(
+    config: SshConfig,
+    remote_path: &str,
+) -> Result<TextFile, RuntimeError> {
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
@@ -509,13 +557,21 @@ pub(crate) async fn read_text_file(
     decode_text_file(remote_path, data, stat)
 }
 
+#[allow(dead_code)]
 pub(crate) async fn read_hex_preview(
     machine: &Machine,
     known_hosts_file: &Path,
     remote_path: &str,
 ) -> Result<HexPreview, RuntimeError> {
-    let remote_path = validate_remote_path(remote_path)?;
     let config = build_ssh_config(machine, known_hosts_file)?;
+    read_hex_preview_with_config(config, remote_path).await
+}
+
+pub(crate) async fn read_hex_preview_with_config(
+    config: SshConfig,
+    remote_path: &str,
+) -> Result<HexPreview, RuntimeError> {
+    let remote_path = validate_remote_path(remote_path)?;
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
@@ -533,6 +589,7 @@ pub(crate) async fn read_hex_preview(
     })
 }
 
+#[allow(dead_code)]
 pub(crate) async fn save_text_file(
     machine: &Machine,
     known_hosts_file: &Path,
@@ -542,8 +599,27 @@ pub(crate) async fn save_text_file(
     encoding: TextEncoding,
     line_ending: LineEnding,
 ) -> Result<TextFile, RuntimeError> {
-    let bytes = encode_text_file(content, encoding, line_ending)?;
     let config = build_ssh_config(machine, known_hosts_file)?;
+    save_text_file_with_config(
+        config,
+        remote_path,
+        content,
+        expected,
+        encoding,
+        line_ending,
+    )
+    .await
+}
+
+pub(crate) async fn save_text_file_with_config(
+    config: SshConfig,
+    remote_path: &str,
+    content: &str,
+    expected: Option<&FileRevision>,
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+) -> Result<TextFile, RuntimeError> {
+    let bytes = encode_text_file(content, encoding, line_ending)?;
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
@@ -851,16 +927,24 @@ fn encode_utf16(text: &str, little_endian: bool) -> Vec<u8> {
     bytes
 }
 
+#[allow(dead_code)]
 pub(crate) async fn create_directory(
     machine: &Machine,
     known_hosts_file: &Path,
+    remote_path: &str,
+) -> Result<String, RuntimeError> {
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    create_directory_with_config(config, remote_path).await
+}
+
+pub(crate) async fn create_directory_with_config(
+    config: SshConfig,
     remote_path: &str,
 ) -> Result<String, RuntimeError> {
     let path = validate_remote_path(remote_path)?;
     if path == "/" {
         return Err(RuntimeError::InvalidArgument("目录路径无效".to_owned()));
     }
-    let config = build_ssh_config(machine, known_hosts_file)?;
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
@@ -877,9 +961,19 @@ pub(crate) async fn create_directory(
     outcome
 }
 
+#[allow(dead_code)]
 pub(crate) async fn rename_entry(
     machine: &Machine,
     known_hosts_file: &Path,
+    old_path: &str,
+    new_path: &str,
+) -> Result<String, RuntimeError> {
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    rename_entry_with_config(config, old_path, new_path).await
+}
+
+pub(crate) async fn rename_entry_with_config(
+    config: SshConfig,
     old_path: &str,
     new_path: &str,
 ) -> Result<String, RuntimeError> {
@@ -891,7 +985,6 @@ pub(crate) async fn rename_entry(
     if old_path == new_path {
         return Ok(new_path);
     }
-    let config = build_ssh_config(machine, known_hosts_file)?;
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
@@ -914,9 +1007,19 @@ pub(crate) async fn rename_entry(
     outcome
 }
 
+#[allow(dead_code)]
 pub(crate) async fn set_permissions(
     machine: &Machine,
     known_hosts_file: &Path,
+    remote_path: &str,
+    mode: u32,
+) -> Result<(), RuntimeError> {
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    set_permissions_with_config(config, remote_path, mode).await
+}
+
+pub(crate) async fn set_permissions_with_config(
+    config: SshConfig,
     remote_path: &str,
     mode: u32,
 ) -> Result<(), RuntimeError> {
@@ -931,7 +1034,6 @@ pub(crate) async fn set_permissions(
             "权限模式必须在 0000 到 7777 之间".to_owned(),
         ));
     }
-    let config = build_ssh_config(machine, known_hosts_file)?;
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
@@ -960,9 +1062,19 @@ const MAX_COPY_ENTRIES: usize = 10_000;
 const MAX_COPY_DEPTH: usize = 64;
 const MAX_COPY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+#[allow(dead_code)]
 pub(crate) async fn copy_entry(
     machine: &Machine,
     known_hosts_file: &Path,
+    source_path: &str,
+    target_path: &str,
+) -> Result<String, RuntimeError> {
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    copy_entry_with_config(config, source_path, target_path).await
+}
+
+pub(crate) async fn copy_entry_with_config(
+    config: SshConfig,
     source_path: &str,
     target_path: &str,
 ) -> Result<String, RuntimeError> {
@@ -976,7 +1088,6 @@ pub(crate) async fn copy_entry(
             "目标路径不能与源路径相同或位于源目录内部".to_owned(),
         ));
     }
-    let config = build_ssh_config(machine, known_hosts_file)?;
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;
@@ -1121,16 +1232,24 @@ fn join_remote_child(parent: &str, name: &str) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) async fn delete_entry(
     machine: &Machine,
     known_hosts_file: &Path,
+    remote_path: &str,
+) -> Result<(), RuntimeError> {
+    let config = build_ssh_config(machine, known_hosts_file)?;
+    delete_entry_with_config(config, remote_path).await
+}
+
+pub(crate) async fn delete_entry_with_config(
+    config: SshConfig,
     remote_path: &str,
 ) -> Result<(), RuntimeError> {
     let path = validate_remote_path(remote_path)?;
     if path == "/" {
         return Err(RuntimeError::InvalidArgument("不允许删除根目录".to_owned()));
     }
-    let config = build_ssh_config(machine, known_hosts_file)?;
     let cancel = CancellationToken::new();
     let connection = SshConnection::connect(&config, cancel.clone()).await?;
     let client = connection.open_sftp(cancel.clone()).await?;

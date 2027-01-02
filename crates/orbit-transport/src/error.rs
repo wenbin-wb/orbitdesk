@@ -26,6 +26,56 @@ pub enum TransportError {
     HandshakeTimeout,
     #[error("SSH 认证失败")]
     AuthenticationFailed,
+    #[error("SSH agent 不可用")]
+    SshAgentUnavailable,
+    #[error("当前平台不支持 SSH agent 认证")]
+    SshAgentUnsupported,
+    #[error("SSH agent 协议错误")]
+    SshAgentProtocol,
+    #[error("SSH agent 中没有可用身份")]
+    SshAgentNoIdentities,
+    #[error("SSH agent 中未找到指定身份公钥")]
+    SshAgentIdentityNotFound,
+    #[error("SSH keyboard-interactive 认证被服务端拒绝")]
+    KeyboardInteractiveRejected,
+    #[error("SSH keyboard-interactive 响应器失败")]
+    KeyboardInteractiveResponderFailed,
+    #[error("SSH keyboard-interactive 响应数量或长度无效")]
+    KeyboardInteractiveInvalidResponse,
+    #[error("SSH keyboard-interactive 轮数或提示数量超过安全上限")]
+    KeyboardInteractiveLimitExceeded,
+    #[error("FTP 协议错误: {0}")]
+    FtpProtocol(String),
+    #[error("FTP 配置无效: {0}")]
+    FtpInvalidConfig(String),
+    #[error("FTP 服务端返回错误码 {code}")]
+    FtpServer { code: u16 },
+    #[error("FTP 认证失败")]
+    FtpAuthenticationFailed,
+    #[error("FTP 路径无效")]
+    FtpInvalidPath,
+    #[error("FTP 传输超过大小上限")]
+    FtpTransferTooLarge,
+    #[error("FTP 操作超时")]
+    FtpTimeout,
+    #[error("FTP TLS 校验或握手失败")]
+    FtpTls,
+    #[error("FTP FTPS 必需但服务端拒绝或不可用")]
+    FtpTlsRequired,
+    #[error("FTP 仅支持被动模式")]
+    FtpUnsupportedMode,
+    #[error("FTP I/O 错误: {0}")]
+    FtpIo(String),
+    #[error("Telnet 协议错误: {0}")]
+    TelnetProtocol(String),
+    #[error("Telnet 配置无效: {0}")]
+    TelnetInvalidConfig(String),
+    #[error("Telnet 操作超时")]
+    TelnetTimeout,
+    #[error("Telnet 缓冲区超过大小上限")]
+    TelnetBufferLimit,
+    #[error("Telnet I/O 错误: {0}")]
+    TelnetIo(String),
     #[error("SSH 操作已取消")]
     Cancelled,
     #[error("SSH 连接已关闭")]
@@ -44,6 +94,20 @@ pub enum TransportError {
     MachineOffline,
     #[error("跳板机 SSH 连接尚未实现")]
     ProxyJumpUnsupported,
+    #[error("出站代理配置无效: {0}")]
+    OutboundProxyInvalid(String),
+    #[error("无法连接出站代理: {0}")]
+    OutboundProxyConnect(String),
+    #[error("出站代理协议错误: {0}")]
+    OutboundProxyProtocol(String),
+    #[error("未找到跳板机节点: {hop}")]
+    ProxyJumpMissing { hop: String },
+    #[error("跳板机节点匹配不唯一: {hop}")]
+    ProxyJumpAmbiguous { hop: String },
+    #[error("跳板机链路存在环或重复节点: {hop}")]
+    ProxyJumpCycle { hop: String },
+    #[error("跳板机链路超过 {max} 级上限")]
+    ProxyJumpLimitExceeded { max: usize },
     #[error("远端文件已发生变化: {0}")]
     SftpConflict(String),
     #[error("远端文件超过大小上限 ({0} 字节)")]
@@ -68,6 +132,31 @@ impl TransportError {
             Self::UnsafePrivateKey(_) => "SSH_PRIVATE_KEY_UNSAFE",
             Self::ConnectTimeout | Self::HandshakeTimeout => "SSH_TIMEOUT",
             Self::AuthenticationFailed => "SSH_AUTH_FAILED",
+            Self::SshAgentUnavailable => "SSH_AGENT_UNAVAILABLE",
+            Self::SshAgentUnsupported => "SSH_AGENT_UNSUPPORTED",
+            Self::SshAgentProtocol => "SSH_AGENT_PROTOCOL_ERROR",
+            Self::SshAgentNoIdentities => "SSH_AGENT_NO_IDENTITIES",
+            Self::SshAgentIdentityNotFound => "SSH_AGENT_IDENTITY_NOT_FOUND",
+            Self::KeyboardInteractiveRejected => "SSH_KEYBOARD_INTERACTIVE_REJECTED",
+            Self::KeyboardInteractiveResponderFailed => "SSH_KEYBOARD_INTERACTIVE_RESPONDER_FAILED",
+            Self::KeyboardInteractiveInvalidResponse => "SSH_KEYBOARD_INTERACTIVE_INVALID_RESPONSE",
+            Self::KeyboardInteractiveLimitExceeded => "SSH_KEYBOARD_INTERACTIVE_LIMIT_EXCEEDED",
+            Self::FtpProtocol(_) => "FTP_PROTOCOL_ERROR",
+            Self::FtpInvalidConfig(_) => "FTP_INVALID_CONFIG",
+            Self::FtpServer { .. } => "FTP_SERVER_ERROR",
+            Self::FtpAuthenticationFailed => "FTP_AUTH_FAILED",
+            Self::FtpInvalidPath => "FTP_INVALID_PATH",
+            Self::FtpTransferTooLarge => "FTP_TRANSFER_TOO_LARGE",
+            Self::FtpTimeout => "FTP_TIMEOUT",
+            Self::FtpTls => "FTP_TLS_ERROR",
+            Self::FtpTlsRequired => "FTP_TLS_REQUIRED",
+            Self::FtpUnsupportedMode => "FTP_MODE_UNSUPPORTED",
+            Self::FtpIo(_) => "FTP_IO_ERROR",
+            Self::TelnetProtocol(_) => "TELNET_PROTOCOL_ERROR",
+            Self::TelnetInvalidConfig(_) => "TELNET_INVALID_CONFIG",
+            Self::TelnetTimeout => "TELNET_TIMEOUT",
+            Self::TelnetBufferLimit => "TELNET_BUFFER_LIMIT",
+            Self::TelnetIo(_) => "TELNET_IO_ERROR",
             Self::Cancelled | Self::Closed => "SSH_ABORTED",
             Self::ChannelOpenFailed(_) => "SSH_CHANNEL_OPEN_FAILED",
             Self::SocksProtocol(_) | Self::SocksRejected(_) => "SOCKS_PROTOCOL_ERROR",
@@ -75,6 +164,13 @@ impl TransportError {
             Self::UnknownMachine(_) => "MACHINE_NOT_FOUND",
             Self::MachineOffline => "MACHINE_OFFLINE",
             Self::ProxyJumpUnsupported => "SSH_PROXY_JUMP_UNSUPPORTED",
+            Self::OutboundProxyInvalid(_) => "SSH_OUTBOUND_PROXY_INVALID",
+            Self::OutboundProxyConnect(_) => "SSH_OUTBOUND_PROXY_CONNECT_FAILED",
+            Self::OutboundProxyProtocol(_) => "SSH_OUTBOUND_PROXY_PROTOCOL_ERROR",
+            Self::ProxyJumpMissing { .. } => "SSH_PROXY_JUMP_MISSING",
+            Self::ProxyJumpAmbiguous { .. } => "SSH_PROXY_JUMP_AMBIGUOUS",
+            Self::ProxyJumpCycle { .. } => "SSH_PROXY_JUMP_CYCLE",
+            Self::ProxyJumpLimitExceeded { .. } => "SSH_PROXY_JUMP_LIMIT",
             Self::SftpConflict(_) => "SFTP_CONFLICT",
             Self::SftpTooLarge(_) => "SFTP_TOO_LARGE",
             Self::Ssh(_) => "SSH_PROTOCOL_ERROR",

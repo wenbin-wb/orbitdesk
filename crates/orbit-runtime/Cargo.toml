@@ -11,23 +11,34 @@ authors.workspace = true
 async-trait.workspace = true
 encoding_rs.workspace = true
 futures.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
 orbit-core = { path = "../orbit-core" }
+orbit-ai = { path = "../orbit-ai" }
+orbit-components = { path = "../orbit-components" }
 orbit-domain = { path = "../orbit-domain" }
+orbit-local-terminal = { path = "../orbit-local-terminal" }
+orbit-mcp = { path = "../orbit-mcp" }
 orbit-platform = { path = "../orbit-platform" }
 orbit-sync = { path = "../orbit-sync" }
 orbit-storage = { path = "../orbit-storage" }
+orbit-terminal = { path = "../orbit-terminal" }
 orbit-transport = { path = "../orbit-transport" }
+serde.workspace = true
 serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+ed25519-dalek.workspace = true
+flate2.workspace = true
 rand.workspace = true
 russh.workspace = true
 russh-sftp.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
 
 [lints]

@@ -8,7 +8,19 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-gpui-kit.workspace = true
+gpui-kit = { workspace = true, features = [
+  "tree-sitter",
+  "tree-sitter-bash",
+  "tree-sitter-css",
+  "tree-sitter-html",
+  "tree-sitter-javascript",
+  "tree-sitter-markdown",
+  "tree-sitter-python",
+  "tree-sitter-rust",
+  "tree-sitter-typescript",
+  "tree-sitter-yaml",
+] }
+orbit-ai = { path = "../orbit-ai" }
 orbit-domain = { path = "../orbit-domain" }
 orbit-runtime = { path = "../orbit-runtime" }
 orbit-terminal = { path = "../orbit-terminal" }

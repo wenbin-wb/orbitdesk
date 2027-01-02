@@ -101,8 +101,19 @@ impl OrbitShell {
                     self.request_delete_node(node, cx);
                 }
             }
-            PaletteAction::OpenTerminal => self.open_terminal_for_selected(window, cx),
-            PaletteAction::OpenIntranet => self.open_intranet(cx),
+            PaletteAction::OpenTerminal => {
+                self.model.select_section(AppSection::Terminal);
+                self.open_terminal_for_selected(window, cx);
+            }
+            PaletteAction::OpenFiles => {
+                self.model.select_section(AppSection::Files);
+                self.open_files_for_selected(cx);
+            }
+            PaletteAction::OpenLocalTerminal => self.open_local_terminal(window, cx),
+            PaletteAction::OpenLocalTerminalSettings => {
+                self.open_local_terminal_settings(window, cx);
+            }
+            PaletteAction::OpenIntranet => self.open_intranet(window, cx),
             PaletteAction::ProbeHostKey => self.probe_selected_host_key(cx),
             PaletteAction::RefreshWorkspace => self.refresh_model(cx),
             PaletteAction::RefreshFiles => self.refresh_files(cx),
@@ -110,18 +121,23 @@ impl OrbitShell {
             PaletteAction::ExportBackup => self.open_backup_export(window, cx),
             PaletteAction::RestoreBackup => self.open_backup_restore(window, cx),
             PaletteAction::PortForwards => self.open_port_forward_dialog(window, cx),
+            PaletteAction::Proxies => self.open_proxy_dialog(window, cx),
+            PaletteAction::OpenAppLauncher => self.open_app_launcher(window, cx),
+            PaletteAction::OpenNotifications => self.open_notification_center(window, cx),
+            PaletteAction::OpenDesktopApps => self.open_desktop_apps(window, cx),
+            PaletteAction::OpenShortcutHelp => self.open_shortcut_help_focused(window, cx),
             PaletteAction::ToggleSidebar => {
                 self.sidebar_collapsed = !self.sidebar_collapsed;
                 self.persist_sidebar_collapsed();
                 cx.notify();
             }
-            PaletteAction::OpenSettings => self.open_settings(cx),
+            PaletteAction::OpenSettings => self.open_settings(window, cx),
         }
     }
 
     pub(super) fn palette_commands(&self, query: &str) -> Vec<PaletteCommand> {
         let mut commands = Vec::new();
-        for section in AppSection::ALL {
+        for section in self.desktop.apps.visible_sections() {
             commands.push(PaletteCommand {
                 id: format!("nav-{}", section.id()),
                 label: format!("前往 · {}", section.label()),
@@ -133,7 +149,12 @@ impl OrbitShell {
             commands.push(PaletteCommand {
                 id: format!("node-{}", node.id),
                 label: format!("切换到节点 · {}", node.name),
-                detail: format!("{} · {}", node.endpoint(), node.status.label()),
+                detail: format!(
+                    "{} · {} · {}",
+                    node.endpoint(),
+                    node.protocol.label(),
+                    node.status.label()
+                ),
                 action: PaletteAction::SelectNode(index),
             });
         }
@@ -142,6 +163,18 @@ impl OrbitShell {
             label: "新建主机".to_owned(),
             detail: "打开新建节点表单".to_owned(),
             action: PaletteAction::NewNode,
+        });
+        commands.push(PaletteCommand {
+            id: "action-open-local-terminal".to_owned(),
+            label: "打开本地终端".to_owned(),
+            detail: "在本机 PTY 中启动 Shell，无需 SSH 节点".to_owned(),
+            action: PaletteAction::OpenLocalTerminal,
+        });
+        commands.push(PaletteCommand {
+            id: "action-local-terminal-settings".to_owned(),
+            label: "配置本地终端".to_owned(),
+            detail: "自定义 Shell、工作目录、参数与环境变量".to_owned(),
+            action: PaletteAction::OpenLocalTerminalSettings,
         });
         if let Some(node) = self.model.selected() {
             commands.push(PaletteCommand {
@@ -156,13 +189,23 @@ impl OrbitShell {
                 detail: node.name.clone(),
                 action: PaletteAction::DeleteSelected,
             });
-            if node.is_online() {
+            if node.is_online() && node.supports_terminal() {
                 commands.push(PaletteCommand {
                     id: "action-open-terminal".to_owned(),
                     label: "为当前节点打开终端".to_owned(),
-                    detail: node.endpoint(),
+                    detail: format!("{} · {}", node.endpoint(), node.protocol.label()),
                     action: PaletteAction::OpenTerminal,
                 });
+            }
+            if node.is_online() && node.supports_files() {
+                commands.push(PaletteCommand {
+                    id: "action-open-files".to_owned(),
+                    label: "为当前节点打开文件工作台".to_owned(),
+                    detail: format!("{} · {}", node.endpoint(), node.protocol.label()),
+                    action: PaletteAction::OpenFiles,
+                });
+            }
+            if node.is_online() && node.supports_ssh_features() {
                 commands.push(PaletteCommand {
                     id: "action-open-intranet".to_owned(),
                     label: "打开服务器内网".to_owned(),
@@ -170,12 +213,14 @@ impl OrbitShell {
                     action: PaletteAction::OpenIntranet,
                 });
             }
-            commands.push(PaletteCommand {
-                id: "action-probe-host-key".to_owned(),
-                label: "探测当前节点主机密钥".to_owned(),
-                detail: node.endpoint(),
-                action: PaletteAction::ProbeHostKey,
-            });
+            if node.supports_ssh_features() {
+                commands.push(PaletteCommand {
+                    id: "action-probe-host-key".to_owned(),
+                    label: "探测当前节点主机密钥".to_owned(),
+                    detail: node.endpoint(),
+                    action: PaletteAction::ProbeHostKey,
+                });
+            }
         }
         commands.push(PaletteCommand {
             id: "action-refresh-workspace".to_owned(),
@@ -188,6 +233,38 @@ impl OrbitShell {
             label: "切换侧栏折叠".to_owned(),
             detail: "折叠或展开左侧导航".to_owned(),
             action: PaletteAction::ToggleSidebar,
+        });
+        commands.push(PaletteCommand {
+            id: "action-open-app-launcher".to_owned(),
+            label: "打开应用启动台".to_owned(),
+            detail: "搜索并切换到可见应用；支持最近使用标记".to_owned(),
+            action: PaletteAction::OpenAppLauncher,
+        });
+        commands.push(PaletteCommand {
+            id: "action-open-notifications".to_owned(),
+            label: "打开通知中心".to_owned(),
+            detail: format!(
+                "{} 条未读 · 免打扰{}",
+                self.desktop.unread_notification_count(),
+                if self.desktop.notification_policy.do_not_disturb {
+                    "已开启"
+                } else {
+                    "未开启"
+                }
+            ),
+            action: PaletteAction::OpenNotifications,
+        });
+        commands.push(PaletteCommand {
+            id: "action-manage-apps".to_owned(),
+            label: "管理应用与 Dock".to_owned(),
+            detail: "固定、隐藏、恢复并排序内置应用".to_owned(),
+            action: PaletteAction::OpenDesktopApps,
+        });
+        commands.push(PaletteCommand {
+            id: "action-shortcut-help".to_owned(),
+            label: "查看快捷键".to_owned(),
+            detail: "命令面板、启动台、通知中心与终端快捷键".to_owned(),
+            action: PaletteAction::OpenShortcutHelp,
         });
         commands.push(PaletteCommand {
             id: "action-open-settings".to_owned(),
@@ -213,6 +290,12 @@ impl OrbitShell {
                 label: "管理本地端口转发".to_owned(),
                 detail: "仅监听 127.0.0.1，经 SSH direct-tcpip 访问远端服务".to_owned(),
                 action: PaletteAction::PortForwards,
+            });
+            commands.push(PaletteCommand {
+                id: "action-proxies".to_owned(),
+                label: "管理 SOCKS / HTTP 代理".to_owned(),
+                detail: "本地动态代理与远端回环 SOCKS，经当前节点 SSH 隧道转发".to_owned(),
+                action: PaletteAction::Proxies,
             });
         }
         if self.file_browser.is_some() {
@@ -408,6 +491,18 @@ pub(super) fn bind_command_keys(cx: &mut App) {
     let primary_palette_shortcut = "cmd-k";
     #[cfg(not(target_os = "macos"))]
     let primary_palette_shortcut = "ctrl-k";
+    #[cfg(target_os = "macos")]
+    let primary_launcher_shortcut = "cmd-shift-space";
+    #[cfg(not(target_os = "macos"))]
+    let primary_launcher_shortcut = "ctrl-shift-space";
+    #[cfg(target_os = "macos")]
+    let primary_notification_shortcut = "cmd-shift-n";
+    #[cfg(not(target_os = "macos"))]
+    let primary_notification_shortcut = "ctrl-shift-n";
+    #[cfg(target_os = "macos")]
+    let primary_shortcut_help = "cmd-shift-h";
+    #[cfg(not(target_os = "macos"))]
+    let primary_shortcut_help = "ctrl-shift-h";
     cx.bind_keys([
         KeyBinding::new(
             primary_palette_shortcut,
@@ -431,6 +526,41 @@ pub(super) fn bind_command_keys(cx: &mut App) {
         KeyBinding::new("up", PaletteSelectPrevious, Some("Palette")),
         KeyBinding::new("ctrl-n", PaletteSelectNext, Some("Palette")),
         KeyBinding::new("ctrl-p", PaletteSelectPrevious, Some("Palette")),
+        KeyBinding::new(
+            primary_launcher_shortcut,
+            OpenAppLauncher,
+            Some("OrbitShell"),
+        ),
+        KeyBinding::new(
+            primary_notification_shortcut,
+            OpenNotificationCenter,
+            Some("OrbitShell"),
+        ),
+        KeyBinding::new(primary_shortcut_help, OpenShortcutHelp, Some("OrbitShell")),
+        KeyBinding::new(
+            "f1",
+            OpenShortcutHelp,
+            Some("OrbitShell && !Terminal && !Input"),
+        ),
+        KeyBinding::new("escape", AppLauncherCancel, Some("AppLauncher > Input")),
+        KeyBinding::new("enter", AppLauncherConfirm, Some("AppLauncher > Input")),
+        KeyBinding::new("down", AppLauncherSelectNext, Some("AppLauncher > Input")),
+        KeyBinding::new("up", AppLauncherSelectPrevious, Some("AppLauncher > Input")),
+        KeyBinding::new("ctrl-n", AppLauncherSelectNext, Some("AppLauncher > Input")),
+        KeyBinding::new(
+            "ctrl-p",
+            AppLauncherSelectPrevious,
+            Some("AppLauncher > Input"),
+        ),
+        KeyBinding::new("escape", AppLauncherCancel, Some("AppLauncher")),
+        KeyBinding::new("enter", AppLauncherConfirm, Some("AppLauncher")),
+        KeyBinding::new("down", AppLauncherSelectNext, Some("AppLauncher")),
+        KeyBinding::new("up", AppLauncherSelectPrevious, Some("AppLauncher")),
+        KeyBinding::new("ctrl-n", AppLauncherSelectNext, Some("AppLauncher")),
+        KeyBinding::new("ctrl-p", AppLauncherSelectPrevious, Some("AppLauncher")),
+        KeyBinding::new("escape", DesktopOverlayClose, Some("DesktopApps")),
+        KeyBinding::new("escape", DesktopOverlayClose, Some("NotificationCenter")),
+        KeyBinding::new("escape", DesktopOverlayClose, Some("ShortcutHelp")),
     ]);
     cx.bind_keys([
         KeyBinding::new("ctrl-shift-up", MoveLineUp, Some("Input")),

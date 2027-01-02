@@ -130,9 +130,7 @@ impl SftpClient {
                 .await
                 .map_err(|error| TransportError::Ssh(format!("同步本地文件失败: {error}")))?;
             drop(local);
-            tokio::fs::rename(&temporary_path, local_path)
-                .await
-                .map_err(|error| TransportError::Ssh(format!("替换本地文件失败: {error}")))?;
+            commit_download(&temporary_path, local_path).await?;
             Ok(written)
         }
         .await;
@@ -557,6 +555,121 @@ fn temporary_sibling_path(path: &Path) -> std::path::PathBuf {
     ))
 }
 
+async fn commit_download(temporary_path: &Path, local_path: &Path) -> Result<(), TransportError> {
+    match tokio::fs::symlink_metadata(local_path).await {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return tokio::fs::rename(temporary_path, local_path)
+                .await
+                .map_err(|error| TransportError::Ssh(format!("提交本地文件失败: {error}")));
+        }
+        Err(error) => {
+            return Err(TransportError::Ssh(format!("检查本地目标失败: {error}")));
+        }
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(TransportError::Ssh(
+                "本地目标不是普通文件，拒绝覆盖".to_owned(),
+            ));
+        }
+        Ok(_) => {}
+    }
+
+    // POSIX rename replaces an existing regular file atomically. Platforms
+    // that reject replacing an existing target fall back to a same-directory
+    // backup and restore the original if the second rename fails.
+    if tokio::fs::rename(temporary_path, local_path).await.is_ok() {
+        return Ok(());
+    }
+    let backup_path = temporary_sibling_path(local_path);
+    tokio::fs::rename(local_path, &backup_path)
+        .await
+        .map_err(|error| TransportError::Ssh(format!("备份本地文件失败: {error}")))?;
+    match tokio::fs::rename(temporary_path, local_path).await {
+        Ok(()) => {
+            let _ = tokio::fs::remove_file(&backup_path).await;
+            Ok(())
+        }
+        Err(error) => match tokio::fs::rename(&backup_path, local_path).await {
+            Ok(()) => Err(TransportError::Ssh(format!("替换本地文件失败: {error}"))),
+            Err(restore_error) => Err(TransportError::Ssh(format!(
+                "替换本地文件失败: {error}；恢复原文件失败: {restore_error}"
+            ))),
+        },
+    }
+}
+
 fn sftp_error(error: russh_sftp::client::error::Error) -> TransportError {
     TransportError::Ssh(format!("SFTP: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn download_commit_replaces_regular_files_and_cleans_backups() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("report.txt");
+        let staged = temp.path().join(".report.txt.staged.orbitpart");
+        tokio::fs::write(&staged, b"new content")
+            .await
+            .expect("write staged");
+        commit_download(&staged, &target)
+            .await
+            .expect("initial commit");
+        assert_eq!(
+            tokio::fs::read(&target).await.expect("read"),
+            b"new content"
+        );
+
+        tokio::fs::write(&staged, b"replaced content")
+            .await
+            .expect("write replacement");
+        commit_download(&staged, &target)
+            .await
+            .expect("replace commit");
+        assert_eq!(
+            tokio::fs::read(&target).await.expect("read replaced"),
+            b"replaced content"
+        );
+        let mut entries = tokio::fs::read_dir(temp.path()).await.expect("read dir");
+        let mut names = Vec::new();
+        while let Some(entry) = entries.next_entry().await.expect("entry") {
+            names.push(entry.file_name());
+        }
+        assert_eq!(names, vec![std::ffi::OsString::from("report.txt")]);
+    }
+
+    #[tokio::test]
+    async fn download_commit_refuses_directories_and_leaves_source_intact() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let target = temp.path().join("existing");
+        let staged = temp.path().join(".existing.staged.orbitpart");
+        tokio::fs::create_dir(&target).await.expect("target dir");
+        tokio::fs::write(&staged, b"staged")
+            .await
+            .expect("write staged");
+        let error = commit_download(&staged, &target)
+            .await
+            .expect_err("directory target must be rejected");
+        assert!(error.to_string().contains("拒绝覆盖"));
+        assert!(target.is_dir());
+        assert_eq!(tokio::fs::read(&staged).await.expect("staged"), b"staged");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn download_commit_refuses_symlink_targets() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let outside = temp.path().join("outside.txt");
+        let target = temp.path().join("link.txt");
+        let staged = temp.path().join(".link.staged.orbitpart");
+        tokio::fs::write(&outside, b"keep").await.expect("outside");
+        std::os::unix::fs::symlink(&outside, &target).expect("symlink");
+        tokio::fs::write(&staged, b"staged")
+            .await
+            .expect("write staged");
+        assert!(commit_download(&staged, &target).await.is_err());
+        assert_eq!(tokio::fs::read(&outside).await.expect("outside"), b"keep");
+        assert!(staged.exists());
+    }
 }

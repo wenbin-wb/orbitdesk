@@ -1,34 +1,113 @@
 //! 主机视图：分组主机列表、顶部搜索与选中主机操作条。
 
 use super::*;
+use orbit_domain::{HostCatalogDocument, HostCatalogExportFormat, export_openssh_config};
+
+pub(super) struct IntranetDialog {
+    pub(super) node_id: String,
+    pub(super) node_name: String,
+    pub(super) endpoint: String,
+    pub(super) url: Entity<InputState>,
+    pub(super) error: Option<String>,
+    pub(super) busy: bool,
+}
 
 impl OrbitShell {
-    pub(super) fn open_intranet(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_intranet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let action = self.model.prepare_intranet_open();
         let BrowserAction::Ready { node_id, endpoint } = action else {
             cx.notify();
             return;
         };
+        let node_name = self
+            .model
+            .selected()
+            .map(|node| node.name.clone())
+            .unwrap_or_else(|| endpoint.clone());
+        let url = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("服务器内网地址，例如 grafana:3000 或 http://127.0.0.1:8080")
+        });
+        url.update(cx, |state, cx| {
+            state.set_value("http://127.0.0.1", window, cx);
+            state.focus(window, cx);
+        });
+        self.command_palette = None;
+        self.backup_dialog = None;
+        self.forward_dialog = None;
+        self.system_action = None;
+        self.node_editor = None;
+        self.delete_confirm = None;
+        self.settings_open = false;
+        self.intranet_dialog = Some(IntranetDialog {
+            node_id,
+            node_name,
+            endpoint,
+            url,
+            error: None,
+            busy: false,
+        });
+        self.model.activity = "输入服务器内网地址；浏览器将只通过当前节点 SSH 隧道访问".to_owned();
+        cx.notify();
+    }
+
+    pub(super) fn close_intranet_dialog(&mut self, cx: &mut Context<Self>) {
+        if self
+            .intranet_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.busy)
+        {
+            return;
+        }
+        self.intranet_dialog = None;
+        cx.notify();
+    }
+
+    pub(super) fn confirm_intranet_open(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.intranet_dialog.as_ref() else {
+            return;
+        };
+        if dialog.busy {
+            return;
+        }
+        let node_id = dialog.node_id.clone();
+        let endpoint = dialog.endpoint.clone();
+        let url = dialog.url.read(cx).value().trim().to_owned();
+        if let Err(error) = validate_intranet_url(&url) {
+            self.set_intranet_error(error, cx);
+            return;
+        }
+        if let Some(dialog) = self.intranet_dialog.as_mut() {
+            dialog.busy = true;
+            dialog.error = None;
+        }
+        self.model.activity = format!("正在经 {endpoint} 建立 SSH SOCKS 并打开 {url}…");
+        cx.notify();
+
         let runtime = match &self.binding {
             RuntimeBinding::Open { runtime } => runtime.clone(),
-            RuntimeBinding::Demo
-            | RuntimeBinding::Locked { .. }
-            | RuntimeBinding::Failed { .. } => {
+            RuntimeBinding::Demo => {
+                self.intranet_dialog = None;
+                self.model.activity =
+                    format!("预览模式已校验内网地址：{url}（真实工作区会通过 {endpoint} 打开）");
                 cx.notify();
                 return;
             }
+            RuntimeBinding::Locked { .. } | RuntimeBinding::Failed { .. } => {
+                self.set_intranet_error("工作区当前不可用，无法打开服务器内网".to_owned(), cx);
+                return;
+            }
         };
-        self.model.activity = format!("正在经 {endpoint} 建立 SSH SOCKS 与本机浏览器…");
-        cx.notify();
 
         let task = cx
             .background_executor()
-            .spawn(async move { runtime.open_browser_blocking(&node_id, "") });
+            .spawn(async move { runtime.open_browser_blocking(&node_id, &url) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(opened) => {
+                        this.intranet_dialog = None;
                         this.model.activity = if opened.reused {
                             format!("{} 已在本机 {} 中打开", endpoint, opened.browser_name)
                         } else {
@@ -40,8 +119,12 @@ impl OrbitShell {
                     }
                     Err(error) => {
                         this.model.last_browser_action = None;
-                        this.model.activity =
-                            format!("无法打开服务器内网 ({}): {error}", error.code());
+                        let message = format!("无法打开服务器内网 ({}): {error}", error.code());
+                        if let Some(dialog) = this.intranet_dialog.as_mut() {
+                            dialog.busy = false;
+                            dialog.error = Some(message.clone());
+                        }
+                        this.model.activity = message;
                     }
                 }
                 cx.notify();
@@ -50,10 +133,169 @@ impl OrbitShell {
         .detach();
     }
 
+    fn set_intranet_error(&mut self, error: String, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.intranet_dialog.as_mut() {
+            dialog.busy = false;
+            dialog.error = Some(error);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn intranet_dialog_overlay(
+        &self,
+        dialog: &IntranetDialog,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id("intranet-dialog")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::hex(0x05080CD8))
+            .child(
+                v_flex()
+                    .w(px(540.))
+                    .overflow_hidden()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(theme::window_stroke())
+                    .bg(theme::surface())
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(11.))
+                            .px(px(18.))
+                            .py(px(16.))
+                            .border_b_1()
+                            .border_color(theme::hairline_soft())
+                            .child(icon_tile(IconName::Globe, theme::accent(), 36.))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(15.))
+                                            .font_semibold()
+                                            .text_color(theme::text_strong())
+                                            .child("打开服务器内网"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(theme::text_muted())
+                                            .child(format!("{} · {}", dialog.node_name, dialog.endpoint)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("intranet-close")
+                                    .ghost()
+                                    .h(px(28.))
+                                    .px(px(8.))
+                                    .rounded(px(7.))
+                                    .disabled(dialog.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_intranet_dialog(cx);
+                                    }))
+                                    .child(theme::icon(IconName::X, 14., theme::text_muted())),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .p(px(18.))
+                            .gap(px(11.))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(theme::text_body())
+                                    .child("目标地址"),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .child(Input::new(&dialog.url).id("intranet-url").w_full()),
+                            )
+                            .child(
+                                notice_banner(
+                                    theme::accent(),
+                                    IconName::ShieldCheck,
+                                    "域名解析与连接只走当前节点的 SSH SOCKS 隧道，不会修改系统全局代理。",
+                                ),
+                            )
+                            .when_some(dialog.error.clone(), |this, error| {
+                                this.child(
+                                    div()
+                                        .id("intranet-error")
+                                        .w_full()
+                                        .child(notice_banner(
+                                            theme::danger(),
+                                            IconName::CircleAlert,
+                                            error,
+                                        ))
+                                        .test_support(),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap(px(8.))
+                            .px(px(18.))
+                            .py(px(14.))
+                            .border_t_1()
+                            .border_color(theme::hairline_soft())
+                            .child(
+                                Button::new("intranet-cancel")
+                                    .ghost()
+                                    .h(px(32.))
+                                    .px(px(12.))
+                                    .rounded(px(8.))
+                                    .disabled(dialog.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_intranet_dialog(cx);
+                                    }))
+                                    .label("取消"),
+                            )
+                            .child(
+                                Button::new("intranet-open")
+                                    .primary()
+                                    .h(px(32.))
+                                    .px(px(13.))
+                                    .rounded(px(8.))
+                                    .disabled(dialog.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_intranet_open(cx);
+                                    }))
+                                    .label(if dialog.busy {
+                                        "正在打开…"
+                                    } else {
+                                        "打开内网页面"
+                                    }),
+                            ),
+                    ),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
     pub(super) fn probe_selected_host_key(&mut self, cx: &mut Context<Self>) {
         let Some(node) = self.model.selected().cloned() else {
             return;
         };
+        if !node.supports_ssh_features() {
+            self.pending_host_key = None;
+            self.host_key_error = Some(format!(
+                "{} 节点使用 {}，不支持 SSH 主机密钥探测与固定",
+                node.name,
+                node.protocol.label()
+            ));
+            self.model.activity = self.host_key_error.clone().unwrap_or_default();
+            cx.notify();
+            return;
+        }
         let Some(runtime) = self.open_runtime() else {
             return;
         };
@@ -132,6 +374,141 @@ impl OrbitShell {
         cx.notify();
     }
 
+    pub(super) fn import_host_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(runtime) = self.open_runtime() else {
+            self.model.activity = "只有已解锁的本地工作区可以导入主机目录".to_owned();
+            cx.notify();
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择 OpenSSH config、JSON 或 CSV 主机目录".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.pop() else {
+                return;
+            };
+            let result = (|| -> Result<String, String> {
+                let content = std::fs::read_to_string(&path)
+                    .map_err(|error| format!("读取主机目录失败：{error}"))?;
+                let format = host_catalog_format_for_path(&path, &content);
+                let entries = orbit_domain::import_catalog(format, &content)
+                    .map_err(|error| format!("解析主机目录失败：{error}"))?;
+                let existing = runtime
+                    .list_nodes_blocking()
+                    .map_err(|error| format!("读取现有主机失败：{error}"))?;
+                let mut seen = existing
+                    .iter()
+                    .map(|machine| {
+                        (
+                            machine.host.to_ascii_lowercase(),
+                            machine.port,
+                            machine.user.to_ascii_lowercase(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let mut imported = 0usize;
+                let mut skipped = 0usize;
+                let mut failures = Vec::new();
+                for entry in entries {
+                    let key = (
+                        entry.host.to_ascii_lowercase(),
+                        entry.port,
+                        entry.user.to_ascii_lowercase(),
+                    );
+                    let duplicate = seen.contains(&key);
+                    if duplicate {
+                        skipped += 1;
+                        continue;
+                    }
+                    let input = entry
+                        .to_machine_input()
+                        .map_err(|error| format!("主机 {} 校验失败：{error}", entry.name))?;
+                    match runtime.create_node_blocking(input) {
+                        Ok(_) => {
+                            imported += 1;
+                            seen.push(key);
+                        }
+                        Err(error) => failures.push(format!("{}：{error}", entry.name)),
+                    }
+                }
+                Ok(format!(
+                    "已导入 {imported} 台主机，跳过 {skipped} 台重复项{}",
+                    if failures.is_empty() {
+                        String::new()
+                    } else {
+                        format!("，{} 台失败（{}）", failures.len(), failures[0])
+                    }
+                ))
+            })();
+            let _ = cx.update(|_window, app| {
+                let _ = this.update(app, |shell, cx| {
+                    match result {
+                        Ok(message) => {
+                            shell.model = model_from_runtime(&runtime);
+                            shell.node_group_filter = None;
+                            shell.model.activity = message;
+                        }
+                        Err(message) => shell.model.activity = message,
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn export_host_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(runtime) = self.open_runtime() else {
+            self.model.activity = "只有已解锁的本地工作区可以导出主机目录".to_owned();
+            cx.notify();
+            return;
+        };
+        let directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let receiver = cx.prompt_for_new_path(&directory, Some("orbitdesk-hosts.ssh"));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = receiver.await else {
+                return;
+            };
+            let result = (|| -> Result<String, String> {
+                let machines = runtime
+                    .list_nodes_blocking()
+                    .map_err(|error| format!("读取主机失败：{error}"))?;
+                let document = HostCatalogDocument::from_public_machines(&machines);
+                let format = host_catalog_format_for_path(&path, "");
+                let content = match format {
+                    HostCatalogExportFormat::Json => document.to_json(),
+                    HostCatalogExportFormat::Csv => document.to_csv(),
+                    HostCatalogExportFormat::OpenSsh => export_openssh_config(&document.hosts),
+                }
+                .map_err(|error| format!("生成主机目录失败：{error}"))?;
+                std::fs::write(&path, content.as_bytes())
+                    .map_err(|error| format!("写入主机目录失败：{error}"))?;
+                Ok(format!(
+                    "已导出 {} 台主机（{}，不含密码和私钥）到 {}",
+                    machines.len(),
+                    format.as_str(),
+                    path.display()
+                ))
+            })();
+            let _ = cx.update(|_window, app| {
+                let _ = this.update(app, |shell, cx| {
+                    shell.model.activity = match result {
+                        Ok(message) => message,
+                        Err(message) => message,
+                    };
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn check_selected_node(&mut self, cx: &mut Context<Self>) {
         let Some(node) = self.model.selected().cloned() else {
             return;
@@ -141,7 +518,11 @@ impl OrbitShell {
         };
         let node_id = node.id.clone();
         let task_id = node_id.clone();
-        self.model.activity = format!("正在通过 SSH 检测 {}…", node.endpoint());
+        self.model.activity = format!(
+            "正在通过 {} 检测 {}…",
+            node.protocol.label(),
+            node.endpoint()
+        );
         cx.notify();
 
         let task = cx
@@ -186,7 +567,9 @@ impl OrbitShell {
 
     pub(super) fn fleet_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.model.selected().cloned();
-        let selected_online = selected.as_ref().is_some_and(NodeSummary::is_online);
+        let selected_can_terminal = selected
+            .as_ref()
+            .is_some_and(|node| node.is_online() && node.supports_terminal());
         let query = self.search_query(cx);
         let group_names = group_names(&self.model.nodes);
         let groups = self.visible_groups(&group_names, &query);
@@ -220,8 +603,15 @@ impl OrbitShell {
                     .pt(px(16.))
                     .pb(px(14.))
                     .gap(px(14.))
-                    .child(self.hosts_toolbar(selected_online, cx))
+                    .child(self.hosts_toolbar(selected_can_terminal, cx))
                     .child(self.hosts_filter_bar(&group_names, &stats, cx))
+                    .when_some(
+                        selected
+                            .as_ref()
+                            .filter(|node| !node.supports_ssh_features())
+                            .map(protocol_gate_banner),
+                        |this, banner| this.child(banner),
+                    )
                     .child(self.hosts_list(&groups, cx)),
             )
             .when_some(self.host_key_toast(selected.as_ref(), cx), |this, toast| {
@@ -249,7 +639,7 @@ impl OrbitShell {
             {
                 continue;
             }
-            let nodes = self
+            let mut nodes = self
                 .model
                 .nodes
                 .iter()
@@ -258,6 +648,7 @@ impl OrbitShell {
                     node_group_label(node) == *name && node_matches_query(node, query)
                 })
                 .collect::<Vec<_>>();
+            nodes.sort_by_key(|(index, node)| (!node.is_top, node.position, *index));
             if !nodes.is_empty() {
                 groups.push((order, name.clone(), nodes));
             }
@@ -265,11 +656,7 @@ impl OrbitShell {
         groups
     }
 
-    pub(super) fn hosts_toolbar(
-        &self,
-        selected_online: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn hosts_toolbar(&self, can_connect: bool, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .flex_shrink_0()
             .h(px(36.))
@@ -313,7 +700,7 @@ impl OrbitShell {
                             .h(px(36.))
                             .px(px(16.))
                             .rounded(px(10.))
-                            .disabled(!selected_online)
+                            .disabled(!can_connect)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.model.select_section(AppSection::Terminal);
                                 this.open_terminal_for_selected(window, cx);
@@ -323,13 +710,26 @@ impl OrbitShell {
                     ),
             )
             .child(
-                Button::new("import-backup")
+                Button::new("export-hosts")
+                    .secondary()
+                    .h(px(36.))
+                    .px(px(11.))
+                    .rounded(px(10.))
+                    .tooltip("导出主机目录（OpenSSH / JSON / CSV，不含凭据）")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.export_host_catalog(window, cx);
+                    }))
+                    .child(theme::icon(IconName::Upload, 14., theme::text_body())),
+            )
+            .child(
+                Button::new("import-hosts")
                     .secondary()
                     .h(px(36.))
                     .px(px(14.))
                     .rounded(px(10.))
+                    .tooltip("从 OpenSSH config、JSON 或 CSV 导入主机")
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_backup_restore(window, cx);
+                        this.import_host_catalog(window, cx);
                     }))
                     .child(
                         h_flex()
@@ -637,14 +1037,14 @@ impl OrbitShell {
 
         let trailing = if selected {
             h_flex()
-                .w(px(210.))
+                .w(px(244.))
                 .flex_shrink_0()
                 .items_center()
                 .child(self.node_inline_actions(node, cx))
                 .into_any_element()
         } else {
             h_flex()
-                .w(px(210.))
+                .w(px(244.))
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(6.))
@@ -746,15 +1146,35 @@ impl OrbitShell {
                             .flex_shrink_0()
                             .gap(px(2.))
                             .child(
-                                div()
+                                h_flex()
                                     .min_w(px(0.))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(15.))
-                                    .font_semibold()
-                                    .text_color(theme::text_strong())
-                                    .child(node.name.clone()),
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .min_w(px(0.))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(px(15.))
+                                            .font_semibold()
+                                            .text_color(theme::text_strong())
+                                            .child(node.name.clone()),
+                                    )
+                                    .child(protocol_badge(node))
+                                    .when(node.is_top, |this| {
+                                        this.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .px(px(5.))
+                                                .py(px(1.))
+                                                .rounded(px(4.))
+                                                .bg(theme::accent().opacity(0.14))
+                                                .text_size(px(9.5))
+                                                .text_color(theme::accent_bright())
+                                                .child("置顶"),
+                                        )
+                                    }),
                             )
                             .child(
                                 div()
@@ -803,6 +1223,9 @@ impl OrbitShell {
         let online = node.is_online();
         let simulate = !self.is_runtime_open();
         let runtime_open = self.is_runtime_open();
+        let can_terminal = online && node.supports_terminal();
+        let can_files = online && node.supports_files();
+        let can_ssh = online && node.supports_ssh_features();
         let has_pending_host_key = self
             .pending_host_key
             .as_ref()
@@ -819,9 +1242,13 @@ impl OrbitShell {
         let edit_node = node.clone();
         let delete_node = node.clone();
 
-        let mut terminal_action =
-            row_action_button("open-terminal", IconName::SquareTerminal, true, online);
-        if online {
+        let mut terminal_action = row_action_button(
+            "open-terminal",
+            IconName::SquareTerminal,
+            true,
+            can_terminal,
+        );
+        if can_terminal {
             terminal_action = terminal_action.on_click(cx.listener(|this, _, window, cx| {
                 this.model.select_section(AppSection::Terminal);
                 this.open_terminal_for_selected(window, cx);
@@ -829,11 +1256,21 @@ impl OrbitShell {
                 cx.stop_propagation();
             }));
         }
+        let mut files_action =
+            row_action_button("open-files", IconName::FolderOpen, false, can_files);
+        if can_files {
+            files_action = files_action.on_click(cx.listener(|this, _, _, cx| {
+                this.model.select_section(AppSection::Files);
+                this.open_files_for_selected(cx);
+                cx.notify();
+                cx.stop_propagation();
+            }));
+        }
         let mut intranet_action =
-            row_action_button("open-intranet", IconName::Globe, false, online);
-        if online {
-            intranet_action = intranet_action.on_click(cx.listener(|this, _, _, cx| {
-                this.open_intranet(cx);
+            row_action_button("open-intranet", IconName::Globe, false, can_ssh);
+        if can_ssh {
+            intranet_action = intranet_action.on_click(cx.listener(|this, _, window, cx| {
+                this.open_intranet(window, cx);
                 cx.stop_propagation();
             }));
         }
@@ -841,9 +1278,9 @@ impl OrbitShell {
             "probe-host-key",
             IconName::ShieldCheck,
             false,
-            runtime_open && !has_pending_host_key,
+            runtime_open && node.supports_ssh_features() && !has_pending_host_key,
         );
-        if runtime_open && !has_pending_host_key {
+        if runtime_open && node.supports_ssh_features() && !has_pending_host_key {
             key_action = key_action.on_click(cx.listener(|this, _, _, cx| {
                 this.probe_selected_host_key(cx);
                 cx.stop_propagation();
@@ -854,6 +1291,7 @@ impl OrbitShell {
             .items_center()
             .gap(px(4.))
             .child(terminal_action.test_support())
+            .child(files_action.test_support())
             .child(intranet_action.test_support())
             .child(key_action.test_support())
             .child(
@@ -978,14 +1416,35 @@ impl OrbitShell {
                                     .flex_1()
                                     .gap(px(1.))
                                     .child(
-                                        div()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .text_size(px(13.5))
-                                            .font_semibold()
-                                            .text_color(theme::text_strong())
-                                            .child(node.name.clone()),
+                                        h_flex()
+                                            .min_w(px(0.))
+                                            .items_center()
+                                            .gap(px(5.))
+                                            .child(
+                                                div()
+                                                    .min_w(px(0.))
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .text_size(px(13.5))
+                                                    .font_semibold()
+                                                    .text_color(theme::text_strong())
+                                                    .child(node.name.clone()),
+                                            )
+                                            .child(protocol_badge(node))
+                                            .when(node.is_top, |this| {
+                                                this.child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .px(px(4.))
+                                                        .py(px(1.))
+                                                        .rounded(px(4.))
+                                                        .bg(theme::accent().opacity(0.14))
+                                                        .text_size(px(9.))
+                                                        .text_color(theme::accent_bright())
+                                                        .child("置顶"),
+                                                )
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -1167,6 +1626,60 @@ impl OrbitShell {
     }
 }
 
+fn protocol_badge(node: &NodeSummary) -> AnyElement {
+    let tone = match node.protocol {
+        MachineProtocol::Ssh => theme::accent(),
+        MachineProtocol::Ftp => theme::warning(),
+        MachineProtocol::Ftps => theme::success(),
+        MachineProtocol::Telnet => theme::danger(),
+    };
+    div()
+        .id(format!("node-protocol-badge-{}", node.id))
+        .flex_shrink_0()
+        .px(px(5.))
+        .py(px(1.))
+        .rounded(px(4.))
+        .bg(tone.opacity(0.14))
+        .text_size(px(9.5))
+        .font_medium()
+        .text_color(tone)
+        .child(node.protocol.label())
+        .test_support()
+        .into_any_element()
+}
+
+fn protocol_gate_banner(node: &NodeSummary) -> AnyElement {
+    let capabilities = match node.protocol {
+        MachineProtocol::Ssh => "终端、文件、系统中心、浏览器与远程桌面",
+        MachineProtocol::Ftp | MachineProtocol::Ftps => {
+            "仅文件工作台；浏览器、远程桌面与系统中心已禁用"
+        }
+        MachineProtocol::Telnet => "仅 Telnet 终端；文件、浏览器、远程桌面与系统中心已禁用",
+    };
+    div()
+        .id("protocol-gate-hint")
+        .w_full()
+        .child(notice_banner(
+            if node.protocol == MachineProtocol::Telnet {
+                theme::warning()
+            } else {
+                theme::accent()
+            },
+            IconName::Info,
+            format!(
+                "{} 协议能力：{capabilities}。{}",
+                node.protocol.label(),
+                if node.is_online() {
+                    "当前节点在线。"
+                } else {
+                    "当前节点离线，所有远程入口仍保持禁用。"
+                }
+            ),
+        ))
+        .test_support()
+        .into_any_element()
+}
+
 pub(super) fn node_group_label(node: &NodeSummary) -> String {
     if node.group.trim().is_empty() {
         "未分组".to_owned()
@@ -1198,17 +1711,31 @@ pub(super) fn node_matches_query(node: &NodeSummary, query: &str) -> bool {
         node.group.as_str(),
         node.region.as_str(),
         node.os.as_str(),
+        node.remark.as_str(),
+        node.proxy_jump.as_str(),
         node.id.as_str(),
+        node.protocol.as_str(),
+        node.protocol.label(),
+        match node.protocol {
+            MachineProtocol::Ssh => "sftp ssh",
+            MachineProtocol::Ftp => "ftp",
+            MachineProtocol::Ftps => "ftps ftp tls",
+            MachineProtocol::Telnet => "telnet",
+        },
     ]
     .iter()
     .any(|field| field.to_lowercase().contains(&query))
+        || node
+            .tags
+            .iter()
+            .any(|tag| tag.to_lowercase().contains(&query))
 }
 
 fn host_tags(node: &NodeSummary) -> Vec<String> {
-    let mut tags = Vec::new();
+    let mut tags = node.tags.clone();
     let os = node.os.trim();
     let os = os.strip_prefix("Linux · ").unwrap_or(os);
-    if !os.is_empty() && os != "SSH 节点" {
+    if tags.len() < 2 && !os.is_empty() && os != "SSH 节点" {
         tags.push(os.replace(" · ", " "));
     }
     if let Some(region) = node
@@ -1216,6 +1743,7 @@ fn host_tags(node: &NodeSummary) -> Vec<String> {
         .split('·')
         .map(str::trim)
         .rfind(|part| !part.is_empty() && !part.starts_with("分组"))
+        && tags.len() < 2
         && !tags.iter().any(|tag| tag == region)
     {
         tags.push(region.to_owned());
@@ -1302,4 +1830,64 @@ fn row_action_button_danger(id: &'static str, icon: IconName) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|style| style.bg(theme::danger().opacity(0.18)))
         .child(theme::icon(icon, 15., theme::text_muted()))
+}
+
+pub(super) fn validate_intranet_url(value: &str) -> Result<(), String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err("请输入服务器内网地址".to_owned());
+    }
+    if value.len() > 2048 {
+        return Err("服务器内网地址过长（最多 2048 个字符）".to_owned());
+    }
+    if value
+        .chars()
+        .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return Err("服务器内网地址不能包含空白或控制字符".to_owned());
+    }
+    if let Some((scheme, rest)) = value.split_once("://") {
+        if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+            return Err("只支持 http 或 https 地址".to_owned());
+        }
+        if rest.trim_matches('/').is_empty() {
+            return Err("地址中缺少主机名".to_owned());
+        }
+    } else if let Some((prefix, suffix)) = value.split_once(':')
+        && !prefix.contains(['/', ':', '[', ']'])
+        && !suffix.starts_with(|character: char| character.is_ascii_digit())
+    {
+        return Err("只支持 http、https 或主机名[:端口]格式".to_owned());
+    }
+    if value.starts_with('-') {
+        return Err("地址不能以 '-' 开头".to_owned());
+    }
+    Ok(())
+}
+
+fn host_catalog_format_for_path(path: &std::path::Path, content: &str) -> HostCatalogExportFormat {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "json" => HostCatalogExportFormat::Json,
+        "csv" => HostCatalogExportFormat::Csv,
+        "ssh" | "conf" | "config" => HostCatalogExportFormat::OpenSsh,
+        _ => {
+            let trimmed = content.trim_start();
+            if trimmed.starts_with('{') {
+                HostCatalogExportFormat::Json
+            } else if trimmed
+                .lines()
+                .any(|line| line.trim_start().starts_with("Host "))
+                || content.trim().is_empty()
+            {
+                HostCatalogExportFormat::OpenSsh
+            } else {
+                HostCatalogExportFormat::Csv
+            }
+        }
+    }
 }

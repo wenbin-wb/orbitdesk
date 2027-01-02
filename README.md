@@ -14,9 +14,11 @@
 [![Electron](https://img.shields.io/badge/Electron-44-47848f.svg)](https://www.electronjs.org/)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-111827.svg)](#环境要求)
 
-[功能说明](docs/FEATURES.md) · [架构设计](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md)
+[电子 1.x 功能说明](docs/FEATURES.md) · [电子 1.x 架构设计](docs/ARCHITECTURE.md) · [原生迁移矩阵](docs/REFACTOR_FEATURE_MATRIX.md) · [界面规范](docs/UI_DESIGN_SYSTEM.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md)
 
 </div>
+
+> 分支说明：`main` 继续维护 Electron 1.x；`refactor/native-rust` 承载原生 Rust/GPUI 重构，功能状态与剩余项以 [原生迁移矩阵](docs/REFACTOR_FEATURE_MATRIX.md) 为准。
 
 ---
 
@@ -156,9 +158,12 @@ open "build/OrbitDesk.app"
 
 ## 文档
 
-- [功能说明](docs/FEATURES.md)
-- [架构设计](docs/ARCHITECTURE.md)
-- [路线图](docs/ROADMAP.md)
+- [电子 1.x 功能说明](docs/FEATURES.md)
+- [电子 1.x 架构设计](docs/ARCHITECTURE.md)
+- [原生 Rust 功能迁移矩阵](docs/REFACTOR_FEATURE_MATRIX.md)
+- [原生工作台界面规范](docs/UI_DESIGN_SYSTEM.md)
+- [原生依赖与工具链策略](docs/REFACTOR_DEPENDENCY_POLICY.md)
+- [双线分支约定](docs/REFACTOR_BRANCH_POLICY.md)
 - [版本与发布](docs/RELEASING.md)
 - [更新日志](CHANGELOG.md)
 - [贡献指南](CONTRIBUTING.md)

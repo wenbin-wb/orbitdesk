@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use orbit_core::{NodeRepository, NodeService, WorkspaceStore};
 use orbit_domain::{
-    AuthMethod, ErrorCode, Machine, MachineId, MachineInput, MachineStatus, MachineStatusReport,
-    SecretString, WorkspaceLock, WorkspaceSettings,
+    AuthMethod, ErrorCode, Machine, MachineId, MachineInput, MachineProtocol, MachineStatus,
+    MachineStatusReport, SecretString, WorkspaceLock, WorkspaceSettings,
 };
 use orbit_storage::vault::{DataKey, SecretCodec};
 use orbit_storage::{ImportOptions, SqliteWorkspace};
@@ -64,7 +64,7 @@ async fn node_service_roundtrips_encrypted_machines_across_reopen() {
     let database = directory.path().join("orbit.sqlite3");
     let codec = fixed_codec(0x31);
 
-    let (order, status, raw) = {
+    let (order, status, raw, top) = {
         let workspace = Arc::new(SqliteWorkspace::open(&database, codec.clone()).expect("open"));
         let service = node_service(workspace.clone());
 
@@ -97,6 +97,13 @@ async fn node_service_roundtrips_encrypted_machines_across_reopen() {
                 MachineInput {
                     is_top: Some(true),
                     position: Some(20),
+                    outbound_proxy_mode: Some("socks5".to_owned()),
+                    outbound_proxy_host: Some("127.0.0.1".to_owned()),
+                    outbound_proxy_port: Some(1080),
+                    outbound_proxy_username: Some("proxy-user".to_owned()),
+                    outbound_proxy_password: Some(SecretString::from("top-proxy-secret")),
+                    identity_agent: Some("~/.ssh/agent.sock".to_owned()),
+                    forward_agent: Some(true),
                     ..input("192.0.2.20", "top-secret")
                 },
                 1_100,
@@ -146,7 +153,11 @@ async fn node_service_roundtrips_encrypted_machines_across_reopen() {
             .await
             .expect("raw get")
             .expect("raw machine");
-        (order, status, raw)
+        let top = NodeRepository::get(workspace.as_ref(), &id("top"))
+            .await
+            .expect("raw top")
+            .expect("top machine");
+        (order, status, raw, top)
     };
 
     assert_eq!(order, vec!["top", "prod"]);
@@ -166,6 +177,12 @@ async fn node_service_roundtrips_encrypted_machines_across_reopen() {
     assert_eq!(raw.group_id, "prod");
     assert_eq!(raw.remark, "primary-renamed");
     assert_eq!(raw.login_shell, "/bin/zsh");
+    assert_eq!(top.outbound_proxy_mode.as_str(), "socks5");
+    assert_eq!(top.outbound_proxy_host, "127.0.0.1");
+    assert_eq!(top.outbound_proxy_username, "proxy-user");
+    assert_eq!(top.credentials.proxy_password.expose(), "top-proxy-secret");
+    assert_eq!(top.identity_agent, "~/.ssh/agent.sock");
+    assert!(top.forward_agent);
 
     assert_files_do_not_contain(
         directory.path(),
@@ -174,6 +191,7 @@ async fn node_service_roundtrips_encrypted_machines_across_reopen() {
             "production-sudo-secret",
             "top-secret",
             "top-secret-sudo",
+            "top-proxy-secret",
         ],
     );
 
@@ -200,12 +218,59 @@ async fn node_service_roundtrips_encrypted_machines_across_reopen() {
         raw.credentials.auth_value.expose(),
         "production-secret-中文"
     );
+    let raw_top = NodeRepository::get(reopened.as_ref(), &id("top"))
+        .await
+        .expect("raw top after reopen")
+        .expect("persisted top");
+    assert_eq!(
+        raw_top.credentials.proxy_password.expose(),
+        "top-proxy-secret"
+    );
+    assert_eq!(raw_top.outbound_proxy_port, 1080);
+    assert!(raw_top.forward_agent);
 
     let stored = reopened_service
         .create_with_id(id("prod"), input("192.0.2.99", "duplicate"), 2_000)
         .await
         .expect_err("duplicate must conflict");
     assert_eq!(stored.code, ErrorCode::Conflict);
+}
+
+#[tokio::test]
+async fn ssh_user_certificate_is_encrypted_and_roundtrips_storage() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let database = directory.path().join("certificate.sqlite3");
+    let codec = fixed_codec(0x44);
+    let certificate = "ssh-ed25519-cert-v01@openssh.com AAAAcertificateFixture";
+    {
+        let workspace = Arc::new(SqliteWorkspace::open(&database, codec.clone()).expect("open"));
+        let service = node_service(workspace);
+        service
+            .create_with_id(
+                id("cert-node"),
+                MachineInput {
+                    host: Some("cert.example.com".to_owned()),
+                    user: Some("ops".to_owned()),
+                    auth_method: Some("key".to_owned()),
+                    key_path: Some("/tmp/id_ed25519".to_owned()),
+                    key_certificate: Some(SecretString::from(certificate)),
+                    ..MachineInput::default()
+                },
+                1,
+            )
+            .await
+            .expect("create certificate node");
+    }
+    assert_files_do_not_contain(directory.path(), &["AAAcertificateFixture"]);
+    let workspace = Arc::new(SqliteWorkspace::open(&database, codec).expect("reopen"));
+    let machine = NodeRepository::get(workspace.as_ref(), &id("cert-node"))
+        .await
+        .expect("get")
+        .expect("machine");
+    assert_eq!(machine.credentials.key_certificate.expose(), certificate);
+    let public = machine.public_view();
+    assert!(public.has_key_certificate);
+    assert_eq!(public.key_certificate, certificate);
 }
 
 #[tokio::test]
@@ -292,6 +357,7 @@ async fn legacy_camelcase_documents_are_hydrated_through_sqlite_adapter() {
         assert_eq!(password.host, "10.0.0.8");
         assert_eq!(password.port, 2222);
         assert_eq!(password.user, "ops");
+        assert_eq!(password.protocol, MachineProtocol::Ssh);
         assert_eq!(password.auth_method, AuthMethod::Password);
         assert_eq!(
             password.credentials.auth_value.expose(),
@@ -318,6 +384,7 @@ async fn legacy_camelcase_documents_are_hydrated_through_sqlite_adapter() {
         assert_eq!(password.login_shell, "/bin/zsh");
 
         let key_node = service.get(&id("legacy-key")).await.expect("get key node");
+        assert_eq!(key_node.protocol, MachineProtocol::Ssh);
         assert_eq!(key_node.auth_method, AuthMethod::Key);
         assert_eq!(key_node.status, MachineStatus::Online);
         assert!(key_node.online);
@@ -622,4 +689,95 @@ async fn repository_missing_operations_and_concurrent_inserts_are_safe() {
             format!("secret-{index}")
         );
     }
+}
+
+#[tokio::test]
+async fn machine_protocols_roundtrip_and_legacy_protocol_defaults_apply() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let database = directory.path().join("protocols.sqlite3");
+    let codec = fixed_codec(0x7a);
+
+    let encrypted_password = codec.encrypt("legacy-ftp-secret").expect("encrypt");
+    let legacy = json!({
+        "schema": 1,
+        "machines": [{
+            "id": "legacy-ftp",
+            "name": "Legacy FTP",
+            "host": "ftp.legacy.example",
+            "userName": "alice",
+            "protocol": "ftp",
+            "authType": "password",
+            "authValueEnc": encrypted_password
+        }]
+    });
+
+    {
+        let workspace =
+            Arc::new(SqliteWorkspace::open(&database, codec.clone()).expect("open workspace"));
+        workspace
+            .import_legacy_json(&legacy.to_string(), ImportOptions::default())
+            .expect("import legacy protocol");
+
+        let imported = NodeRepository::get(workspace.as_ref(), &id("legacy-ftp"))
+            .await
+            .expect("get legacy ftp")
+            .expect("legacy ftp node");
+        assert_eq!(imported.protocol, MachineProtocol::Ftp);
+        assert_eq!(imported.port, 21);
+        assert_eq!(
+            imported.credentials.auth_value.expose(),
+            "legacy-ftp-secret"
+        );
+
+        let service = node_service(workspace.clone());
+        let ftps = service
+            .create_with_id(
+                id("secure-ftp"),
+                MachineInput {
+                    name: Some("Secure FTP".to_owned()),
+                    host: Some("secure.example".to_owned()),
+                    port: Some(2121),
+                    protocol: Some("ftps".to_owned()),
+                    user: Some("deploy".to_owned()),
+                    auth_value: Some("ftps-secret".into()),
+                    ..MachineInput::default()
+                },
+                10,
+            )
+            .await
+            .expect("create ftps");
+        assert_eq!(ftps.protocol, MachineProtocol::Ftps);
+
+        let mut telnet = Machine::create(id("console"), input("console.example", "ignored"), 20)
+            .expect("base machine");
+        telnet
+            .apply_input(
+                MachineInput {
+                    protocol: Some("telnet".to_owned()),
+                    auth_value: Some(SecretString::default()),
+                    ..MachineInput::default()
+                },
+                21,
+            )
+            .expect("switch to telnet");
+        assert_eq!(telnet.protocol, MachineProtocol::Telnet);
+        assert_eq!(telnet.auth_method, AuthMethod::Password);
+        NodeRepository::insert(workspace.as_ref(), telnet)
+            .await
+            .expect("insert telnet");
+    }
+
+    let reopened =
+        Arc::new(SqliteWorkspace::open(&database, codec).expect("reopen protocol database"));
+    let list = NodeRepository::list(reopened.as_ref())
+        .await
+        .expect("list protocols");
+    let protocols = list
+        .iter()
+        .map(|machine| (machine.id.as_str(), machine.protocol))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(protocols.len(), 3);
+    assert_eq!(protocols["legacy-ftp"], MachineProtocol::Ftp);
+    assert_eq!(protocols["secure-ftp"], MachineProtocol::Ftps);
+    assert_eq!(protocols["console"], MachineProtocol::Telnet);
 }

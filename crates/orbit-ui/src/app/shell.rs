@@ -18,7 +18,7 @@ impl OrbitShell {
             RuntimeBinding::Locked { .. } | RuntimeBinding::Failed { .. } => IconName::Lock,
         };
         v_flex()
-            .w(px(208.))
+            .w(theme::density_px(208., 224.))
             .h_full()
             .flex_shrink_0()
             .bg(theme::shell())
@@ -69,7 +69,9 @@ impl OrbitShell {
                     .gap(px(2.))
                     .child(sidebar_caption("工作台"))
                     .children(
-                        AppSection::ALL
+                        self.desktop
+                            .apps
+                            .visible_sections()
                             .into_iter()
                             .map(|section| self.nav_item(section, cx)),
                     )
@@ -100,6 +102,31 @@ impl OrbitShell {
                                     .text_size(px(13.5))
                                     .text_color(theme::text_muted())
                                     .child("端口转发"),
+                            )
+                            .test_support(),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-proxies")
+                            .w_full()
+                            .h(px(36.))
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::surface_raised()))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_proxy_dialog(window, cx);
+                            }))
+                            .child(theme::icon(IconName::Globe, 18., theme::text_muted()))
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .text_color(theme::text_muted())
+                                    .child("网络代理"),
                             )
                             .test_support(),
                     )
@@ -183,8 +210,8 @@ impl OrbitShell {
                             .border_color(theme::hairline_soft())
                             .cursor_pointer()
                             .hover(|style| style.bg(theme::surface_raised()))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.open_settings(cx);
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings(window, cx);
                             }))
                             .child(theme::icon(IconName::Settings, 14., theme::text_muted()))
                             .test_support(),
@@ -252,7 +279,7 @@ impl OrbitShell {
                     .test_support(),
             )
             .child(div().h(px(6.)));
-        for section in AppSection::ALL {
+        for section in self.desktop.apps.visible_sections() {
             let active = self.model.active_section == section;
             rail = rail.child(
                 self.rail_item(
@@ -285,6 +312,13 @@ impl OrbitShell {
             .test_support(),
         )
         .child(
+            self.rail_item("sidebar-proxies".to_owned(), IconName::Globe, false)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_proxy_dialog(window, cx);
+                }))
+                .test_support(),
+        )
+        .child(
             self.rail_item("sidebar-backup".to_owned(), IconName::Archive, false)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_backup_export(window, cx);
@@ -308,8 +342,8 @@ impl OrbitShell {
         .child(div().h(px(4.)))
         .child(
             self.rail_item("open-settings".to_owned(), IconName::Settings, false)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_settings(cx);
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_settings(window, cx);
                 }))
                 .test_support(),
         )
@@ -352,7 +386,11 @@ impl OrbitShell {
     }
 
     pub(super) fn sidebar_width(&self) -> f32 {
-        if self.sidebar_collapsed { 60. } else { 208. }
+        if self.sidebar_collapsed {
+            60.
+        } else {
+            theme::density_value(208., 224.)
+        }
     }
 
     pub(super) fn nav_item(&self, section: AppSection, cx: &mut Context<Self>) -> AnyElement {
@@ -360,7 +398,7 @@ impl OrbitShell {
         div()
             .id(format!("nav-{}", section.id()))
             .w_full()
-            .h(px(36.))
+            .h(theme::density_px(36., 42.))
             .flex_shrink_0()
             .px(px(8.))
             .flex()
@@ -474,8 +512,8 @@ impl OrbitShell {
                 .rounded(px(7.))
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::surface_raised()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_settings(cx);
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_settings(window, cx);
                 }))
                 .child(theme::icon(IconName::Settings, 17., theme::text_muted()))
                 .test_support(),
@@ -506,14 +544,30 @@ impl OrbitShell {
         let session_open = section != AppSection::Fleet;
         let selected = self.model.selected();
         let tab_title = match section {
-            AppSection::Fleet => nav_label(section).to_owned(),
+            AppSection::Fleet | AppSection::Sync | AppSection::RemoteDesktop | AppSection::Apps => {
+                nav_label(section).to_owned()
+            }
             _ => selected
                 .map(|node| node.name.clone())
                 .unwrap_or_else(|| nav_label(section).to_owned()),
         };
-        let tab_dot = selected
-            .map(|node| status_color(node.status))
-            .unwrap_or(theme::text_faint());
+        let tab_dot = if section == AppSection::Sync || section == AppSection::Apps {
+            theme::accent()
+        } else if section == AppSection::RemoteDesktop {
+            match &self.remote_desktop.phase {
+                super::remote_desktop::RemoteDesktopPhase::Connected => theme::success(),
+                super::remote_desktop::RemoteDesktopPhase::Connecting
+                | super::remote_desktop::RemoteDesktopPhase::Reconnecting(_) => theme::warning(),
+                super::remote_desktop::RemoteDesktopPhase::Failed(_)
+                | super::remote_desktop::RemoteDesktopPhase::Closed => theme::danger(),
+                super::remote_desktop::RemoteDesktopPhase::Disconnected
+                | super::remote_desktop::RemoteDesktopPhase::Idle => theme::text_faint(),
+            }
+        } else {
+            selected
+                .map(|node| status_color(node.status))
+                .unwrap_or(theme::text_faint())
+        };
 
         let icon_button = |id: &'static str, icon: IconName| {
             div()
@@ -606,6 +660,26 @@ impl OrbitShell {
                         )),
                     )
                     .child(div().flex_1())
+                    .child(icon_button("open-app-launcher", IconName::Rocket).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.open_app_launcher(window, cx);
+                        }),
+                    ))
+                    .child(
+                        icon_button(
+                            "open-notifications",
+                            if self.desktop.notification_policy.do_not_disturb {
+                                IconName::BellOff
+                            } else if self.desktop.unread_notification_count() > 0 {
+                                IconName::BellDot
+                            } else {
+                                IconName::Bell
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_notification_center(window, cx);
+                        })),
+                    )
                     .child(
                         icon_button("open-command-palette", IconName::Search).on_click(
                             cx.listener(|this, _, window, cx| {
@@ -618,6 +692,7 @@ impl OrbitShell {
             .into_any_element()
     }
 
+    #[allow(dead_code)]
     pub(super) fn module_page(&self, section: AppSection, cx: &mut Context<Self>) -> AnyElement {
         let copy = module_copy(section);
         let selected = self.model.selected().cloned();
@@ -995,11 +1070,16 @@ pub(super) fn nav_label(section: AppSection) -> &'static str {
         AppSection::Fleet => "主机",
         AppSection::Terminal => "终端",
         AppSection::Files => "文件",
+        AppSection::Notes => "笔记",
         AppSection::System => "监控",
         AppSection::Logs => "会话日志",
         AppSection::KnownHosts => "已知主机",
         AppSection::Ai => "AI 助手",
         AppSection::Snippets => "快捷指令",
+        AppSection::Trash => "回收站",
+        AppSection::Sync => "同步与备份",
+        AppSection::RemoteDesktop => "远程桌面",
+        AppSection::Apps => "应用中心",
     }
 }
 

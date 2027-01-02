@@ -1,7 +1,9 @@
 mod error;
 mod legacy;
+mod notes;
 mod repository;
 mod schema;
+mod trash;
 pub mod vault;
 
 use std::fs::{self, OpenOptions};
@@ -35,6 +37,9 @@ const REQUIRED_TABLES: &[&str] = &[
     "settings",
     "workspace_sections",
 ];
+const NOTE_TABLES_V2: &[&str] = &["note_folders", "notes"];
+const NOTE_TABLES_V3: &[&str] = &["note_tags"];
+const TRASH_TABLES_V4: &[&str] = &["trash_entries", "trash_policies"];
 
 pub struct Storage {
     conn: Connection,
@@ -454,15 +459,15 @@ pub fn validate_database(path: impl AsRef<Path>) -> Result<DatabaseInfo, Storage
     let schema_version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|error| invalid_database(&path, error.to_string()))?;
-    if schema_version != STORAGE_SCHEMA_VERSION {
+    if !(1..=STORAGE_SCHEMA_VERSION).contains(&schema_version) {
         return Err(invalid_database(
             &path,
             format!(
-                "schema version {schema_version} does not match supported version {STORAGE_SCHEMA_VERSION}"
+                "schema version {schema_version} is outside supported range 1..={STORAGE_SCHEMA_VERSION}"
             ),
         ));
     }
-    ensure_required_tables(&conn, &path)?;
+    ensure_required_tables(&conn, &path, schema_version)?;
     let (machine_count, setting_count, section_count) =
         table_counts(&conn).map_err(|error| invalid_database(&path, error.to_string()))?;
     Ok(DatabaseInfo {
@@ -639,7 +644,11 @@ fn ensure_integrity(conn: &Connection, path: &Path) -> Result<(), StorageError> 
     Ok(())
 }
 
-fn ensure_required_tables(conn: &Connection, path: &Path) -> Result<(), StorageError> {
+fn ensure_required_tables(
+    conn: &Connection,
+    path: &Path,
+    schema_version: i64,
+) -> Result<(), StorageError> {
     let mut statement = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .map_err(|error| invalid_database(path, error.to_string()))?;
@@ -648,8 +657,18 @@ fn ensure_required_tables(conn: &Connection, path: &Path) -> Result<(), StorageE
         .map_err(|error| invalid_database(path, error.to_string()))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| invalid_database(path, error.to_string()))?;
-    for required in REQUIRED_TABLES {
-        if !existing.iter().any(|name| name == required) {
+    let mut required_tables = REQUIRED_TABLES.to_vec();
+    if schema_version >= 2 {
+        required_tables.extend_from_slice(NOTE_TABLES_V2);
+    }
+    if schema_version >= 3 {
+        required_tables.extend_from_slice(NOTE_TABLES_V3);
+    }
+    if schema_version >= 4 {
+        required_tables.extend_from_slice(TRASH_TABLES_V4);
+    }
+    for required in required_tables {
+        if !existing.iter().any(|name| name.as_str() == required) {
             return Err(invalid_database(
                 path,
                 format!("required table '{required}' is missing"),
